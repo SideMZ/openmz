@@ -26,6 +26,7 @@
   "ignorePatterns": [
     "**/dist/**",
     "vendor/**",
+    "examples/lumina/js/**",
     "packages/openmz/tests/plugin-compat/fixtures/**",
     ".agents/**",
     ".codemod/**",
