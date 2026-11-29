@@ -20,7 +20,11 @@ export async function buildPlugin({ entry, outFile, transformPrototype = true, b
   const header = parse(Lang.TypeScript, entrySource)
     .root()
     .children()
-    .filter((node) => node.kind() === 'comment' && node.text().startsWith('/*:'))
+    .filter((node) => {
+      if (node.kind() !== 'comment') return false;
+      const text = node.text();
+      return text.startsWith('/*:') || text.startsWith('/*~struct~');
+    })
     .map((node) => node.text())
     .join('\n');
   const bundled = await bundleScript(entryPath, bundleOptions);
