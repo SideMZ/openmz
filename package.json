@@ -21,11 +21,13 @@
   },
   "type": "module",
   "devDependencies": {
+    "@cloudflare/oxlint-config": "catalog:",
     "@types/node": "catalog:",
     "@types/nw.js": "catalog:",
     "bumpp": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
+    "tsrs": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }
