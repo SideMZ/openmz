@@ -1,9 +1,11 @@
+import type { PathLike } from 'node:fs';
+import type { Server } from 'node:http';
 import type { TestContext } from 'vitest';
 import type { ArchiveEntry, ReleaseManifest, RuntimeMetadata } from '@openmz-internal/release-spec';
 import type { InstallOptions } from '../../src/core.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import fs, { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -30,6 +32,8 @@ import { buildUpdater } from '../../scripts/build.ts';
 import { checkForUpdate, fetchBuffer, installUpdate, parseTarBuffer } from '../../src/core.ts';
 
 const require = createRequire(import.meta.url);
+class Window_Base {}
+class Window_HorzCommand {}
 const originalMain = 'original core';
 const originalConfig = 'var $plugins = [{"name":"OpenMzUpdater","status":true}];\n';
 const metadata: RuntimeMetadata = {
@@ -87,7 +91,7 @@ function makeManifest(bytes: Buffer): ReleaseManifest {
 }
 async function writeTestRelease(
   outDir: string,
-  files: ArchiveEntry[] = runtimeEntries(),
+  files: Array<ArchiveEntry> = runtimeEntries(),
   overrides: Partial<ReleaseManifest['archive']> = {},
 ) {
   const bytes = gzipSync(createTarBuffer(files));
@@ -98,13 +102,20 @@ async function writeTestRelease(
   await writeFile(manifestPath, JSON.stringify(manifest));
   return pathToFileURL(manifestPath).href;
 }
-async function startServer(t: TestContext, server: import('node:http').Server) {
+async function startServer(t: TestContext, server: Server) {
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
-  t.onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  return `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+  t.onTestFinished(
+    () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      }),
+  );
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  return `http://127.0.0.1:${address.port}`;
 }
 async function install(manifestUrl: string, projectRoot: string, options: Partial<InstallOptions> = {}) {
   const update = await checkForUpdate({
@@ -147,8 +158,8 @@ test('tar round trips sorted files, including GNU long paths', () => {
 test('installs the built runtime over HTTP, records its version and leaves plugins enabled', async (t) => {
   const { projectRoot } = await createProject(t);
   const origin = await startServer(t, createManifestServer({ rootDir: join(workspace, 'release') }));
-  const phases: string[] = [];
-  const downloads: [number, number][] = [];
+  const phases: Array<string> = [];
+  const downloads: Array<[number, number]> = [];
   const update = await checkForUpdate({
     manifestUrl: `${origin}/manifest.json`,
     projectRoot,
@@ -160,7 +171,9 @@ test('installs the built runtime over HTTP, records its version and leaves plugi
     update,
     projectRoot,
     nodeRequire: require,
-    onProgress: ({ phase }) => phases.push(phase),
+    onProgress: ({ phase }) => {
+      phases.push(phase);
+    },
     onDownload: ({ loaded, total }) => downloads.push([loaded, total]),
   });
   assert.equal(result.version, release.manifest.version);
@@ -216,7 +229,7 @@ test('rejects damaged, protected and incomplete packages before writing project 
       {},
       /metadata does not match/,
     ],
-  ] as [ArchiveEntry[], Partial<ReleaseManifest['archive']>, RegExp][]) {
+  ] as Array<[Array<ArchiveEntry>, Partial<ReleaseManifest['archive']>, RegExp]>) {
     const manifestUrl = await writeTestRelease(outDir, files, overrides);
     await assert.rejects(install(manifestUrl, projectRoot), message);
     assert.equal(existsSync(join(projectRoot, 'js_backup')), false);
@@ -234,19 +247,27 @@ test('resolves relative release assets against the tagged URL across a CDN redir
   const assetOrigin = await startServer(
     t,
     createServer((request, response) => {
-      if (request.url === '/signed/manifest') response.end(JSON.stringify(manifest));
-      else response.writeHead(403).end();
+      if (request.url === '/signed/manifest') {
+        response.end(JSON.stringify(manifest));
+      } else {
+        response.writeHead(403).end();
+      }
     }),
   );
-  const visited: (string | undefined)[] = [];
+  const visited: Array<string | undefined> = [];
   const origin = await startServer(
     t,
     createServer((request, response) => {
       visited.push(request.url);
-      if (request.url === latestPath) response.writeHead(302, { Location: tagPath }).end();
-      else if (request.url === tagPath) response.writeHead(302, { Location: `${assetOrigin}/signed/manifest` }).end();
-      else if (request.url === tagBase + manifest.archive.url) response.end(bytes);
-      else response.writeHead(404).end();
+      if (request.url === latestPath) {
+        response.writeHead(302, { Location: tagPath }).end();
+      } else if (request.url === tagPath) {
+        response.writeHead(302, { Location: `${assetOrigin}/signed/manifest` }).end();
+      } else if (request.url === tagBase + manifest.archive.url) {
+        response.end(bytes);
+      } else {
+        response.writeHead(404).end();
+      }
     }),
   );
   const manifestUrl = origin + latestPath;
@@ -262,13 +283,13 @@ test('rolls back core files and version metadata if the final replacement fails'
   const installed = JSON.stringify({ ...metadata, version: '1.0.0' });
   await writeFile(join(projectRoot, statePath), installed);
   const manifestUrl = await writeTestRelease(outDir, [...runtimeEntries(), entry('js/nested/new.js')]);
-  const fs = require('fs');
   const failingPath = join(fs.realpathSync(projectRoot), 'js/rmmz_windows.js');
   const nodeRequire = (name: string) =>
+    // oxlint-disable-next-line typescript/no-unsafe-return -- Forward modules the test does not stub to Node.
     name === 'fs'
       ? {
           ...fs,
-          renameSync(source: import('node:fs').PathLike, target: import('node:fs').PathLike) {
+          renameSync(source: PathLike, target: PathLike) {
             if (target === failingPath) {
               assert.equal(fs.readFileSync(join(projectRoot, 'js/main.js'), 'utf8'), 'new core');
               throw new Error('Simulated runtime replacement failure');
@@ -288,7 +309,7 @@ test('title integration shows the checked target version and ignores a scene alr
   const { projectRoot, outDir } = await createProject(t);
   const manifestUrl = await writeTestRelease(outDir);
   class Title {
-    declare showOpenMzMessage: (title: string, lines: string[]) => void;
+    declare showOpenMzMessage: (title: string, lines: Array<string>) => void;
     declare showOpenMzCommands: () => void;
     declare checkOpenMzUpdate: () => Promise<void>;
     create() {}
@@ -296,7 +317,10 @@ test('title integration shows the checked target version and ignores a scene alr
       return false;
     }
   }
-  const manager: { _scene?: unknown } = {};
+  interface TestSceneManager {
+    _scene?: object;
+  }
+  const manager: TestSceneManager = {};
   runInNewContext(updaterSource, {
     require,
     URL,
@@ -305,8 +329,8 @@ test('title integration shows the checked target version and ignores a scene alr
     PluginManager: { parameters: () => ({ manifestUrl }) },
     Scene_Title: Title,
     SceneManager: manager,
-    Window_Base: function () {},
-    Window_HorzCommand: function () {},
+    Window_Base,
+    Window_HorzCommand,
     Utils: { isNwjs: () => true },
     document: { currentScript: { src: 'file:///js/plugins/OpenMzUpdater.js' } },
     window: {
@@ -319,7 +343,7 @@ test('title integration shows the checked target version and ignores a scene alr
   });
   const scene = new Title();
   manager._scene = scene;
-  const messages: [string, string[]][] = [];
+  const messages: Array<[string, Array<string>]> = [];
   scene.showOpenMzMessage = (title, lines) => messages.push([title, lines]);
   scene.showOpenMzCommands = function () {};
   await scene.checkOpenMzUpdate();

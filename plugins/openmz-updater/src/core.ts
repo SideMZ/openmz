@@ -1,3 +1,4 @@
+import type { Buffer } from 'node:buffer';
 import type { RuntimeMetadata } from '@openmz-internal/release-spec';
 import type { InstallOptions, InstallResult, ProjectOptions, UpdateCheck } from './types.ts';
 import { compareVersions, isVersion, runtimeFormat, statePath } from '@openmz-internal/release-spec';
@@ -40,27 +41,39 @@ export function readInstalledVersion({ projectRoot, nodeRequire }: ProjectOption
   try {
     rawText = fs.readFileSync(path.join(projectRoot, statePath), 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+      return null;
+    }
     throw error;
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
-  } catch (cause) {
-    throw createUpdaterError('INVALID_INSTALLED_METADATA', 'Invalid installed OpenMZ version metadata.', { cause });
+  } catch (error) {
+    throw createUpdaterError('INVALID_INSTALLED_METADATA', 'Invalid installed OpenMZ version metadata.', {
+      cause: error,
+    });
   }
 
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw createUpdaterError('INVALID_INSTALLED_METADATA', 'Invalid installed OpenMZ version metadata.');
   }
 
-  const metadata = parsed as RuntimeMetadata;
-  if (metadata.name !== 'OpenMZ' || !isVersion(metadata.version) || metadata.format !== runtimeFormat) {
+  if (
+    !('name' in parsed) ||
+    parsed.name !== 'OpenMZ' ||
+    !('version' in parsed) ||
+    !isVersion(parsed.version) ||
+    !('format' in parsed) ||
+    parsed.format !== runtimeFormat ||
+    !('pixiVersion' in parsed) ||
+    typeof parsed.pixiVersion !== 'string'
+  ) {
     throw createUpdaterError('INVALID_INSTALLED_METADATA', 'Invalid installed OpenMZ version metadata.');
   }
 
-  return metadata;
+  return { name: parsed.name, version: parsed.version, format: parsed.format, pixiVersion: parsed.pixiVersion };
 }
 
 export async function checkForUpdate({
@@ -114,7 +127,7 @@ export async function installUpdate({
     );
   }
 
-  let buffer: import('node:buffer').Buffer;
+  let buffer: Buffer;
   try {
     ({ buffer } = await fetchBuffer(nodeRequire, archive.url, {
       maxBytes: archive.size,
@@ -148,7 +161,7 @@ export async function installUpdate({
   return {
     ...metadata,
     updatedFiles: entries.map((entry) => entry.relativePath),
-    backupRelativeDir: path.relative(plan.root, backupDir).replace(/\\/g, '/'),
+    backupRelativeDir: path.relative(plan.root, backupDir).replaceAll('\\', '/'),
     requiresRestart: true,
   };
 }

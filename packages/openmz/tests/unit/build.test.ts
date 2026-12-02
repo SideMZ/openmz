@@ -100,11 +100,15 @@ test('preserves prototype.initialize on every instantiable vanilla MZ class', as
     for (const match of built.matchAll(/^([A-Za-z_][\w.$]*)\.prototype\.initialize =/gm)) {
       builtInits.add(aliases.get(match[1]) ?? match[1]);
     }
-    const missing: string[] = [];
+    const missing: Array<string> = [];
     for (const match of vanilla.matchAll(/^([A-Z][\w.]*)\.prototype\.initialize =/gm)) {
       const name = match[1];
-      if (removedInPixi8.has(name)) continue;
-      if (!builtInits.has(name)) missing.push(name);
+      if (removedInPixi8.has(name)) {
+        continue;
+      }
+      if (!builtInits.has(name)) {
+        missing.push(name);
+      }
     }
     assert.deepEqual(missing, [], `${file}: missing prototype.initialize`);
   }
@@ -122,8 +126,11 @@ test('builds a complete prototype runtime', async () => {
       assert(
         tree.findAll({ rule: { kind: 'class_declaration' } }).some((node) => node.field('name')?.text() === 'Main'),
       );
-    } else if (file.startsWith('js/libs/') && file !== 'js/libs/pixi.js') parseValidScript(source, file);
-    else assertPrototypeScript(source, file);
+    } else if (file.startsWith('js/libs/') && file !== 'js/libs/pixi.js') {
+      parseValidScript(source, file);
+    } else {
+      assertPrototypeScript(source, file);
+    }
   }
   assert.deepEqual(JSON.parse(await readFile(join(runtime.outDir, 'js/openmz.json'), 'utf8')), runtime.metadata);
   assert.equal(runtime.metadata.version, '1.2.3');

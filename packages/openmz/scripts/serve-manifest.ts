@@ -1,16 +1,18 @@
 import { readFile } from 'node:fs/promises';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { buildRelease, defaultReleaseDir } from './commands/pack/artifacts.ts';
 
-const mimeTypes: Record<string, string> = {
-  '.gz': 'application/gzip',
-  '.js': 'text/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.tgz': 'application/gzip',
-  '.wasm': 'application/wasm',
-};
+const mimeTypes = new Map(
+  Object.entries({
+    '.gz': 'application/gzip',
+    '.js': 'text/javascript; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.tgz': 'application/gzip',
+    '.wasm': 'application/wasm',
+  }),
+);
 
 export function createManifestServer({
   rootDir = defaultReleaseDir,
@@ -19,7 +21,7 @@ export function createManifestServer({
 }: { rootDir?: string; host?: string; port?: number } = {}) {
   const normalizedRoot = resolve(rootDir);
 
-  return createServer(async (request, response) => {
+  async function respond(request: IncomingMessage, response: ServerResponse): Promise<void> {
     response.setHeader('Access-Control-Allow-Origin', '*');
     response.setHeader('Cache-Control', 'no-store');
 
@@ -33,7 +35,13 @@ export function createManifestServer({
       return;
     }
 
-    const pathname = decodeURIComponent(new URL(request.url || '/', `http://${host}:${port}`).pathname);
+    let pathname;
+    try {
+      pathname = decodeURIComponent(new URL(request.url || '/', `http://${host}:${port}`).pathname);
+    } catch {
+      response.writeHead(400).end('Bad Request');
+      return;
+    }
     const relativePath = pathname.replace(/^\/+/, '');
     if (!relativePath) {
       response.writeHead(404).end('Not Found');
@@ -48,23 +56,28 @@ export function createManifestServer({
 
     try {
       const bytes = await readFile(filePath);
-      const contentType = mimeTypes[extname(filePath)] || 'application/octet-stream';
+      const contentType = mimeTypes.get(extname(filePath)) || 'application/octet-stream';
       response.writeHead(200, {
         'Content-Type': contentType,
         'Content-Length': bytes.length,
       });
       response.end(request.method === 'HEAD' ? undefined : bytes);
     } catch (error) {
-      const status =
-        (error as NodeJS.ErrnoException).code === 'ENOENT' || (error as NodeJS.ErrnoException).code === 'EISDIR'
-          ? 404
-          : 500;
-      response.writeHead(status).end(status === 404 ? 'Not Found' : (error as Error).message);
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+      if (code === 'ENOENT' || code === 'EISDIR') {
+        response.writeHead(404).end('Not Found');
+      } else {
+        response.writeHead(500).end(error instanceof Error ? error.message : String(error));
+      }
     }
+  }
+
+  return createServer((request, response) => {
+    void respond(request, response);
   });
 }
 
-function parsePortArg(argv: string[]) {
+function parsePortArg(argv: Array<string>) {
   const flagIndex = argv.indexOf('--port');
   if (flagIndex !== -1 && argv[flagIndex + 1]) {
     const parsed = Number.parseInt(argv[flagIndex + 1], 10);
@@ -76,7 +89,7 @@ function parsePortArg(argv: string[]) {
   return Number.isInteger(envPort) && envPort > 0 ? envPort : 4173;
 }
 
-const isDirectRun = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isDirectRun = process.argv[1] && resolve(process.argv[1]) === import.meta.filename;
 
 if (isDirectRun) {
   const args = process.argv.slice(2);

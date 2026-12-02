@@ -43,20 +43,24 @@ function httpGet(
     throwIfAborted(signal);
 
     const { Buffer: NodeBuffer } = nodeRequire('buffer');
-    const transport = nodeRequire(url.protocol.slice(0, -1) as 'http' | 'https');
+    const transport = nodeRequire(url.protocol === 'https:' ? 'https' : 'http');
     let settled = false;
 
     const cleanup = () => {
       signal?.removeEventListener('abort', onAbort);
     };
     const succeed = (result: HttpResult) => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       cleanup();
       resolve(result);
     };
     const fail = (error: unknown) => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       cleanup();
       reject(error);
@@ -111,10 +115,12 @@ function httpGet(
           return;
         }
 
-        const chunks: Buffer[] = [];
+        const chunks: Array<Buffer> = [];
 
         response.on('data', (chunk: Buffer) => {
-          if (settled) return;
+          if (settled) {
+            return;
+          }
           received += chunk.length;
           if (maxBytes !== undefined && received > maxBytes) {
             const error = createUpdaterError(
@@ -238,7 +244,7 @@ export async function fetchBuffer(
 ): Promise<FetchResult> {
   const options = normalizeFetchOptions(optionsOrCallback);
   const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
-  const redirectChain: string[] = [];
+  const redirectChain: Array<string> = [];
   let url = new URL(targetUrl);
 
   for (;;) {
@@ -267,8 +273,8 @@ export async function fetchBuffer(
     }
 
     const { location, buffer } = await httpGet(nodeRequire, url, options);
-    if (!location) {
-      return { buffer: buffer!, finalUrl: url.href, redirectChain };
+    if (location === undefined) {
+      return { buffer, finalUrl: url.href, redirectChain };
     }
 
     const nextUrl = new URL(location, url);

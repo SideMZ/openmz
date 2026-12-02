@@ -1,4 +1,3 @@
-import type { ReleaseManifest } from '@openmz-internal/release-spec';
 import type { FetchResult, ParsedManifest } from './types.ts';
 import { isVersion, manifestSchema, runtimeFormat } from '@openmz-internal/release-spec';
 import { createUpdaterError } from './errors.ts';
@@ -6,6 +5,7 @@ import { createUpdaterError } from './errors.ts';
 const SHA256_PATTERN = /^[\da-f]{64}$/i;
 const ALLOWED_ARCHIVE_PROTOCOLS = new Set(['http:', 'https:', 'file:']);
 
+// oxlint-disable-next-line quality/no-unsafe-dictionary-type -- JSON properties are narrowed before use.
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -14,7 +14,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * Resolves relative asset URLs against the last URL on the original origin
  * (e.g. a GitHub release tag URL rather than a signed CDN location).
  */
-function resolveAssetBaseUrl(redirectChain: string[]): URL {
+function resolveAssetBaseUrl(redirectChain: Array<string>): URL {
   const original = new URL(redirectChain[0]);
   for (let index = redirectChain.length - 1; index >= 0; index--) {
     const candidate = new URL(redirectChain[index]);
@@ -29,16 +29,15 @@ export function parseManifest({ buffer, redirectChain }: FetchResult): ParsedMan
   let raw: unknown;
   try {
     raw = JSON.parse(buffer.toString('utf8'));
-  } catch (cause) {
-    throw createUpdaterError('INVALID_MANIFEST', 'Release manifest is not valid JSON.', { cause });
+  } catch (error) {
+    throw createUpdaterError('INVALID_MANIFEST', 'Release manifest is not valid JSON.', { cause: error });
   }
 
   if (!isRecord(raw) || raw.schemaVersion !== manifestSchema) {
     throw createUpdaterError('INVALID_MANIFEST', `Expected a schemaVersion ${manifestSchema} manifest.`);
   }
 
-  const manifest = raw as unknown as ReleaseManifest;
-  const { name, version, format, pixiVersion, archive } = manifest;
+  const { name, version, format, pixiVersion, archive } = raw;
   if (name !== 'OpenMZ' || !isVersion(version) || !isVersion(pixiVersion) || format !== runtimeFormat) {
     throw createUpdaterError(
       'INVALID_MANIFEST',
@@ -51,7 +50,7 @@ export function parseManifest({ buffer, redirectChain }: FetchResult): ParsedMan
   }
 
   const { size, sha256 } = archive;
-  if (!Number.isSafeInteger(size) || size <= 0) {
+  if (typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0) {
     throw createUpdaterError('INVALID_MANIFEST', 'Invalid archive size in manifest.');
   }
   if (typeof sha256 !== 'string' || !SHA256_PATTERN.test(sha256)) {
@@ -62,8 +61,8 @@ export function parseManifest({ buffer, redirectChain }: FetchResult): ParsedMan
   let resolvedUrl: URL;
   try {
     resolvedUrl = new URL(archive.url.trim(), baseUrl);
-  } catch (cause) {
-    throw createUpdaterError('INVALID_MANIFEST', `Invalid archive URL in manifest: ${archive.url}`, { cause });
+  } catch (error) {
+    throw createUpdaterError('INVALID_MANIFEST', `Invalid archive URL in manifest: ${archive.url}`, { cause: error });
   }
 
   if (!ALLOWED_ARCHIVE_PROTOCOLS.has(resolvedUrl.protocol)) {

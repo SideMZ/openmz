@@ -10,15 +10,22 @@ export interface UpdaterEnvironment {
 }
 
 export function resolvePluginName(scriptSrc?: string): string {
-  if (!scriptSrc) return 'OpenMzUpdater';
+  if (!scriptSrc) {
+    return 'OpenMzUpdater';
+  }
   const filename = scriptSrc.split('/').pop();
-  if (!filename) return 'OpenMzUpdater';
+  if (!filename) {
+    return 'OpenMzUpdater';
+  }
   return decodeURIComponent(filename.replace(/\.js$/i, '')) || 'OpenMzUpdater';
 }
 
 function getCurrentScriptSrc(): string {
-  if (typeof document === 'undefined') return '';
-  return (document.currentScript as HTMLScriptElement | null)?.src || '';
+  if (typeof document === 'undefined') {
+    return '';
+  }
+  const script = document.currentScript;
+  return script && 'src' in script && typeof script.src === 'string' ? script.src : '';
 }
 
 function resolveProjectRoot(nodeRequire: NodeRequire): string {
@@ -45,7 +52,9 @@ function reloadApplication(): void {
 }
 
 function waitForNextPaintedFrame(): Promise<void> {
-  return new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  return new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  });
 }
 
 /**
@@ -65,7 +74,10 @@ export function detectUpdaterEnvironment(): UpdaterEnvironment | null {
 
   const pluginName = resolvePluginName(getCurrentScriptSrc());
   const manifestUrl = String(PluginManager.parameters(pluginName).manifestUrl || '').trim();
-  const nodeRequire = typeof require === 'function' ? (require as unknown as NodeRequire) : null;
+  const runtimeRequire = typeof require === 'function' ? require : null;
+  // NW.js resolves built-in modules by name and Node's require has no typed overloads for them.
+  // oxlint-disable-next-line typescript/no-unsafe-return
+  const nodeRequire: NodeRequire | null = runtimeRequire && ((name) => runtimeRequire(name));
 
   if (!manifestUrl || !nodeRequire || !Utils.isNwjs()) {
     return null;

@@ -91,7 +91,7 @@ class DataManager {
     }
 
     static onXhrError(name: string, src: string, url: string): void {
-        const error = { name: name, src: src, url: url };
+        const error = { name, src, url };
         this._errors.push(error);
     }
 
@@ -565,8 +565,8 @@ class RmmzStorageManager {
             try {
                 const json = JsonEx.stringify(object);
                 resolve(json);
-            } catch (e) {
-                reject(e);
+            } catch (error) {
+                reject(error);
             }
         });
     }
@@ -576,8 +576,8 @@ class RmmzStorageManager {
             try {
                 const object = JsonEx.parse(json);
                 resolve(object);
-            } catch (e) {
-                reject(e);
+            } catch (error) {
+                reject(error);
             }
         });
     }
@@ -586,12 +586,12 @@ class RmmzStorageManager {
         return new Promise((resolve, reject) => {
             try {
                 const zip = pako.deflate(json, { to: "string", level: 1 });
-                if (zip.length >= 50000) {
+                if (zip.length >= 50_000) {
                     console.warn("Save data is too big.");
                 }
                 resolve(zip);
-            } catch (e) {
-                reject(e);
+            } catch (error) {
+                reject(error);
             }
         });
     }
@@ -605,8 +605,8 @@ class RmmzStorageManager {
                 } else {
                     resolve("null");
                 }
-            } catch (e) {
-                reject(e);
+            } catch (error) {
+                reject(error);
             }
         });
     }
@@ -655,14 +655,14 @@ class RmmzStorageManager {
                 this.fsWriteFile(filePath, zip);
                 this.fsUnlink(backupFilePath);
                 resolve();
-            } catch (e) {
+            } catch (error) {
                 try {
                     this.fsUnlink(filePath);
                     this.fsRename(backupFilePath, filePath);
                 } catch {
                     //
                 }
-                reject(e);
+                reject(error);
             }
         });
     }
@@ -680,7 +680,7 @@ class RmmzStorageManager {
     }
 
     static localFileExists(saveName: string): boolean {
-        const fs = require("fs");
+        const fs = require("node:fs");
         return fs.existsSync(this.filePath(saveName));
     }
 
@@ -727,28 +727,28 @@ class RmmzStorageManager {
     }
 
     static fsMkdir(path: string): void {
-        const fs = require("fs");
+        const fs = require("node:fs");
         if (!fs.existsSync(path)) {
             fs.mkdirSync(path);
         }
     }
 
     static fsRename(oldPath: string, newPath: string): void {
-        const fs = require("fs");
+        const fs = require("node:fs");
         if (fs.existsSync(oldPath)) {
             fs.renameSync(oldPath, newPath);
         }
     }
 
     static fsUnlink(path: string): void {
-        const fs = require("fs");
+        const fs = require("node:fs");
         if (fs.existsSync(path)) {
             fs.unlinkSync(path);
         }
     }
 
     static fsReadFile(path: string): string | null {
-        const fs = require("fs");
+        const fs = require("node:fs");
         if (fs.existsSync(path)) {
             return fs.readFileSync(path, { encoding: "utf8" });
         } else {
@@ -757,12 +757,12 @@ class RmmzStorageManager {
     }
 
     static fsWriteFile(path: string, data: string): void {
-        const fs = require("fs");
+        const fs = require("node:fs");
         fs.writeFileSync(path, data);
     }
 
     static fileDirectoryPath(): string {
-        const path = require("path");
+        const path = require("node:path");
         const base = path.dirname((process.mainModule as NodeModule).filename);
         return path.join(base, "save/");
     }
@@ -1211,7 +1211,7 @@ class AudioManager {
             volume: bgm.volume,
             pitch: bgm.pitch,
             pan: bgm.pan,
-            pos: pos,
+            pos,
         };
     }
 
@@ -1275,7 +1275,7 @@ class AudioManager {
             volume: bgs.volume,
             pitch: bgs.pitch,
             pan: bgs.pan,
-            pos: pos,
+            pos,
         };
     }
 
@@ -1452,7 +1452,7 @@ class AudioManager {
 
     static updateBufferParameters(buffer: WebAudio | null, configVolume: number, audio: RMMZ.DataAudio | null): void {
         if (buffer && audio) {
-            buffer.volume = (configVolume * (audio.volume || 0)) / 10000;
+            buffer.volume = (configVolume * (audio.volume || 0)) / 10_000;
             buffer.pitch = (audio.pitch || 0) / 100;
             buffer.pan = (audio.pan || 0) / 100;
         }
@@ -1464,8 +1464,7 @@ class AudioManager {
 
     static checkErrors(): void {
         const buffers = [this._bgmBuffer, this._bgsBuffer, this._meBuffer];
-        buffers.push(...this._seBuffers);
-        buffers.push(...this._staticBuffers);
+        buffers.push(...this._seBuffers, ...this._staticBuffers);
         for (const buffer of buffers) {
             if (buffer && buffer.isError()) {
                 this.throwLoadError(buffer);
@@ -1629,7 +1628,7 @@ class TextManager {
 
     static getter(method: string, param: number | string): PropertyDescriptor {
         return {
-            get: function (this: Record<string, (param: number | string) => string>) {
+            get(this: Record<string, (param: number | string) => string>) {
                 return this[method](param);
             },
             configurable: true,
@@ -2093,8 +2092,8 @@ class SceneManager {
             await this.initialize();
             this.goto(sceneClass);
             Graphics.startGameLoop();
-        } catch (e) {
-            this.catchException(e);
+        } catch (error) {
+            this.catchException(error);
         }
     }
 
@@ -2158,8 +2157,8 @@ class SceneManager {
             for (let i = 0; i < n; i++) {
                 this.updateMain();
             }
-        } catch (e) {
-            this.catchException(e);
+        } catch (error) {
+            this.catchException(error);
         }
     }
 
@@ -3258,7 +3257,7 @@ class BattleManager {
 
     static displayEscapeFailureMessage(): void {
         $gameMessage.add(TextManager.escapeStart.format($gameParty.name()));
-        $gameMessage.add("\\." + TextManager.escapeFailure);
+        $gameMessage.add(String.raw`\.` + TextManager.escapeFailure);
     }
 
     static displayRewards(): void {
@@ -3271,14 +3270,14 @@ class BattleManager {
         const exp = this._rewards.exp;
         if (exp > 0) {
             const text = TextManager.obtainExp.format(exp, TextManager.exp);
-            $gameMessage.add("\\." + text);
+            $gameMessage.add(String.raw`\.` + text);
         }
     }
 
     static displayGold(): void {
         const gold = this._rewards.gold;
         if (gold > 0) {
-            $gameMessage.add("\\." + TextManager.obtainGold.format(gold));
+            $gameMessage.add(String.raw`\.` + TextManager.obtainGold.format(gold));
         }
     }
 
@@ -3371,7 +3370,7 @@ class PluginManager {
         script.defer = true;
         script.onerror = this.onError.bind(this);
         script._url = url;
-        document.body.appendChild(script);
+        document.body.append(script);
     }
 
     static onError(e: Event | string): void {

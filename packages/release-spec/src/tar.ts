@@ -13,14 +13,14 @@ function createTarHeader(name: string, size: number, type: string) {
   header.write('00000000000\0', 136);
   header.fill(0x20, 148, 156);
   header.write(type, 156);
-  header.write('ustar\x0000', 257);
+  header.write('ustar\u000000', 257);
   const checksum = header.reduce((sum, byte) => sum + byte, 0);
   header.write(`${checksum.toString(8).padStart(6, '0')}\0 `, 148);
   return header;
 }
 
-export function createTarBuffer(entries: ArchiveEntry[]) {
-  const chunks: Buffer[] = [];
+export function createTarBuffer(entries: Array<ArchiveEntry>) {
+  const chunks: Array<Buffer> = [];
   const append = (name: string, content: Buffer, type: string) => {
     chunks.push(createTarHeader(name, content.length, type), content);
     const padding = (blockSize - (content.length % blockSize)) % blockSize;
@@ -30,8 +30,12 @@ export function createTarBuffer(entries: ArchiveEntry[]) {
   };
 
   for (const { relativePath, content } of [...entries].sort((a, b) => {
-    if (a.relativePath < b.relativePath) return -1;
-    if (a.relativePath > b.relativePath) return 1;
+    if (a.relativePath < b.relativePath) {
+      return -1;
+    }
+    if (a.relativePath > b.relativePath) {
+      return 1;
+    }
     return 0;
   })) {
     if (Buffer.byteLength(relativePath) > 100) {

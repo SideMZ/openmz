@@ -20,7 +20,9 @@ export async function buildRelease({ outDir = defaultReleaseDir, version, runtim
     version ?? runtime?.metadata.version ?? process.env.RELEASE_TAG ?? process.env.GITHUB_REF_NAME,
   );
   const built = runtime ?? (await buildRuntime({ version: releaseVersion }));
-  if (built.metadata.version !== releaseVersion) throw new Error('Runtime and release versions must match.');
+  if (built.metadata.version !== releaseVersion) {
+    throw new Error('Runtime and release versions must match.');
+  }
   const includedFiles = built.files;
   const entries = await Promise.all(
     includedFiles.map(async (relativePath) => ({

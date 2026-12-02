@@ -1,16 +1,24 @@
+import type buffer from 'node:buffer';
 import type { Buffer } from 'node:buffer';
+import type crypto from 'node:crypto';
+import type fs from 'node:fs';
 import type { Stats } from 'node:fs';
+import type http from 'node:http';
+import type https from 'node:https';
+import type path from 'node:path';
+import type url from 'node:url';
+import type zlib from 'node:zlib';
 import type { ArchiveEntry, ReleaseManifest, RuntimeMetadata } from '@openmz-internal/release-spec';
 
 export interface NodeModules {
-  fs: typeof import('node:fs');
-  path: typeof import('node:path');
-  url: typeof import('node:url');
-  buffer: typeof import('node:buffer');
-  http: typeof import('node:http');
-  https: typeof import('node:https');
-  crypto: typeof import('node:crypto');
-  zlib: typeof import('node:zlib');
+  fs: typeof fs;
+  path: typeof path;
+  url: typeof url;
+  buffer: typeof buffer;
+  http: typeof http;
+  https: typeof https;
+  crypto: typeof crypto;
+  zlib: typeof zlib;
 }
 
 export type NodeRequire = <K extends keyof NodeModules>(name: K) => NodeModules[K];
@@ -28,7 +36,7 @@ export interface FetchOptions {
 export interface FetchResult {
   buffer: Buffer;
   finalUrl: string;
-  redirectChain: string[];
+  redirectChain: Array<string>;
 }
 
 export interface ProjectOptions {
@@ -55,13 +63,13 @@ export type UpdateProgress = DownloadProgress | { phase: 'verify' } | { phase: '
 
 export interface InstallOptions extends ProjectOptions {
   update: UpdateCheck;
-  onProgress?: (event: UpdateProgress) => unknown;
+  onProgress?: (event: UpdateProgress) => void | Promise<void>;
   onDownload?: (event: DownloadProgress) => void;
   signal?: AbortSignal;
 }
 
 export interface InstallResult extends RuntimeMetadata {
-  updatedFiles: string[];
+  updatedFiles: Array<string>;
   backupRelativeDir: string;
   requiresRestart: true;
 }
@@ -73,7 +81,7 @@ export interface PlannedUpgradeFile extends ArchiveEntry {
 
 export interface UpgradePlan {
   root: string;
-  files: PlannedUpgradeFile[];
+  files: Array<PlannedUpgradeFile>;
 }
 
 export type UpdaterErrorCode =
@@ -98,7 +106,9 @@ export type UpdaterErrorCode =
   | 'UNSAFE_TARGET_PATH'
   | 'ROLLBACK_INCOMPLETE';
 
+export type UpdaterErrorDetails = Readonly<Record<string, string | number | ReadonlyArray<string>>>;
+
 export interface UpdaterError extends Error {
   readonly code: UpdaterErrorCode;
-  readonly details?: Readonly<Record<string, unknown>>;
+  readonly details?: UpdaterErrorDetails;
 }

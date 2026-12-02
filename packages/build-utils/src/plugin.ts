@@ -21,7 +21,9 @@ export async function buildPlugin({ entry, outFile, transformPrototype = true, b
     .root()
     .children()
     .filter((node) => {
-      if (node.kind() !== 'comment') return false;
+      if (node.kind() !== 'comment') {
+        return false;
+      }
       const text = node.text();
       return text.startsWith('/*:') || text.startsWith('/*~struct~');
     })

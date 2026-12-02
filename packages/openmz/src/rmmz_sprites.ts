@@ -582,7 +582,7 @@ class Sprite_Battler extends Sprite_Clickable {
         this.setupDamagePopup();
         if (this._damages.length > 0) {
             for (const damage of this._damages) {
-                damage.update!();
+                damage.update();
             }
             if (!this._damages[0].isPlaying()) {
                 this.destroyDamageSprite(this._damages[0]);
@@ -616,7 +616,7 @@ class Sprite_Battler extends Sprite_Clickable {
     }
 
     createDamageSprite(): void {
-        const last = this._damages[this._damages.length - 1];
+        const last = this._damages.at(-1);
         const sprite = new Sprite_Damage();
         if (last) {
             sprite.x = last.x + 8;
@@ -700,7 +700,7 @@ class Sprite_Actor extends Sprite_Battler {
     declare _actor: Game_Actor;
 
     constructor(...args: [battler?: Game_Actor]) {
-        super(...args!);
+        super(...args);
     }
 
     static MOTIONS: Record<RMMZ.BattlerMotionType, Sprite_Actor.Motion> = {
@@ -1858,7 +1858,7 @@ class Sprite_AnimationMV extends Sprite {
  */
 class Sprite_Battleback extends TilingSprite {
     constructor(...args: [type: 0 | 1]) {
-        super(...args!);
+        super(...args);
     }
 
     initialize(type: 0 | 1): void;
@@ -3419,7 +3419,7 @@ class Spriteset_Base extends Sprite {
         const sprite = new (mv ? Sprite_AnimationMV : Sprite_Animation)();
         const targetSprites = this.makeTargetSprites(targets);
         const baseDelay = this.animationBaseDelay();
-        const previous = delay > baseDelay ? this.lastAnimationSprite() : null;
+        const previous = delay > baseDelay ? (this.lastAnimationSprite() ?? null) : null;
         if (this.animationShouldMirror(targets[0])) {
             mirror = !mirror;
         }
@@ -3444,8 +3444,8 @@ class Spriteset_Base extends Sprite {
         return targetSprites;
     }
 
-    lastAnimationSprite(): Sprite_Animation | Sprite_AnimationMV {
-        return this._animationSprites[this._animationSprites.length - 1];
+    lastAnimationSprite(): Sprite_Animation | Sprite_AnimationMV | undefined {
+        return this._animationSprites.at(-1);
     }
 
     isAnimationForEach(animation: RMMZ.AnimationData): boolean {
@@ -3685,7 +3685,7 @@ class Spriteset_Map extends Spriteset_Base {
         if (targetSprite) {
             const sprite = new Sprite_Balloon();
             sprite.targetObject = request.target;
-            sprite.setup(targetSprite!, request.balloonId);
+            sprite.setup(targetSprite, request.balloonId);
             this._effectsContainer.addChild(sprite);
             this._balloonSprites.push(sprite);
         }

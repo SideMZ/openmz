@@ -12,7 +12,7 @@ const TRAILING_DOT_OR_SPACE_PATTERN = /[. ]$/;
 const REQUIRED_RUNTIME_FILES = [...coreScripts.map((name) => `js/${name}`), 'js/libs/pixi.js', statePath] as const;
 
 export interface VerifiedPackage {
-  entries: ArchiveEntry[];
+  entries: Array<ArchiveEntry>;
   metadata: RuntimeMetadata;
 }
 
@@ -38,7 +38,7 @@ export function verifyArchiveIntegrity(
  * Rejects archives that would write outside `js/`, touch plugin setup,
  * contain case-insensitive duplicate paths, or have file/directory collisions.
  */
-export function validateArchiveEntries(entries: ArchiveEntry[]): void {
+export function validateArchiveEntries(entries: Array<ArchiveEntry>): void {
   if (!entries.length) {
     throw createUpdaterError('INVALID_ARCHIVE', 'Archive contains no core files.');
   }
@@ -74,17 +74,30 @@ export function validateArchiveEntries(entries: ArchiveEntry[]): void {
   }
 }
 
-function parseRuntimeMetadataEntry(entry: ArchiveEntry): RuntimeMetadata {
+function parseRuntimeMetadataEntry(entry: ArchiveEntry, manifest: ParsedManifest): RuntimeMetadata {
   let raw: unknown;
   try {
     raw = JSON.parse(entry.content.toString('utf8'));
-  } catch (cause) {
-    throw createUpdaterError('METADATA_MISMATCH', 'Runtime metadata in archive is not valid JSON.', { cause });
+  } catch (error) {
+    throw createUpdaterError('METADATA_MISMATCH', 'Runtime metadata in archive is not valid JSON.', { cause: error });
   }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw createUpdaterError('METADATA_MISMATCH', 'Runtime metadata in archive is invalid.');
   }
-  return raw as RuntimeMetadata;
+  const { name, version, pixiVersion, format } = manifest;
+  if (
+    !('name' in raw) ||
+    raw.name !== name ||
+    !('version' in raw) ||
+    raw.version !== version ||
+    !('pixiVersion' in raw) ||
+    raw.pixiVersion !== pixiVersion ||
+    !('format' in raw) ||
+    raw.format !== format
+  ) {
+    throw createUpdaterError('METADATA_MISMATCH', 'Runtime metadata does not match the manifest.');
+  }
+  return { name, version, pixiVersion, format };
 }
 
 export function unpackAndValidatePackage(
@@ -97,8 +110,8 @@ export function unpackAndValidatePackage(
   let tarBuffer: Buffer;
   try {
     tarBuffer = nodeRequire('zlib').gunzipSync(compressedArchive);
-  } catch (cause) {
-    throw createUpdaterError('INVALID_ARCHIVE', 'Failed to decompress runtime archive.', { cause });
+  } catch (error) {
+    throw createUpdaterError('INVALID_ARCHIVE', 'Failed to decompress runtime archive.', { cause: error });
   }
 
   const entries = parseTarBuffer(tarBuffer);
@@ -111,15 +124,9 @@ export function unpackAndValidatePackage(
     }
   }
 
-  const metadata = parseRuntimeMetadataEntry(entryByPath.get(statePath)!);
-  if (
-    metadata.name !== manifest.name ||
-    metadata.version !== manifest.version ||
-    metadata.pixiVersion !== manifest.pixiVersion ||
-    metadata.format !== manifest.format
-  ) {
-    throw createUpdaterError('METADATA_MISMATCH', 'Runtime metadata does not match the manifest.');
+  const metadataEntry = entryByPath.get(statePath);
+  if (!metadataEntry) {
+    throw createUpdaterError('MISSING_RUNTIME_FILE', `Missing runtime file: ${statePath}`);
   }
-
-  return { entries, metadata };
+  return { entries, metadata: parseRuntimeMetadataEntry(metadataEntry, manifest) };
 }

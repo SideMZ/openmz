@@ -1,8 +1,8 @@
-import type { UpdaterError, UpdaterErrorCode } from './types.ts';
+import type { UpdaterError, UpdaterErrorCode, UpdaterErrorDetails } from './types.ts';
 
 export interface UpdaterErrorOptions {
   cause?: unknown;
-  details?: Readonly<Record<string, unknown>>;
+  details?: UpdaterErrorDetails;
 }
 
 /**
@@ -26,6 +26,8 @@ export function createUpdaterError(
       enumerable: true,
     });
   }
+  // defineProperty above installs the updater error contract.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   return error as UpdaterError;
 }
 
@@ -36,6 +38,8 @@ export function isUpdaterError(value: unknown): value is UpdaterError {
 }
 
 export function formatErrorMessage(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message;
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
   return String(error);
 }

@@ -27,7 +27,9 @@ export function emitEngineSource(source: string) {
         const owner = node
           .ancestors()
           .find((ancestor) => ancestor.kind() === 'class_declaration' || ancestor.kind() === 'class');
-        if (owner?.field('name')?.text() !== 'Sprite_Name') return [];
+        if (owner?.field('name')?.text() !== 'Sprite_Name') {
+          return [];
+        }
       }
       const replacement = (node.kind() === 'identifier' ? names : methods).get(node.text());
       return replacement ? [node.replace(replacement)] : [];
@@ -36,15 +38,21 @@ export function emitEngineSource(source: string) {
   root = parse(Lang.JavaScript, renamed).root();
   const edits = [];
   for (const node of root.findAll({ rule: { kind: 'class_declaration' } })) {
-    const name = node.field('name')!;
+    const name = node.field('name');
+    if (!name) {
+      continue;
+    }
     const target = nested.get(name.text());
-    if (!target) continue;
+    if (!target) {
+      continue;
+    }
     const [owner, member] = target;
-    const assignment = root.find(`${owner}.${member} = ${name.text()}`);
-    if (!assignment) throw new Error(`Missing nested class assignment: ${owner}.${member}`);
+    const assignment = root.find(`${owner}.${member} = ${name.text()}`)?.parent();
+    if (!assignment) {
+      throw new Error(`Missing nested class assignment: ${owner}.${member}`);
+    }
     const body = node.text().slice(name.range().end.index - node.range().start.index);
-    edits.push(node.replace(`${owner}.${member} = class ${member}${body};`));
-    edits.push(assignment.parent()!.replace(''));
+    edits.push(node.replace(`${owner}.${member} = class ${member}${body};`), assignment.replace(''));
   }
   return root.commitEdits(edits);
 }

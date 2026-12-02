@@ -896,8 +896,8 @@ declare namespace RMMZ {
                   string /* Image Name */,
                   number /* Origin */,
                   0 | 1 /* Direct designation or Designation with variables */,
-                  number | VariableID /* X */,
-                  number | VariableID /* Y */,
+                  number /* X */,
+                  number /* Y */,
                   number /* Scale X */,
                   number /* Scale Y */,
                   number /* Opacity */,
@@ -912,8 +912,8 @@ declare namespace RMMZ {
                   string /* Image Name */,
                   number /* Origin */,
                   0 | 1 /* Direct designation or Designation with variables */,
-                  number | VariableID /* X */,
-                  number | VariableID /* Y */,
+                  number /* X */,
+                  number /* Y */,
                   number /* Scale X */,
                   number /* Scale Y */,
                   number /* Opacity */,
@@ -1070,7 +1070,7 @@ declare namespace RMMZ {
         /* Show Battle Animation */
         | CommandData<337, [EnemyID, AnimationID, boolean]>
         /* Force Action */
-        | CommandData<339, [...([0, EnemyID] | [1, ActorID]), SkillID, ActorID | EnemyID]>
+        | CommandData<339, [...([0, EnemyID] | [1, ActorID]), SkillID, ActorID]>
         /* Abort Battle */
         | CommandData<340>
         /* Open Menu Screen */
@@ -1173,7 +1173,7 @@ declare namespace RMMZ {
     export interface TestBattler {
         actorId: ActorID;
         level: number;
-        equips: (WeaponID | ArmorID)[];
+        equips: WeaponID[];
     }
     export interface TitleCommandWindow {
         background: TextWindowBackgroundType;

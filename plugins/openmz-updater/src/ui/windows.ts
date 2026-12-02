@@ -2,14 +2,14 @@ import type { UpdaterCommand } from './presenter.ts';
 import { wrapMessageLines, wrapTextLine } from './presenter.ts';
 
 export interface UpdaterMessageWindow extends Window_Base {
-  setMessage(title: string, lines: string[], progress?: number): void;
+  setMessage(title: string, lines: Array<string>, progress?: number): void;
   drawProgress(progress: number, x: number, y: number, width: number): void;
-  wrapLine(text: string, width: number): string[];
+  wrapLine(text: string, width: number): Array<string>;
 }
 
 export interface UpdaterConfirmWindow extends Window_HorzCommand {
-  _openMzCommands: UpdaterCommand[] | undefined;
-  setCommands(commands: UpdaterCommand[]): void;
+  _openMzCommands: Array<UpdaterCommand> | undefined;
+  setCommands(commands: Array<UpdaterCommand>): void;
 }
 
 export interface UpdaterWindowConstructors {
@@ -30,7 +30,7 @@ export function createUpdaterWindows(): UpdaterWindowConstructors {
       this.openness = 0;
     }
 
-    setMessage(title: string, lines: string[], progress?: number) {
+    setMessage(title: string, lines: Array<string>, progress?: number) {
       const inset = this.itemPadding();
       const width = Math.max(1, this.innerWidth - inset * 2);
       const measure = (value: string) => this.textWidth(value);
@@ -85,7 +85,7 @@ export function createUpdaterWindows(): UpdaterWindowConstructors {
   }
 
   class Window_OpenMzConfirm extends Window_HorzCommand {
-    declare _openMzCommands: UpdaterCommand[] | undefined;
+    declare _openMzCommands: Array<UpdaterCommand> | undefined;
 
     initialize(rect: Rectangle) {
       super.initialize(rect);
@@ -97,7 +97,7 @@ export function createUpdaterWindows(): UpdaterWindowConstructors {
       return Math.max(1, Math.min(2, this._openMzCommands?.length || 1));
     }
 
-    setCommands(commands: UpdaterCommand[]) {
+    setCommands(commands: Array<UpdaterCommand>) {
       this._openMzCommands = commands;
       this.refresh();
       this.select(0);

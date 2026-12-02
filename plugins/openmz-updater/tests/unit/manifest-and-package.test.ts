@@ -96,12 +96,12 @@ test('parseTarBuffer validates checksums, framing, truncation, and entry types',
   );
 });
 
-test('validateArchiveEntries rejects path collisions, case duplicates, and unsafe segments', () => {
-  const item = (relativePath: string) => ({
-    relativePath,
-    content: Buffer.from('x'),
-  });
+const item = (relativePath: string) => ({
+  relativePath,
+  content: Buffer.from('x'),
+});
 
+test('validateArchiveEntries rejects path collisions, case duplicates, and unsafe segments', () => {
   assert.throws(
     () => validateArchiveEntries([item('js/Main.js'), item('js/main.js')]),
     (error: unknown) => isUpdaterError(error) && error.code === 'DUPLICATE_ARCHIVE_PATH',

@@ -32,8 +32,10 @@ test('resolvePluginName extracts decoded plugin names from script URLs', () => {
   assert.equal(resolvePluginName(''), 'OpenMzUpdater');
 });
 
+const mono = (value: string) => value.length;
+class Rectangle {}
+
 test('wrapTextLine wraps words, paths, and unbroken strings predictably', () => {
-  const mono = (value: string) => value.length;
   assert.deepEqual(wrapTextLine('alpha beta gamma', 10, mono), ['alpha beta', 'gamma']);
   assert.deepEqual(wrapTextLine('js_backup/20260101/main.js', 12, mono), ['js_backup/', '20260101/', 'main.js']);
   assert.deepEqual(wrapTextLine('abcdefghij', 4, mono), ['abcd', 'efgh', 'ij']);
@@ -83,14 +85,20 @@ test('Scene_Title ignores background checks while scene is changing and adapts c
     }),
   );
 
-  function FakeWindowBase(this: Record<string, unknown>) {
+  interface FakeWindow {
+    openness: number;
+    height: number;
+    innerWidth: number;
+  }
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- The engine fixture owns this prototype.
+  function FakeWindowBase(this: FakeWindow) {
     this.openness = 255;
     this.height = 0;
     this.innerWidth = 500;
   }
   FakeWindowBase.prototype.initialize = function () {};
 
-  function FakeHorzCommand(this: Record<string, unknown>) {
+  function FakeHorzCommand(this: FakeWindow) {
     FakeWindowBase.call(this);
   }
   FakeHorzCommand.prototype = Object.create(FakeWindowBase.prototype);
@@ -105,12 +113,12 @@ test('Scene_Title ignores background checks while scene is changing and adapts c
   FakeHorzCommand.prototype.close = function () {};
   class FakeSceneTitle {
     declare checkOpenMzUpdate: () => Promise<void>;
-    declare showOpenMzMessage: (title: string, lines: string[]) => void;
-    declare showOpenMzCommands: (commands: [string, string][]) => void;
+    declare showOpenMzMessage: (title: string, lines: Array<string>) => void;
+    declare showOpenMzCommands: (commands: Array<[string, string]>) => void;
     declare createOpenMzUpdater: () => void;
     declare _openMzConfirmWindow?: {
       maxCols: () => number;
-      setCommands: (commands: [string, string][]) => void;
+      setCommands: (commands: Array<[string, string]>) => void;
     };
     create() {}
     isBusy() {
@@ -124,7 +132,11 @@ test('Scene_Title ignores background checks while scene is changing and adapts c
   }
 
   let sceneChanging = false;
-  const manager: { _scene?: unknown; isSceneChanging: () => boolean } = {
+  interface TestSceneManager {
+    _scene?: FakeSceneTitle;
+    isSceneChanging(): boolean;
+  }
+  const manager: TestSceneManager = {
     isSceneChanging: () => sceneChanging,
   };
 
@@ -135,7 +147,7 @@ test('Scene_Title ignores background checks while scene is changing and adapts c
     setTimeout,
     clearTimeout,
     Graphics: { boxWidth: 816, boxHeight: 624 },
-    Rectangle: function () {},
+    Rectangle,
     PluginManager: {
       parameters: () => ({ manifestUrl: pathToFileURL(manifestPath).href }),
     },
@@ -156,7 +168,7 @@ test('Scene_Title ignores background checks while scene is changing and adapts c
 
   const scene = new FakeSceneTitle();
   manager._scene = scene;
-  const shown: string[] = [];
+  const shown: Array<string> = [];
   scene.showOpenMzMessage = (title) => shown.push(title);
   scene.showOpenMzCommands = () => {};
 

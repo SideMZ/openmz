@@ -25,8 +25,8 @@ export interface UpdaterTitleScene extends Scene_Title {
   _openMzConfirmWindow?: UpdaterConfirmWindow;
   _openMzUpdate?: UpdateCheck;
   createOpenMzUpdater(): void;
-  showOpenMzMessage(title: string, lines: string[], progress?: number): void;
-  showOpenMzCommands(commands: UpdaterCommand[]): void;
+  showOpenMzMessage(title: string, lines: Array<string>, progress?: number): void;
+  showOpenMzCommands(commands: Array<UpdaterCommand>): void;
   checkOpenMzUpdate(): Promise<void>;
   runOpenMzUpdate(): Promise<void>;
   closeOpenMzUpdater(): void;
@@ -36,8 +36,12 @@ const DIALOG_MAX_WIDTH = 540;
 const DIALOG_HORIZONTAL_MARGIN = 48;
 
 function isSceneStillActive(scene: UpdaterTitleScene): boolean {
-  if (typeof SceneManager === 'undefined') return false;
-  if (SceneManager._scene !== scene) return false;
+  if (typeof SceneManager === 'undefined') {
+    return false;
+  }
+  if (SceneManager._scene !== scene) {
+    return false;
+  }
   if (typeof SceneManager.isSceneChanging === 'function' && SceneManager.isSceneChanging()) {
     return false;
   }
@@ -53,9 +57,12 @@ function presentDialog(scene: UpdaterTitleScene, view: DialogView): void {
 
 export function attachUpdaterToSceneTitle(env: UpdaterEnvironment): void {
   const { Window_OpenMzMessage, Window_OpenMzConfirm } = createUpdaterWindows();
+  // This plugin supplies the updater methods on the engine prototype below.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const title = Scene_Title.prototype as UpdaterTitleScene;
   let hasAutoChecked = false;
 
+  // oxlint-disable-next-line typescript/unbound-method -- Called with the scene receiver below.
   const originalCreate = title.create;
   title.create = function (this: UpdaterTitleScene) {
     originalCreate.call(this);
@@ -65,6 +72,7 @@ export function attachUpdaterToSceneTitle(env: UpdaterEnvironment): void {
     }
   };
 
+  // oxlint-disable-next-line typescript/unbound-method -- Called with the scene receiver below.
   const originalIsBusy = title.isBusy;
   title.isBusy = function (this: UpdaterTitleScene) {
     return (
@@ -73,6 +81,7 @@ export function attachUpdaterToSceneTitle(env: UpdaterEnvironment): void {
   };
 
   if (typeof title.terminate === 'function') {
+    // oxlint-disable-next-line typescript/unbound-method -- Called with the scene receiver below.
     const originalTerminate = title.terminate;
     title.terminate = function (this: UpdaterTitleScene) {
       if (this._openMzState === 'checking') {
@@ -83,36 +92,54 @@ export function attachUpdaterToSceneTitle(env: UpdaterEnvironment): void {
   }
 
   title.createOpenMzUpdater = function (this: UpdaterTitleScene) {
-    if (this._openMzMessageWindow) return;
+    if (this._openMzMessageWindow) {
+      return;
+    }
     const width = Math.min(DIALOG_MAX_WIDTH, Graphics.boxWidth - DIALOG_HORIZONTAL_MARGIN);
     const x = Math.floor((Graphics.boxWidth - width) / 2);
     this._openMzMessageWindow = new Window_OpenMzMessage(new Rectangle(x, 0, width, this.calcWindowHeight(1, false)));
     this._openMzConfirmWindow = new Window_OpenMzConfirm(new Rectangle(x, 0, width, this.calcWindowHeight(1, true)));
-    this._openMzConfirmWindow.setHandler('update', this.runOpenMzUpdate.bind(this));
-    this._openMzConfirmWindow.setHandler('check', this.checkOpenMzUpdate.bind(this));
-    this._openMzConfirmWindow.setHandler('reload', env.reloadApp);
+    this._openMzConfirmWindow.setHandler('update', () => {
+      void this.runOpenMzUpdate();
+    });
+    this._openMzConfirmWindow.setHandler('check', () => {
+      void this.checkOpenMzUpdate();
+    });
+    this._openMzConfirmWindow.setHandler('reload', () => env.reloadApp());
     this._openMzConfirmWindow.setHandler('close', this.closeOpenMzUpdater.bind(this));
     this._openMzConfirmWindow.setHandler('cancel', this.closeOpenMzUpdater.bind(this));
     this.addWindow(this._openMzMessageWindow);
     this.addWindow(this._openMzConfirmWindow);
   };
 
-  title.showOpenMzMessage = function (this: UpdaterTitleScene, heading: string, lines: string[], progress?: number) {
+  title.showOpenMzMessage = function (
+    this: UpdaterTitleScene,
+    heading: string,
+    lines: Array<string>,
+    progress?: number,
+  ) {
     this.createOpenMzUpdater();
     this._openMzUpdaterActive = true;
     this._commandWindow?.deactivate();
-    const message = this._openMzMessageWindow!;
-    const commands = this._openMzConfirmWindow!;
+    const message = this._openMzMessageWindow;
+    const commands = this._openMzConfirmWindow;
+    if (!message || !commands) {
+      throw new Error('OpenMZ updater windows were not initialized.');
+    }
     message.setMessage(heading, lines, progress);
     message.y = Math.max(0, Math.floor((Graphics.boxHeight - message.height - commands.height) / 2));
     commands.y = message.y + message.height;
     message.open();
   };
 
-  title.showOpenMzCommands = function (this: UpdaterTitleScene, commands: UpdaterCommand[]) {
-    this._openMzConfirmWindow!.setCommands(commands);
-    this._openMzConfirmWindow!.open();
-    this._openMzConfirmWindow!.activate();
+  title.showOpenMzCommands = function (this: UpdaterTitleScene, commands: Array<UpdaterCommand>) {
+    const window = this._openMzConfirmWindow;
+    if (!window) {
+      throw new Error('OpenMZ updater command window was not initialized.');
+    }
+    window.setCommands(commands);
+    window.open();
+    window.activate();
   };
 
   title.checkOpenMzUpdate = async function (this: UpdaterTitleScene) {
@@ -177,9 +204,13 @@ export function attachUpdaterToSceneTitle(env: UpdaterEnvironment): void {
     let lastProgressKey = '';
 
     const renderProgress = (event: UpdateProgress) => {
-      if (!isSceneStillActive(this)) return;
+      if (!isSceneStillActive(this)) {
+        return;
+      }
       const snapshot = formatProgressSnapshot(event, texts);
-      if (snapshot.key === lastProgressKey) return;
+      if (snapshot.key === lastProgressKey) {
+        return;
+      }
       lastProgressKey = snapshot.key;
       this.showOpenMzMessage(texts.title, [snapshot.text], snapshot.progress);
     };
@@ -218,7 +249,9 @@ export function attachUpdaterToSceneTitle(env: UpdaterEnvironment): void {
   };
 
   title.closeOpenMzUpdater = function (this: UpdaterTitleScene) {
-    if (this._openMzState === 'installing') return;
+    if (this._openMzState === 'installing') {
+      return;
+    }
     this._openMzState = 'idle';
     this._openMzUpdaterActive = false;
     this._openMzConfirmWindow?.deactivate();

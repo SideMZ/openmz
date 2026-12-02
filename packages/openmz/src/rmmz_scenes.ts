@@ -1883,7 +1883,7 @@ class Scene_Skill extends Scene_ItemBase {
     }
 
     onItemOk(): void {
-        this.actor().setLastMenuSkill(this.item()!);
+        this.actor().setLastMenuSkill(this.item());
         this.determineItem();
     }
 
@@ -2791,7 +2791,7 @@ class Scene_Shop extends Scene_MenuBase {
     onBuyOk(): void {
         this._item = this._buyWindow.item();
         this._buyWindow.hide();
-        this._numberWindow.setup(this._item!, this.maxBuy(), this.buyingPrice());
+        this._numberWindow.setup(this._item, this.maxBuy(), this.buyingPrice());
         this._numberWindow.setCurrencyUnit(this.currencyUnit());
         this._numberWindow.show();
         this._numberWindow.activate();
@@ -2823,11 +2823,11 @@ class Scene_Shop extends Scene_MenuBase {
         this._item = this._sellWindow.item();
         this._categoryWindow.hide();
         this._sellWindow.hide();
-        this._numberWindow.setup(this._item!, this.maxSell(), this.sellingPrice());
+        this._numberWindow.setup(this._item, this.maxSell(), this.sellingPrice());
         this._numberWindow.setCurrencyUnit(this.currencyUnit());
         this._numberWindow.show();
         this._numberWindow.activate();
-        this._statusWindow.setItem(this._item!);
+        this._statusWindow.setItem(this._item);
         this._statusWindow.show();
     }
 
@@ -2886,7 +2886,7 @@ class Scene_Shop extends Scene_MenuBase {
 
     maxBuy(): number {
         const num = $gameParty.numItems(this._item);
-        const max = $gameParty.maxItems(this._item!) - num;
+        const max = $gameParty.maxItems(this._item) - num;
         const price = this.buyingPrice();
         if (price > 0) {
             return Math.min(max, Math.floor(this.money() / price));

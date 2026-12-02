@@ -7,9 +7,9 @@ export type UpdaterCommand = [label: string, symbol: UpdaterCommandSymbol];
 
 export interface DialogView {
   title: string;
-  lines: string[];
+  lines: Array<string>;
   progress?: number;
-  commands?: UpdaterCommand[];
+  commands?: Array<UpdaterCommand>;
 }
 
 export interface ProgressSnapshot {
@@ -104,8 +104,8 @@ export function createErrorView(
  * Wraps a single line of text to fit within `maxWidth`, breaking at whitespace
  * and path separators first and falling back to character-level wrapping.
  */
-export function wrapTextLine(text: string, maxWidth: number, measureText: (value: string) => number): string[] {
-  const lines: string[] = [];
+export function wrapTextLine(text: string, maxWidth: number, measureText: (value: string) => number): Array<string> {
+  const lines: Array<string> = [];
   let line = '';
   const tokens = text.match(/(?:[^/\s]+\/*|\/+)\s*/g) || [];
 
@@ -133,7 +133,11 @@ export function wrapTextLine(text: string, maxWidth: number, measureText: (value
   return lines;
 }
 
-export function wrapMessageLines(lines: string[], maxWidth: number, measureText: (value: string) => number): string[] {
+export function wrapMessageLines(
+  lines: Array<string>,
+  maxWidth: number,
+  measureText: (value: string) => number,
+): Array<string> {
   return lines.flatMap((text) =>
     String(text)
       .split(/\r?\n/)

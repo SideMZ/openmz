@@ -16,8 +16,8 @@ describe('OpenMzPixi3D bundle preflight', () => {
       PIXI: { VERSION: '5.3.12' },
     });
 
-    expect(() => vm.runInContext(bundled, vanillaMz)).toThrow(
-      /OpenMzPixi3D requires OpenMZ 2\.0\.0 or later \(detected MZ 1\.8\.0\)\./,
-    );
+    expect(() => {
+      vm.runInContext(bundled, vanillaMz);
+    }).toThrow(/OpenMzPixi3D requires OpenMZ 2\.0\.0 or later \(detected MZ 1\.8\.0\)\./);
   });
 });

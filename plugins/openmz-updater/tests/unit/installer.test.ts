@@ -1,9 +1,9 @@
 import type { TestContext } from 'vitest';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs';
+import fs from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import * as path from 'node:path';
+import path from 'node:path';
 import { test } from 'vitest';
 import { isUpdaterError } from '../../src/errors.ts';
 import { applyUpgradePlan, planUpgrade } from '../../src/installer.ts';
@@ -16,7 +16,7 @@ async function createTempProject(t: TestContext) {
   return { dir, projectRoot };
 }
 
-function joinPath(...parts: string[]) {
+function joinPath(...parts: Array<string>) {
   return path.join(...parts);
 }
 

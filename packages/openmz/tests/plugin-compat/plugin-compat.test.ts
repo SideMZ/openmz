@@ -1,3 +1,4 @@
+import type { Point as PixiPoint, VERSION as pixiVersion } from 'pixi.js';
 import type {} from '@vitest/browser-playwright';
 import { assert, expect, onTestFinished, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
@@ -57,10 +58,12 @@ type Scenes = {
     _menuButton?: ClickableSprite;
     _spriteset: {
       _pictureContainer: {
-        children: (ClickableSprite & {
-          _pictureId: number;
-          bitmap: GameBitmap | null;
-        })[];
+        children: Array<
+          ClickableSprite & {
+            _pictureId: number;
+            bitmap: GameBitmap | null;
+          }
+        >;
       };
     };
     callMenu(): void;
@@ -85,7 +88,7 @@ type Scenes = {
 };
 
 type GameWindow = Window & {
-  PIXI: Pick<typeof import('pixi.js'), 'VERSION' | 'Point'>;
+  PIXI: { VERSION: typeof pixiVersion; Point: typeof PixiPoint };
   Bitmap: {
     new (width: number, height: number): GameBitmap;
     snap(scene: GameScene): GameBitmap;
@@ -117,17 +120,17 @@ type GameWindow = Window & {
   };
   Tilemap: {
     prototype: { initialize(): void };
-    Layer: { prototype: { initialize(...args: unknown[]): void } };
-    CombinedLayer: { prototype: { initialize(...args: unknown[]): void } };
+    Layer: { prototype: { initialize(...args: Array<unknown>): void } };
+    CombinedLayer: { prototype: { initialize(...args: Array<unknown>): void } };
   };
   ScreenSprite: { prototype: { initialize(): void } };
   WindowLayer: { prototype: { initialize(): void } };
   Weather: { prototype: { initialize(): void } };
   ColorFilter: { prototype: { initialize(): void } };
   Sprite_Animation: { prototype: { initialize(): void } };
-  Window_Base: abstract new (...args: never[]) => object;
+  Window_Base: abstract new (...args: Array<never>) => object;
   Game_Interpreter: new () => {
-    setup(commands: ReturnType<typeof eventCommand>[]): void;
+    setup(commands: Array<ReturnType<typeof eventCommand>>): void;
     update(): void;
   };
   Graphics: { boxWidth: number };
@@ -141,7 +144,7 @@ type GameWindow = Window & {
   };
   $gameVariables: { value(id: number): number };
   $gameSwitches: { value(id: number): boolean };
-  $dataCommonEvents: unknown[];
+  $dataCommonEvents: Array<unknown>;
 };
 
 const pluginName = 'OpenMZCompatibilityProbe';
@@ -172,11 +175,11 @@ function waitForScene<Name extends keyof Scenes>(game: GameWindow, name: Name) {
   );
 }
 
-function eventCommand(code: number, ...parameters: unknown[]) {
+function eventCommand(code: number, ...parameters: Array<unknown>) {
   return { code, indent: 0, parameters };
 }
 
-function runEventCommands(game: GameWindow, ...commands: ReturnType<typeof eventCommand>[]) {
+function runEventCommands(game: GameWindow, ...commands: Array<ReturnType<typeof eventCommand>>) {
   const interpreter = new game.Game_Interpreter();
   interpreter.setup([...commands, eventCommand(0)]);
   interpreter.update();

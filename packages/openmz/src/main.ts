@@ -41,8 +41,8 @@ class Main {
         const loadingSpinnerImage = document.createElement("div");
         loadingSpinner.id = "loadingSpinner";
         loadingSpinnerImage.id = "loadingSpinnerImage";
-        loadingSpinner.appendChild(loadingSpinnerImage);
-        document.body.appendChild(loadingSpinner);
+        loadingSpinner.append(loadingSpinnerImage);
+        document.body.append(loadingSpinner);
     }
 
     eraseLoadingSpinner(): void {
@@ -79,7 +79,7 @@ class Main {
             script.onload = this.onScriptLoad.bind(this);
             script.onerror = this.onScriptError.bind(this) as OnErrorEventHandler;
             script._url = url;
-            document.body.appendChild(script);
+            document.body.append(script);
         }
         this.numScripts = scriptUrls.length;
         window.addEventListener("load", this.onWindowLoad.bind(this));
@@ -102,7 +102,7 @@ class Main {
             const errorPrinter = document.createElement("div");
             errorPrinter.id = "errorPrinter";
             errorPrinter.innerHTML = this.makeErrorHtml(name, message);
-            document.body.appendChild(errorPrinter);
+            document.body.append(errorPrinter);
         }
     }
 

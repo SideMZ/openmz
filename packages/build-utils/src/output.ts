@@ -1,4 +1,4 @@
-import type { InputOptions, OutputChunk, OutputOptions } from 'rolldown';
+import type { InputOptions, OutputOptions } from 'rolldown';
 import { resolve } from 'node:path';
 import { format } from 'oxfmt';
 import { rolldown } from 'rolldown';
@@ -21,7 +21,7 @@ export async function bundleScript(input: string, { external, ...output }: Bundl
       strict: false,
       ...output,
     });
-    return (result.output[0] as OutputChunk).code;
+    return result.output[0].code;
   } finally {
     await bundle.close();
   }

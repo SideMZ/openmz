@@ -12,7 +12,7 @@ export async function buildUpdater({ outFile = defaultOutFile }: { outFile?: str
   });
 }
 
-const isDirectRun = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isDirectRun = process.argv[1] && resolve(process.argv[1]) === import.meta.filename;
 
 if (isDirectRun) {
   const file = await buildUpdater();

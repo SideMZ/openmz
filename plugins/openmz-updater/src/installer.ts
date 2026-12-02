@@ -7,7 +7,7 @@ type FsModule = NodeModules['fs'];
 type PathModule = NodeModules['path'];
 
 function isErrno(error: unknown, code: string): boolean {
-  return (error as NodeJS.ErrnoException | null)?.code === code;
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
 }
 
 /** Returns lstat of a regular file, `undefined` if missing, or throws for non-regular entries. */
@@ -16,7 +16,9 @@ function inspectTargetFile(fs: FsModule, filePath: string): Stats | undefined {
   try {
     stat = fs.lstatSync(filePath);
   } catch (error) {
-    if (isErrno(error, 'ENOENT')) return undefined;
+    if (isErrno(error, 'ENOENT')) {
+      return undefined;
+    }
     throw error;
   }
   if (!stat.isFile()) {
@@ -30,13 +32,15 @@ function inspectIntermediateDirectories(
   fs: FsModule,
   path: PathModule,
   root: string,
-  segments: string[],
+  segments: Array<string>,
   checkedDirs: Set<string>,
 ): void {
   let current = root;
   for (let index = 0; index < segments.length - 1; index++) {
     current = path.join(current, segments[index]);
-    if (checkedDirs.has(current)) continue;
+    if (checkedDirs.has(current)) {
+      continue;
+    }
     try {
       const stat = fs.lstatSync(current);
       if (!stat.isDirectory()) {
@@ -61,8 +65,9 @@ function removeDirectory(fs: FsModule, directory: string): void {
   }
 }
 
+const pad = (value: number) => String(value).padStart(2, '0');
+
 export function formatBackupTimestamp(date: Date = new Date()): string {
-  const pad = (value: number) => String(value).padStart(2, '0');
   return (
     `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-` +
     `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
@@ -78,7 +83,9 @@ function createBackupDir(fs: FsModule, path: PathModule, root: string): string {
       fs.mkdirSync(candidate);
       return candidate;
     } catch (error) {
-      if (!isErrno(error, 'EEXIST')) throw error;
+      if (!isErrno(error, 'EEXIST')) {
+        throw error;
+      }
     }
   }
 }
@@ -87,10 +94,15 @@ function createBackupDir(fs: FsModule, path: PathModule, root: string): string {
  * Preflights every target path before mutating the project directory.
  * Rejects symlinked directories or non-regular target files.
  */
-export function planUpgrade(fs: FsModule, path: PathModule, projectRoot: string, entries: ArchiveEntry[]): UpgradePlan {
+export function planUpgrade(
+  fs: FsModule,
+  path: PathModule,
+  projectRoot: string,
+  entries: Array<ArchiveEntry>,
+): UpgradePlan {
   const root = fs.realpathSync(projectRoot);
   const checkedDirs = new Set<string>();
-  const files: PlannedUpgradeFile[] = entries.map(({ relativePath, content }) => {
+  const files: Array<PlannedUpgradeFile> = entries.map(({ relativePath, content }) => {
     const segments = relativePath.split('/');
     inspectIntermediateDirectories(fs, path, root, segments, checkedDirs);
     const targetPath = path.join(root, ...segments);
@@ -116,13 +128,15 @@ export function applyUpgradePlan(fs: FsModule, path: PathModule, plan: UpgradePl
   const stagedPath = path.join(backupDir, '.openmz-update');
   const backupPathOf = (file: PlannedUpgradeFile) => path.join(backupDir, file.relativePath);
 
-  const createdDirs: string[] = [];
-  const applied: PlannedUpgradeFile[] = [];
+  const createdDirs: Array<string> = [];
+  const applied: Array<PlannedUpgradeFile> = [];
 
   try {
     // Phase 1: Back up existing files before any destination is touched.
     for (const file of files) {
-      if (!file.stat) continue;
+      if (!file.stat) {
+        continue;
+      }
       const destination = backupPathOf(file);
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.copyFileSync(file.targetPath, destination);
@@ -133,7 +147,9 @@ export function applyUpgradePlan(fs: FsModule, path: PathModule, plan: UpgradePl
       const createdDir = fs.mkdirSync(path.dirname(file.targetPath), {
         recursive: true,
       });
-      if (createdDir) createdDirs.push(createdDir);
+      if (createdDir) {
+        createdDirs.push(createdDir);
+      }
 
       fs.writeFileSync(stagedPath, file.content);
       if (file.stat) {
@@ -155,12 +171,12 @@ function rollbackUpgrade(
   backupDir: string,
   stagedPath: string,
   backupPathOf: (file: PlannedUpgradeFile) => string,
-  applied: PlannedUpgradeFile[],
-  createdDirs: string[],
+  applied: Array<PlannedUpgradeFile>,
+  createdDirs: Array<string>,
   originalError: unknown,
 ): never {
-  const rollbackErrors: string[] = [];
-  const attempt = (operation: () => unknown) => {
+  const rollbackErrors: Array<string> = [];
+  const attempt = (operation: () => void) => {
     try {
       operation();
     } catch (rollbackError) {
@@ -180,7 +196,9 @@ function rollbackUpgrade(
   }
 
   attempt(() => {
-    if (fs.existsSync(stagedPath)) fs.unlinkSync(stagedPath);
+    if (fs.existsSync(stagedPath)) {
+      fs.unlinkSync(stagedPath);
+    }
   });
 
   for (let index = createdDirs.length - 1; index >= 0; index--) {

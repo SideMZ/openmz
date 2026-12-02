@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { bundleScript, formatOutput, restorePixiInitializers, transformClasses } from '@openmz-internal/build-utils';
 import { coreScripts, isVersion, runtimeFormat, statePath } from '@openmz-internal/release-spec';
 import { emitEngineSource } from './emit-engine.ts';
+import packageInfo from '../../../package.json' with { type: 'json' };
 
 export interface BuildRuntimeOptions {
   outDir?: string;
@@ -18,10 +19,18 @@ export const runtimeDir = join(packageRoot, 'dist/runtime');
 const engineDir = join(packageRoot, 'src');
 const vendorLibraryDir = join(repoRoot, 'vendor/js/libs');
 const sourceLibraryDir = join(engineDir, 'libs');
-const packageInfo: { version: string } = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
-const pixiInfo: { version: string; license: string } = JSON.parse(
-  await readFile(join(packageRoot, 'node_modules/pixi.js/package.json'), 'utf8'),
-);
+const pixiPackage: unknown = JSON.parse(await readFile(join(packageRoot, 'node_modules/pixi.js/package.json'), 'utf8'));
+if (
+  !pixiPackage ||
+  typeof pixiPackage !== 'object' ||
+  !('version' in pixiPackage) ||
+  typeof pixiPackage.version !== 'string' ||
+  !('license' in pixiPackage) ||
+  typeof pixiPackage.license !== 'string'
+) {
+  throw new Error('PixiJS package metadata is missing its version or license.');
+}
+const { version: pixiVersion, license: pixiLicense } = pixiPackage;
 
 const libraryProcessors = new Map<string, (sourcePath: string, metadata: RuntimeMetadata) => Promise<string | Buffer>>([
   [
@@ -29,7 +38,7 @@ const libraryProcessors = new Map<string, (sourcePath: string, metadata: Runtime
     async (sourcePath, metadata) => {
       const pixi = await bundleScript(sourcePath, {
         name: 'PIXI',
-        banner: `/*! PixiJS v${metadata.pixiVersion} | ${pixiInfo.license} | https://pixijs.com
+        banner: `/*! PixiJS v${metadata.pixiVersion} | ${pixiLicense} | https://pixijs.com
  * Modified by OpenMZ v${metadata.version} | https://github.com/enpitsuLin/openmz
  * Runtime format: ${metadata.format}; modern JavaScript syntax preserved.
  * Classes converted to functions/prototypes for legacy plugin construction.
@@ -42,7 +51,9 @@ const libraryProcessors = new Map<string, (sourcePath: string, metadata: Runtime
 
 export function resolveVersion(version: string = packageInfo.version) {
   const value = version.replace(/^v/, '');
-  if (!isVersion(value)) throw new Error(`Invalid release version: ${version}`);
+  if (!isVersion(value)) {
+    throw new Error(`Invalid release version: ${version}`);
+  }
   return value;
 }
 
@@ -51,7 +62,7 @@ export async function buildRuntime({ outDir = runtimeDir, version }: BuildRuntim
     name: 'OpenMZ',
     version: resolveVersion(version),
     format: runtimeFormat,
-    pixiVersion: pixiInfo.version,
+    pixiVersion,
   };
   const librarySources = new Map<string, string>();
   for (const directory of [vendorLibraryDir, sourceLibraryDir]) {

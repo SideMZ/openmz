@@ -139,7 +139,7 @@ String.prototype.contains = function (string: string): boolean {
  * @returns A formatted string.
  */
 String.prototype.format = function (...args: unknown[]): string {
-    return this.replace(/%([0-9]+)/g, (s, n) => args[Number(n) - 1] as string);
+    return this.replaceAll(/%([0-9]+)/g, (s, n) => args[Number(n) - 1] as string);
 };
 
 /**
@@ -324,7 +324,7 @@ class Utils {
      * @returns Encoded string.
      */
     static encodeURI(str: string): string {
-        return encodeURIComponent(str).replace(/%2F/g, "/");
+        return encodeURIComponent(str).replaceAll("%2F", "/");
     }
 
     /**
@@ -350,7 +350,7 @@ class Utils {
             "'": "&#39;",
             "/": "&#x2F;",
         };
-        return String(str).replace(/[&<>"'/]/g, (s) => entityMap[s as keyof typeof entityMap]);
+        return String(str).replaceAll(/[&<>"'/]/g, (s) => entityMap[s as keyof typeof entityMap]);
     }
 
     /**
@@ -543,7 +543,7 @@ class Graphics {
      */
     static startLoading(): void {
         if (!document.getElementById("loadingSpinner")) {
-            document.body.appendChild(this._loadingSpinner!);
+            document.body.append(this._loadingSpinner!);
         }
     }
 
@@ -590,7 +590,7 @@ is pressed.
             Graphics.eraseError();
             retry();
         };
-        this._errorPrinter!.appendChild(button);
+        this._errorPrinter!.append(button);
         button.focus();
     }
 
@@ -796,7 +796,7 @@ is pressed.
         this._errorPrinter = document.createElement("div");
         this._errorPrinter.id = "errorPrinter";
         this._errorPrinter.innerHTML = this._makeErrorHtml();
-        document.body.appendChild(this._errorPrinter);
+        document.body.append(this._errorPrinter);
     }
 
     static _updateErrorPrinter(): void {
@@ -810,7 +810,7 @@ is pressed.
         this._canvas = document.createElement("canvas");
         this._canvas.id = "gameCanvas";
         this._updateCanvas();
-        document.body.appendChild(this._canvas);
+        document.body.append(this._canvas);
     }
 
     static _updateCanvas(): void {
@@ -831,7 +831,7 @@ is pressed.
         const loadingSpinnerImage = document.createElement("div");
         loadingSpinner.id = "loadingSpinner";
         loadingSpinnerImage.id = "loadingSpinnerImage";
-        loadingSpinner.appendChild(loadingSpinnerImage);
+        loadingSpinner.append(loadingSpinnerImage);
         this._loadingSpinner = loadingSpinner;
     }
 
@@ -852,11 +852,14 @@ is pressed.
         element.style.height = height + "px";
     }
 
+    static _preventContextMenu(): false {
+        return false;
+    }
+
     static _disableContextMenu(): void {
         const elements = document.body.getElementsByTagName("*");
-        const oncontextmenu = () => false;
         for (const element of elements) {
-            (element as Element & GlobalEventHandlers).oncontextmenu = oncontextmenu;
+            (element as Element & GlobalEventHandlers).oncontextmenu = this._preventContextMenu;
         }
     }
 
@@ -954,7 +957,7 @@ is pressed.
             canvas: this._canvas!,
             preference: "webgl",
             autoStart: false,
-            gcMaxUnusedTime: 10000,
+            gcMaxUnusedTime: 10_000,
         });
         app.ticker.remove(app.render, app);
         app.ticker.add(this._onTick, this);
@@ -1048,9 +1051,9 @@ class GraphicsFPSCounter {
         this._labelDiv.id = "fpsCounterLabel";
         this._numberDiv.id = "fpsCounterNumber";
         this._boxDiv.style.display = "none";
-        this._boxDiv.appendChild(this._labelDiv);
-        this._boxDiv.appendChild(this._numberDiv);
-        document.body.appendChild(this._boxDiv);
+        this._boxDiv.append(this._labelDiv);
+        this._boxDiv.append(this._numberDiv);
+        document.body.append(this._boxDiv);
     }
 
     _update(): void {
@@ -1540,9 +1543,9 @@ class Bitmap {
         text = String(text);
         const context = this.context;
         const alpha = context.globalAlpha;
-        maxWidth = maxWidth || 0xffffffff;
+        maxWidth = maxWidth || 0xff_ff_ff_ff;
         let tx = x;
-        let ty = Math.round(y + lineHeight / 2 + this.fontSize * 0.35);
+        const ty = Math.round(y + lineHeight / 2 + this.fontSize * 0.35);
         if (align === "center") {
             tx += maxWidth / 2;
         }
@@ -2360,13 +2363,7 @@ class Tilemap extends PIXI.Container {
     }
 
     _addNormalTile(layer: TilemapCombinedLayer, tileId: RMMZ.TileID, dx: number, dy: number): void {
-        let setNumber = 0;
-
-        if (Tilemap.isTileA5(tileId)) {
-            setNumber = 4;
-        } else {
-            setNumber = 5 + Math.floor(tileId / 256);
-        }
+        const setNumber = Tilemap.isTileA5(tileId) ? 4 : 5 + Math.floor(tileId / 256);
 
         const w = this.tileWidth;
         const h = this.tileHeight;
@@ -2872,7 +2869,7 @@ class TilemapLayer extends PIXI.Mesh<import("pixi.js").Geometry, import("pixi.js
     }
 
     // Four vertices per tile must fit in the 16-bit index buffer.
-    static readonly MAX_SIZE = 16000;
+    static readonly MAX_SIZE = 16_000;
 
     destroy(): void {
         const geometry = this.geometry;
@@ -3271,7 +3268,7 @@ class ScreenSprite extends PIXI.Container {
             const graphics = this._graphics;
             graphics
                 .clear()
-                .rect(-50000, -50000, 100000, 100000)
+                .rect(-50_000, -50_000, 100_000, 100_000)
                 .fill((r << 16) | (g << 8) | b);
         }
     }
@@ -3804,7 +3801,7 @@ class RmmzWindow extends PIXI.Container {
         for (const child of this._frameSprite.children as Sprite[]) {
             child.bitmap = this._windowskin;
         }
-        this._setRectPartsGeometry(this._frameSprite, srect as Rectangle, drect, m);
+        this._setRectPartsGeometry(this._frameSprite, srect, drect, m);
     }
 
     _refreshCursor(): void {
@@ -3814,7 +3811,7 @@ class RmmzWindow extends PIXI.Container {
         for (const child of this._cursorSprite.children as Sprite[]) {
             child.bitmap = this._windowskin;
         }
-        this._setRectPartsGeometry(this._cursorSprite, srect as Rectangle, drect, m);
+        this._setRectPartsGeometry(this._cursorSprite, srect, drect, m);
     }
 
     _setRectPartsGeometry(
@@ -4058,7 +4055,9 @@ class WindowLayer extends PIXI.Container {
                 window._windowLayerMask.clear();
                 window.mask = null;
             }
-            if (bounds) occluders.push(bounds);
+            if (bounds) {
+                occluders.push(bounds);
+            }
         }
     }
 
@@ -4077,7 +4076,7 @@ class WindowLayer extends PIXI.Container {
             regions = regions.flatMap((region) => WindowLayer.subtractRect(region, occluder));
         }
         for (const rect of regions) {
-            mask.rect(rect.x - window.x, rect.y - window.y, rect.width, rect.height).fill(0xffffff);
+            mask.rect(rect.x - window.x, rect.y - window.y, rect.width, rect.height).fill(0xff_ff_ff);
         }
         window.mask = mask;
     }
@@ -4086,7 +4085,9 @@ class WindowLayer extends PIXI.Container {
         rect: import("pixi.js").Rectangle,
         occluder: import("pixi.js").Rectangle,
     ): import("pixi.js").Rectangle[] {
-        if (!rect.intersects(occluder)) return [rect];
+        if (!rect.intersects(occluder)) {
+            return [rect];
+        }
         const left = Math.max(occluder.left, rect.left);
         const right = Math.min(occluder.right, rect.right);
         const top = Math.max(occluder.top, rect.top);
@@ -4959,7 +4960,7 @@ class WebAudio {
         const deltaTime = currentTime - this._lastUpdateTime;
         const currentData = this._data;
         const currentSize = currentData ? currentData.length : 0;
-        if (deltaTime >= 1 && currentSize + this._fetchedSize >= 200000) {
+        if (deltaTime >= 1 && currentSize + this._fetchedSize >= 200_000) {
             this._concatenateFetchedData();
             this._updateBuffer();
             this._lastUpdateTime = currentTime;
@@ -5088,8 +5089,8 @@ class WebAudio {
             chunkStart += this._buffers[i].duration;
         }
         const chunkEnd = chunkStart + sourceNode.buffer!.duration;
-        let when = 0;
-        let offset = 0;
+        let when: number;
+        let offset: number;
         let duration = sourceNode.buffer!.duration;
         if (seekPos >= chunkStart && seekPos < chunkEnd - 0.01) {
             when = currentTime;
@@ -5126,7 +5127,6 @@ class WebAudio {
                 sourceNode.start(when, offset);
             }
         }
-        chunkStart += sourceNode.buffer!.duration;
     }
 
     _stopSourceNode(): void {
@@ -5377,7 +5377,7 @@ class Video {
         this._element.style.zIndex = String(2);
         this._element.setAttribute("playsinline", "");
         this._element.oncontextmenu = () => false;
-        document.body.appendChild(this._element);
+        document.body.append(this._element);
     }
 
     static _onLoad(): void {

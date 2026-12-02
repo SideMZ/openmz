@@ -17,5 +17,6 @@
 
 import './preflight.ts';
 
+// oxlint-disable-next-line import/export -- The bundle exposes the upstream Pixi3D namespace.
 export * from '@pixi/3d';
 export * as extras from '@pixi/3d/extras';

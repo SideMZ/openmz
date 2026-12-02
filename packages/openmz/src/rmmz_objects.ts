@@ -115,9 +115,9 @@ class Game_Temp {
     ): void {
         if ($dataAnimations[animationId]) {
             const request = {
-                targets: targets,
-                animationId: animationId,
-                mirror: mirror
+                targets,
+                animationId,
+                mirror
             };
             this._animationQueue.push(request);
             for (const target of targets) {
@@ -133,7 +133,7 @@ class Game_Temp {
     }
 
     requestBalloon(target: Game_Character, balloonId: RMMZ.BalloonIconID): void {
-        const request = { target: target, balloonId: balloonId };
+        const request = { target, balloonId };
         this._balloonQueue.push(request);
         if (target.startBalloon) {
             target.startBalloon();
@@ -1545,7 +1545,7 @@ class Game_Item<T extends RMMZ.DataItemBase = RMMZ.DatabaseItem> {
 class Game_Action {
     declare _reflectionTarget: Game_Battler | null;
 
-    declare _subjectActorId: RMMZ.ActorID | RMMZ.EnemyID;
+    declare _subjectActorId: RMMZ.ActorID;
     declare _subjectEnemyIndex: number;
     declare _forcing: boolean;
     declare _item: Game_Item<RMMZ.ActionItem>;
@@ -2294,7 +2294,7 @@ class Game_Action {
     }
 
     itemEffectGainTp(target: RMMZ.ActionTarget, effect: RMMZ.ActionEffect<typeof Game_Action.EFFECT_GAIN_TP>): void {
-        let value = Math.floor(effect.value1);
+        const value = Math.floor(effect.value1);
         if (value !== 0) {
             target.gainTp(value);
             this.makeSuccess(target);
@@ -2347,7 +2347,7 @@ class Game_Action {
         target: RMMZ.ActionTarget,
         effect: RMMZ.ActionEffect<typeof Game_Action.EFFECT_REMOVE_STATE>,
     ): void {
-        let chance = effect.value1;
+        const chance = effect.value1;
         if (Math.random() < chance) {
             target.removeState(effect.dataId);
             this.makeSuccess(target);
@@ -2363,7 +2363,7 @@ class Game_Action {
         target: RMMZ.ActionTarget,
         effect: RMMZ.ActionEffect<typeof Game_Action.EFFECT_ADD_DEBUFF>,
     ): void {
-        let chance = target.debuffRate(effect.dataId) * this.lukEffectRate(target);
+        const chance = target.debuffRate(effect.dataId) * this.lukEffectRate(target);
         if (Math.random() < chance) {
             target.addDebuff(effect.dataId, effect.value1);
             this.makeSuccess(target);
@@ -2867,7 +2867,7 @@ class Game_BattlerBase {
     }
 
     buffLength(): number {
-        return this._buffs.length as 8;
+        return this._buffs.length;
     }
 
     buff(paramId: RMMZ.ParamID): number {
@@ -3951,7 +3951,7 @@ class Game_Battler extends Game_BattlerBase {
         this._lastTargetIndex = target ? target.index() : 0;
     }
 
-    forceAction(skillId: RMMZ.SkillID, targetIndex: RMMZ.ActorID | RMMZ.EnemyID): void {
+    forceAction(skillId: RMMZ.SkillID, targetIndex: RMMZ.ActorID): void {
         this.clearActions();
         const action = new Game_Action(this, true);
         action.setSkill(skillId);
@@ -4373,7 +4373,7 @@ class Game_Actor extends Game_Battler {
         }
     }
 
-    initEquips(equips: (RMMZ.WeaponID | RMMZ.ArmorID)[]): void {
+    initEquips(equips: RMMZ.WeaponID[]): void {
         const slots = this.equipSlots();
         const maxSlots = slots.length;
         this._equips = [];
@@ -4450,7 +4450,7 @@ class Game_Actor extends Game_Battler {
         }
     }
 
-    changeEquipById(etypeId: RMMZ.EquipmentType, itemId: RMMZ.WeaponID | RMMZ.ArmorID): void {
+    changeEquipById(etypeId: RMMZ.EquipmentType, itemId: RMMZ.WeaponID): void {
         const slotId = etypeId - 1;
         if (this.equipSlots()[slotId] === 1) {
             this.changeEquip(slotId, $dataWeapons[itemId]);
@@ -5769,7 +5769,7 @@ class Game_Party extends Game_Unit<Game_Actor> {
     }
 
     maxGold(): number {
-        return 99999999;
+        return 99_999_999;
     }
 
     steps(): number {
@@ -5790,7 +5790,7 @@ class Game_Party extends Game_Unit<Game_Actor> {
     }
 
     hasMaxItems(item: RMMZ.DatabaseItem): boolean {
-        return this.numItems(item) >= this.maxItems(item! as RMMZ.DataItem | RMMZ.DataWeapon | RMMZ.DataArmor | null);
+        return this.numItems(item) >= this.maxItems(item as RMMZ.DataItem | RMMZ.DataWeapon | RMMZ.DataArmor | null);
     }
 
     hasItem(item: RMMZ.DatabaseItem, includeEquip?: boolean): boolean {
@@ -6822,15 +6822,15 @@ class Game_Map {
     }
 
     isBoatPassable(x: number, y: number): boolean {
-        return this.checkPassage(x, y, 0x0200);
+        return this.checkPassage(x, y, 0x02_00);
     }
 
     isShipPassable(x: number, y: number): boolean {
-        return this.checkPassage(x, y, 0x0400);
+        return this.checkPassage(x, y, 0x04_00);
     }
 
     isAirshipLandOk(x: number, y: number): boolean {
-        return this.checkPassage(x, y, 0x0800) && this.checkPassage(x, y, 0x0f);
+        return this.checkPassage(x, y, 0x08_00) && this.checkPassage(x, y, 0x0f);
     }
 
     checkLayeredTilesFlags(x: number, y: number, bit: number): boolean {
@@ -6851,7 +6851,7 @@ class Game_Map {
     }
 
     isDamageFloor(x: number, y: number): boolean {
-        return this.isValid(x, y) && this.checkLayeredTilesFlags(x, y, 0x100);
+        return this.isValid(x, y) && this.checkLayeredTilesFlags(x, y, 0x1_00);
     }
 
     terrainTag(x: number, y: number): number {
@@ -7936,10 +7936,10 @@ class Game_Character extends Game_CharacterBase {
                 this.moveBackward();
                 break;
             case gc.ROUTE_JUMP:
-                this.jump(params[0]!, params[1]);
+                this.jump(params[0], params[1]);
                 break;
             case gc.ROUTE_WAIT:
-                this._waitCount = params[0]! - 1;
+                this._waitCount = params[0] - 1;
                 break;
             case gc.ROUTE_TURN_DOWN:
                 this.setDirection(2);
@@ -7975,16 +7975,16 @@ class Game_Character extends Game_CharacterBase {
                 this.turnAwayFromPlayer();
                 break;
             case gc.ROUTE_SWITCH_ON:
-                $gameSwitches.setValue(params[0]!, true);
+                $gameSwitches.setValue(params[0], true);
                 break;
             case gc.ROUTE_SWITCH_OFF:
-                $gameSwitches.setValue(params[0]!, false);
+                $gameSwitches.setValue(params[0], false);
                 break;
             case gc.ROUTE_CHANGE_SPEED:
-                this.setMoveSpeed(params[0]!);
+                this.setMoveSpeed(params[0]);
                 break;
             case gc.ROUTE_CHANGE_FREQ:
-                this.setMoveFrequency(params[0]!);
+                this.setMoveFrequency(params[0]);
                 break;
             case gc.ROUTE_WALK_ANIME_ON:
                 this.setWalkAnime(true);
@@ -8017,19 +8017,19 @@ class Game_Character extends Game_CharacterBase {
                 this.setTransparent(false);
                 break;
             case gc.ROUTE_CHANGE_IMAGE:
-                this.setImage(params[0]!, params[1]);
+                this.setImage(params[0], params[1]);
                 break;
             case gc.ROUTE_CHANGE_OPACITY:
-                this.setOpacity(params[0]!);
+                this.setOpacity(params[0]);
                 break;
             case gc.ROUTE_CHANGE_BLEND_MODE:
-                this.setBlendMode(params[0]!);
+                this.setBlendMode(params[0]);
                 break;
             case gc.ROUTE_PLAY_SE:
-                AudioManager.playSe(params[0]!);
+                AudioManager.playSe(params[0]);
                 break;
             case gc.ROUTE_SCRIPT:
-                eval(params[0]!);
+                eval(params[0]);
                 break;
         }
     }
@@ -8141,7 +8141,7 @@ class Game_Character extends Game_CharacterBase {
     advanceMoveRouteIndex(): void {
         const moveRoute = this._moveRoute;
         if (moveRoute && (this.isMovementSucceeded() || moveRoute.skippable)) {
-            let numCommands = moveRoute.list.length - 1;
+            const numCommands = moveRoute.list.length - 1;
             this._moveRouteIndex++;
             if (moveRoute.repeat && this._moveRouteIndex >= numCommands) {
                 this._moveRouteIndex = 0;
@@ -8199,7 +8199,7 @@ class Game_Character extends Game_CharacterBase {
     }
 
     turnRandom(): void {
-        this.setDirection((2 + Math.randomInt(4) * 2!) as RMMZ.Direction | undefined);
+        this.setDirection((2 + Math.randomInt(4) * 2) as RMMZ.Direction | undefined);
     }
 
     swap(character: Game_Character): void {
@@ -9901,7 +9901,7 @@ class Game_Interpreter {
     }
 
     updateWaitMode(): boolean | null {
-        let character = null;
+        let character: Game_Character | null;
         let waiting = false;
         switch (this._waitMode) {
             case "message":
@@ -9915,15 +9915,15 @@ class Game_Interpreter {
                 break;
             case "route":
                 character = this.character(this._characterId);
-                waiting = (character && character.isMoveRouteForcing()!)!;
+                waiting = (character && character.isMoveRouteForcing())!;
                 break;
             case "animation":
                 character = this.character(this._characterId);
-                waiting = (character && character.isAnimationPlaying()!)!;
+                waiting = (character && character.isAnimationPlaying())!;
                 break;
             case "balloon":
                 character = this.character(this._characterId);
-                waiting = (character && character.isBalloonPlaying()!)!;
+                waiting = (character && character.isBalloonPlaying())!;
                 break;
             case "gather":
                 waiting = $gamePlayer.areFollowersGathering();
@@ -9978,7 +9978,7 @@ class Game_Interpreter {
             this._frameCount = Graphics.frameCount;
             this._freezeChecker = 0;
         }
-        if (this._freezeChecker++ >= 100000) {
+        if (this._freezeChecker++ >= 100_000) {
             return true;
         } else {
             return false;
@@ -10020,7 +10020,7 @@ class Game_Interpreter {
         }
     }
 
-    iterateActorEx(param1: 0 | 1, param2: RMMZ.ActorID | RMMZ.VariableID, callback: (actor: Game_Actor) => void): void {
+    iterateActorEx(param1: 0 | 1, param2: RMMZ.ActorID, callback: (actor: Game_Actor) => void): void {
         if (param1 === 0) {
             this.iterateActorId(param2, callback);
         } else {
@@ -10050,11 +10050,7 @@ class Game_Interpreter {
         }
     }
 
-    iterateBattler(
-        param1: 0 | 1,
-        param2: RMMZ.EnemyID | RMMZ.ActorID,
-        callback: (battler: RMMZ.ActionTarget) => void,
-    ): void {
+    iterateBattler(param1: 0 | 1, param2: RMMZ.EnemyID, callback: (battler: RMMZ.ActionTarget) => void): void {
         if ($gameParty.inBattle()) {
             if (param1 === 0) {
                 this.iterateEnemyIndex(param2, callback);
@@ -10079,7 +10075,7 @@ class Game_Interpreter {
     // prettier-ignore
 
     operateValue(
-        operation: RMMZ.ValueOperation, operandType: 0 | 1, operand: number | RMMZ.VariableID
+        operation: RMMZ.ValueOperation, operandType: 0 | 1, operand: number
     ): number {
         const value = operandType === 0 ? operand : $gameVariables.value(operand);
         return operation === 0 ? value : -value;
@@ -10110,7 +10106,7 @@ class Game_Interpreter {
         while (this.nextEventCode() === 401) {
             // Text data
             this._index++;
-            $gameMessage.add(this.currentCommand<401>()!.parameters[0]!);
+            $gameMessage.add(this.currentCommand<401>()!.parameters[0]);
         }
         switch (this.nextEventCode()) {
             case 102: // Show Choices
@@ -10167,7 +10163,7 @@ class Game_Interpreter {
     // When Cancel
 
     command403(): boolean {
-        if ((this._branch[this._indent] as number)! >= 0) {
+        if ((this._branch[this._indent] as number) >= 0) {
             this.skipBranch();
         }
         return true;
@@ -10212,7 +10208,7 @@ class Game_Interpreter {
         $gameMessage.setScroll(params[0], params[1]);
         while (this.nextEventCode() === 405) {
             this._index++;
-            $gameMessage.add(this.currentCommand<405>()!.parameters[0]!);
+            $gameMessage.add(this.currentCommand<405>()!.parameters[0]);
         }
         this.setWaitMode("message");
         return true;
@@ -10224,7 +10220,7 @@ class Game_Interpreter {
         this._comments = [params[0]];
         while (this.nextEventCode() === 408) {
             this._index++;
-            this._comments.push(this.currentCommand<408>()!.parameters[0]!);
+            this._comments.push(this.currentCommand<408>()!.parameters[0]);
         }
         return true;
     }

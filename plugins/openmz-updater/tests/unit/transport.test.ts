@@ -1,3 +1,4 @@
+import type { Server } from 'node:http';
 import type { TestContext } from 'vitest';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -12,13 +13,20 @@ import { fetchBuffer } from '../../src/transport.ts';
 
 const require = createRequire(import.meta.url);
 
-async function startServer(t: TestContext, server: import('node:http').Server) {
+async function startServer(t: TestContext, server: Server) {
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
-  t.onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  return `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+  t.onTestFinished(
+    () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      }),
+  );
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  return `http://127.0.0.1:${address.port}`;
 }
 
 test('refuses HTTP redirects to file:// URLs', async (t) => {

@@ -26,12 +26,14 @@ function readOctal(field: Buffer): number {
   if (!/^[0-7]+$/.test(value)) {
     throw createUpdaterError('INVALID_ARCHIVE', 'Invalid tar header number.');
   }
-  return parseInt(value, 8);
+  return Number.parseInt(value, 8);
 }
 
 function isZeroBlock(block: Buffer): boolean {
   for (let index = 0; index < block.length; index++) {
-    if (block[index] !== 0) return false;
+    if (block[index] !== 0) {
+      return false;
+    }
   }
   return true;
 }
@@ -48,8 +50,8 @@ function computeHeaderChecksum(header: Buffer): number {
  * Decodes a POSIX USTAR / GNU tar archive buffer into regular file entries.
  * Supports GNU `@LongLink` extended names and skips PAX metadata headers.
  */
-export function parseTarBuffer(buffer: Buffer): ArchiveEntry[] {
-  const entries: ArchiveEntry[] = [];
+export function parseTarBuffer(buffer: Buffer): Array<ArchiveEntry> {
+  const entries: Array<ArchiveEntry> = [];
   let longPath: string | undefined;
   let offset = 0;
 

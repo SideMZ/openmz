@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { globSync } from 'node:fs';
-import { versionBump, versionBumpInfo, type VersionBumpRelease } from 'bumpp';
+import { versionBump, versionBumpInfo } from 'bumpp';
+import type { VersionBumpRelease } from 'bumpp';
 
 const files = ['packages/openmz/package.json', ...globSync('plugins/*/package.json').sort()];
 
-function readGit(args: string[]) {
+function readGit(args: Array<string>) {
   return execFileSync('git', args, { encoding: 'utf8' }).trim();
 }
 
@@ -27,6 +28,7 @@ if (readGit(['tag', '--list', tag]) || readGit(['ls-remote', '--refs', '--tags',
 
 await versionBump({
   files,
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- bumpp computed this version above.
   release: newVersion as VersionBumpRelease,
   commit: 'chore(release): release v{version}',
   confirm: true,

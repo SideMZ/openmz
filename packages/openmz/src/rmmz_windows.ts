@@ -292,14 +292,14 @@ class Window_Base extends RmmzWindow {
 
     convertEscapeCharacters(text: string): string {
         /* eslint no-control-regex: 0 */
-        text = text.replace(/\\/g, "\x1b");
-        text = text.replace(/\x1b\x1b/g, "\\");
+        text = text.replaceAll("\\", "\x1b");
+        text = text.replaceAll("\x1B\x1B", "\\");
         while (text.match(/\x1bV\[(\d+)\]/gi)) {
-            text = text.replace(/\x1bV\[(\d+)\]/gi, (_, p1) => String($gameVariables.value(parseInt(p1))));
+            text = text.replaceAll(/\x1bV\[(\d+)\]/gi, (_, p1) => String($gameVariables.value(parseInt(p1))));
         }
-        text = text.replace(/\x1bN\[(\d+)\]/gi, (_, p1) => this.actorName(parseInt(p1)));
-        text = text.replace(/\x1bP\[(\d+)\]/gi, (_, p1) => this.partyMemberName(parseInt(p1)));
-        text = text.replace(/\x1bG/gi, TextManager.currencyUnit);
+        text = text.replaceAll(/\x1bN\[(\d+)\]/gi, (_, p1) => this.actorName(parseInt(p1)));
+        text = text.replaceAll(/\x1bP\[(\d+)\]/gi, (_, p1) => this.partyMemberName(parseInt(p1)));
+        text = text.replaceAll(/\x1bG/gi, TextManager.currencyUnit);
         return text;
     }
 
@@ -1518,7 +1518,7 @@ class Window_Command extends Window_Selectable {
     addCommand(
         name: string, symbol: string, enabled: boolean = true, ext: number | null = null
     ): void {
-        this._list.push({ name: name, symbol: symbol, enabled: enabled, ext: ext });
+        this._list.push({ name, symbol, enabled, ext });
     }
 
     commandName(index: number): string {
@@ -2755,7 +2755,7 @@ class Window_EquipSlot extends Window_StatusBase {
             this.changeTextColor(ColorManager.systemColor());
             this.changePaintOpacity(this.isEnabled(index));
             this.drawText(slotName, rect.x, rect.y, slotNameWidth);
-            this.drawItemName(item as RMMZ.DatabaseItem | null, rect.x + slotNameWidth, rect.y, itemWidth);
+            this.drawItemName(item, rect.x + slotNameWidth, rect.y, itemWidth);
             this.changePaintOpacity(true);
         }
     }
@@ -3063,7 +3063,7 @@ class Window_StatusEquip extends Window_StatusBase {
         const sw = 138;
         this.changeTextColor(ColorManager.systemColor());
         this.drawText(slotName, rect.x, rect.y, sw);
-        this.drawItemName(item as RMMZ.DatabaseItem | null, rect.x + sw, rect.y, rect.width - sw);
+        this.drawItemName(item, rect.x + sw, rect.y, rect.width - sw);
     }
 
     drawItemBackground(/*index*/): void {
@@ -3838,7 +3838,7 @@ class Window_ShopStatus extends Window_StatusBase {
         if (enabled) {
             this.drawActorParamChange(x, y, actor, item1);
         }
-        this.drawItemName(item1 as RMMZ.DatabaseItem | null, x, y + this.lineHeight(), width);
+        this.drawItemName(item1, x, y + this.lineHeight(), width);
         this.changePaintOpacity(true);
     }
 
@@ -5155,7 +5155,7 @@ class Window_Message extends Window_Base {
     canBreakHere(textState: Window_Base.TextState): boolean {
         if (!this.isEndOfText(textState)) {
             const c = textState.text[textState.index];
-            if (c.charCodeAt(0) >= 0xdc00 && c.charCodeAt(0) <= 0xdfff) {
+            if (c.charCodeAt(0) >= 0xdc_00 && c.charCodeAt(0) <= 0xdf_ff) {
                 // surrogate pair
                 return false;
             }
@@ -5610,8 +5610,8 @@ class Window_BattleLog extends Window_Base {
     callNextMethod(): void {
         if (this._methods.length > 0) {
             const method = this._methods.shift();
-            if (method!.name && (this[method!.name] as (...args: unknown[]) => unknown)) {
-                (this[method!.name] as (...args: unknown[]) => unknown).apply(this, method!.params);
+            if (method!.name && (this[method!.name] as (...args: unknown[]) => void)) {
+                (this[method!.name] as (...args: unknown[]) => void).apply(this, method!.params);
             } else {
                 throw new Error("Method not found: " + method!.name);
             }
@@ -5667,10 +5667,7 @@ class Window_BattleLog extends Window_Base {
     }
 
     waitForNewLine(): void {
-        let baseLine = 0;
-        if (this._baseLineStack.length > 0) {
-            baseLine = this._baseLineStack[this._baseLineStack.length - 1];
-        }
+        const baseLine = this._baseLineStack.at(-1) ?? 0;
         if (this._lines.length > baseLine) {
             this.wait();
         }
@@ -6751,7 +6748,7 @@ class Window_DebugEdit extends Window_Selectable {
         this.drawText(status, rect.x + rect.width, rect.y, statusWidth, "right");
     }
 
-    itemName(dataId: RMMZ.SwitchID | RMMZ.VariableID): string {
+    itemName(dataId: RMMZ.SwitchID): string {
         if (this._mode === "switch") {
             return $dataSystem.switches[dataId];
         } else {
@@ -6759,7 +6756,7 @@ class Window_DebugEdit extends Window_Selectable {
         }
     }
 
-    itemStatus(dataId: RMMZ.SwitchID | RMMZ.VariableID): string {
+    itemStatus(dataId: RMMZ.SwitchID): string {
         if (this._mode === "switch") {
             return $gameSwitches.value(dataId) ? "[ON]" : "[OFF]";
         } else {
@@ -6774,7 +6771,7 @@ class Window_DebugEdit extends Window_Selectable {
         }
     }
 
-    setTopId(id: RMMZ.SwitchID | RMMZ.VariableID): void {
+    setTopId(id: RMMZ.SwitchID): void {
         if (this._topId !== id) {
             this._topId = id;
             this.refresh();
