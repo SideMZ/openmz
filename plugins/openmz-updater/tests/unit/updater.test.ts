@@ -3,17 +3,20 @@ import type { Server } from 'node:http';
 import type { TestContext } from 'vitest';
 import type { ArchiveEntry, ReleaseManifest, RuntimeMetadata } from '@openmz-internal/release-spec';
 import type { InstallOptions } from '../../src/core.ts';
+import type { NodeModules, NodeRequire } from '../../src/types.ts';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import buffer from 'node:buffer';
+import crypto, { createHash } from 'node:crypto';
 import fs, { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import http, { createServer } from 'node:http';
+import https from 'node:https';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import path, { join } from 'node:path';
+import url, { pathToFileURL } from 'node:url';
 import { runInNewContext, Script } from 'node:vm';
-import { gzipSync } from 'node:zlib';
+import zlib, { gzipSync } from 'node:zlib';
 import { Lang, parse as parseAst } from '@ast-grep/napi';
 import {
   compareVersions,
@@ -284,20 +287,26 @@ test('rolls back core files and version metadata if the final replacement fails'
   await writeFile(join(projectRoot, statePath), installed);
   const manifestUrl = await writeTestRelease(outDir, [...runtimeEntries(), entry('js/nested/new.js')]);
   const failingPath = join(fs.realpathSync(projectRoot), 'js/rmmz_windows.js');
-  const nodeRequire = (name: string) =>
-    // oxlint-disable-next-line typescript/no-unsafe-return -- Forward modules the test does not stub to Node.
-    name === 'fs'
-      ? {
-          ...fs,
-          renameSync(source: PathLike, target: PathLike) {
-            if (target === failingPath) {
-              assert.equal(fs.readFileSync(join(projectRoot, 'js/main.js'), 'utf8'), 'new core');
-              throw new Error('Simulated runtime replacement failure');
-            }
-            fs.renameSync(source, target);
-          },
+  const stubbedModules: NodeModules = {
+    fs: {
+      ...fs,
+      renameSync(source: PathLike, target: PathLike) {
+        if (target === failingPath) {
+          assert.equal(fs.readFileSync(join(projectRoot, 'js/main.js'), 'utf8'), 'new core');
+          throw new Error('Simulated runtime replacement failure');
         }
-      : require(name);
+        fs.renameSync(source, target);
+      },
+    },
+    path,
+    url,
+    buffer,
+    http,
+    https,
+    crypto,
+    zlib,
+  };
+  const nodeRequire: NodeRequire = (name) => stubbedModules[name];
   await assert.rejects(install(manifestUrl, projectRoot, { nodeRequire }), /Simulated runtime replacement failure/);
   await assertOriginalProject(projectRoot);
   assert.equal(await readFile(join(projectRoot, statePath), 'utf8'), installed);

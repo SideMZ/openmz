@@ -1,3 +1,4 @@
+import type { Context } from 'node:vm';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -19,7 +20,7 @@ beforeAll(async () => {
 });
 afterAll(() => rm(root, { recursive: true, force: true }));
 
-function load(source: string, globals: Record<string, any> = {}, transform: boolean = true) {
+function load<T extends Context>(source: string, globals: T, transform: boolean = true): T {
   const context = { ...globals };
   runInNewContext(transform ? transformClasses(source) : source, context);
   return context;
@@ -71,7 +72,13 @@ test('erases TypeScript fields and preserves RPG Maker method names', () => {
   `);
   const transformed = transformClasses(source);
   assertPrototypeScript(transformed, 'typed-engine.js');
-  const context = load(source);
+  type EmittedEngineContext = {
+    Child?: new () => { value: number };
+    Window_Base?: new () => { actorName(id: number): string };
+    Sprite_Name?: new () => { name(): string; displayName(): string };
+  };
+  const context = load<EmittedEngineContext>(source, {});
+  assert(context.Child && context.Window_Base && context.Sprite_Name);
   assert.equal(new context.Child().value, 42);
   assert.equal(new context.Window_Base().actorName(3), 'Actor 3');
   const sprite = new context.Sprite_Name();

@@ -1,13 +1,38 @@
+import type { Context } from 'node:vm';
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 import { Lang, parse as parseAst } from '@ast-grep/napi';
 import { restorePixiInitializers, transformClasses } from '../../src/transform-classes.ts';
 
-function load(source: string, globals: Record<string, any> = {}, transform: boolean = true) {
+function load<T extends Context>(source: string, globals: T, transform: boolean = true): T {
   const context = { ...globals };
   runInNewContext(transform ? transformClasses(source) : source, context);
   return context;
+}
+
+function Replacement() {}
+
+interface PixiSpriteInstance {
+  calls?: number;
+  owner?: () => PixiSpriteInstance;
+}
+
+function PixiSprite(this: PixiSpriteInstance) {
+  this.calls = (this.calls ?? 0) + 1;
+  this.owner = () => this;
+}
+
+interface PixiPointInstance {
+  calls?: number;
+  x: number;
+  y: number;
+}
+
+function PixiPoint(this: PixiPointInstance, x: number = 0, y: number = 0) {
+  this.calls = (this.calls ?? 0) + 1;
+  this.x = x;
+  this.y = y;
 }
 
 test('preserves super receivers, static fields, lexical this and native async plugin hooks', async () => {
@@ -39,10 +64,40 @@ test('preserves super receivers, static fields, lexical this and native async pl
     }
     Object.assign(globalThis, { Base, Child, Leaf });
   `;
+  type BaseInstance = {
+    value: number;
+    score: number;
+    describe(this: BaseInstance): number;
+  };
+  type ChildInstance = BaseInstance & {
+    arrow(): number;
+    callback(this: { value: number }): number;
+    setBase(value: number): number;
+  };
+  type HierarchyContext = {
+    Base?: {
+      new (value: number): BaseInstance;
+      prototype: BaseInstance;
+      label(): number;
+    };
+    Child?: {
+      new (value: number): ChildInstance;
+      prototype: ChildInstance;
+      label(): Promise<number>;
+    };
+    Leaf?: {
+      new (value: number): ChildInstance;
+      prototype: ChildInstance;
+      label(): Promise<number>;
+    };
+  };
   for (const transform of [false, true]) {
-    const { Base, Child, Leaf } = load(source, {}, transform);
+    const { Base, Child, Leaf } = load<HierarchyContext>(source, {}, transform);
+    assert(Base && Child && Leaf);
     const item = new Leaf(4);
-    assert(item instanceof Leaf && item instanceof Child && item instanceof Base);
+    expect(item).toBeInstanceOf(Leaf);
+    expect(item).toBeInstanceOf(Child);
+    expect(item).toBeInstanceOf(Base);
     assert.equal(item.constructor.name, 'Leaf');
     assert.equal(item.score, 10);
     item.score = 18;
@@ -78,7 +133,16 @@ test('emits flat functions with legacy non-strict global assignment behavior', (
   assert(
     declarations.some((node) => node.kind() === 'function_declaration' && node.field('name')!.text() === 'Example'),
   );
-  const context = load(source);
+  type ExampleContext = {
+    engineGlobal?: null;
+    legacyClassGlobal?: boolean;
+    Example?: new (...args: Array<number>) => {
+      args: Array<number>;
+      assign(): void;
+    };
+  };
+  const context = load<ExampleContext>(source, {});
+  assert(context.Example);
   assert.equal(context.engineGlobal, null);
   assert.equal(new context.Example(1).args[0], 1);
   new context.Example().assign();
@@ -86,7 +150,23 @@ test('emits flat functions with legacy non-strict global assignment behavior', (
 });
 
 test('handles anonymous classes and implicit constructors on an existing receiver', () => {
-  const { Base, Child, Leaf } = load(`
+  type ImplicitInstance = {
+    value: number;
+    owner(): ImplicitInstance;
+  };
+  type ImplicitCtor = {
+    new (value?: number): ImplicitInstance;
+    (this: ImplicitInstance, value?: number): void;
+    prototype: ImplicitInstance;
+    name: string;
+  };
+  type ImplicitContext = {
+    Base?: ImplicitCtor;
+    Child?: ImplicitCtor;
+    Leaf?: ImplicitCtor;
+  };
+  const { Base, Child, Leaf } = load<ImplicitContext>(
+    `
     const Base = class {
       constructor(value = 3) { this.value = value; this.owner = () => this; }
     };
@@ -94,12 +174,17 @@ test('handles anonymous classes and implicit constructors on an existing receive
     Child = class extends Base {};
     const Leaf = class extends Child {};
     Object.assign(globalThis, { Base, Child, Leaf });
-  `);
-  const item = Object.create(Leaf.prototype);
+  `,
+    {},
+  );
+  assert(Base && Child && Leaf);
+  const item: ImplicitInstance = Object.create(Leaf.prototype);
   Leaf.call(item, 9);
   assert.equal(item.value, 9);
   assert.equal(item.owner(), item);
-  assert(item instanceof Base && item instanceof Child && item instanceof Leaf);
+  expect(item).toBeInstanceOf(Base);
+  expect(item).toBeInstanceOf(Child);
+  expect(item).toBeInstanceOf(Leaf);
   assert.equal(Base.name, 'Base');
   assert.equal(Child.name, 'Child');
   assert.equal(Leaf.name, 'Leaf');
@@ -123,25 +208,36 @@ test('flattens named class expressions with distinct internal bindings', () => {
     globalThis.holder = holder;
     globalThis.outerLayer = Layer;
   `;
-  const context = load(source);
+  interface LayerInstance {
+    size: number;
+    reference(): LayerCtor;
+    record(): { Layer: LayerCtor };
+  }
+  type LayerCtor = new () => LayerInstance;
+  type NamedClassContext = {
+    Layer?: unknown;
+    outerLayer?: string;
+    holder?: {
+      Layer: LayerCtor;
+      Other: new () => { size: number };
+    };
+  };
+  const context = load<NamedClassContext>(source, {});
   assert.equal(context.Layer, undefined);
   assert.equal(context.outerLayer, 'outer');
   const { holder } = context;
+  assert(holder);
   const Original = holder.Layer;
   const instance = new Original();
   assert.equal(instance.size, 16);
   assert.equal(new holder.Other().size, 32);
   assert.equal(instance.constructor.name, 'Layer');
-  holder.Layer = function Replacement() {};
+  Object.assign(holder, { Layer: Replacement });
   assert.equal(instance.reference(), Original);
   assert.equal(instance.record().Layer, Original);
 });
 
 test('initializes Pixi state exactly once through new and legacy initialize calls', () => {
-  function PixiSprite(this: Record<string, any>) {
-    this.calls = (this.calls ?? 0) + 1;
-    this.owner = () => this;
-  }
   const source = `
     class Sprite extends PIXI.Sprite {
       constructor(...args) {
@@ -157,11 +253,26 @@ test('initializes Pixi state exactly once through new and legacy initialize call
     }
     Object.assign(globalThis, { Sprite, Child });
   `;
-  const { Sprite, Child } = load(restorePixiInitializers(source), {
+  type PixiSpriteSubclassInstance = PixiSpriteInstance & {
+    allowChildren: boolean;
+    bitmap: string;
+    ready: boolean;
+  };
+  type PixiSpriteContext = {
+    PIXI: { Sprite: typeof PixiSprite };
+    Sprite?: new (bitmap: string) => PixiSpriteSubclassInstance;
+    Child?: new (bitmap: string) => PixiSpriteSubclassInstance;
+  };
+  const { Sprite, Child } = load<PixiSpriteContext>(restorePixiInitializers(source), {
     PIXI: { Sprite: PixiSprite },
   });
+  assert(Sprite && Child);
   const normal = new Child('normal');
-  const { Legacy } = load(
+  type LegacySpriteContext = {
+    Child: typeof Child;
+    Legacy?: new (bitmap: string) => PixiSpriteSubclassInstance;
+  };
+  const { Legacy } = load<LegacySpriteContext>(
     `
     function Legacy(bitmap) { Child.prototype.initialize.call(this, bitmap); }
     Legacy.prototype = Object.create(Child.prototype);
@@ -171,10 +282,13 @@ test('initializes Pixi state exactly once through new and legacy initialize call
     { Child },
     false,
   );
+  assert(Legacy);
   const legacy = new Legacy('legacy');
   for (const item of [normal, legacy]) {
-    assert.equal(item instanceof Sprite && item instanceof PixiSprite, true);
+    expect(item).toBeInstanceOf(Sprite);
+    expect(item).toBeInstanceOf(PixiSprite);
     assert.equal(item.calls, 1);
+    assert(item.owner);
     assert.equal(item.owner(), item);
     assert.equal(item.allowChildren, true);
     assert.equal(item.ready, true);
@@ -184,11 +298,6 @@ test('initializes Pixi state exactly once through new and legacy initialize call
 });
 
 test('moves named Pixi constructor parameters into initialize and forwards extra args', () => {
-  function PixiPoint(this: Record<string, any>, x: number = 0, y: number = 0) {
-    this.calls = (this.calls ?? 0) + 1;
-    this.x = x;
-    this.y = y;
-  }
   const source = `
     class Point extends PIXI.Point {
       constructor(x, y) {
@@ -203,9 +312,16 @@ test('moves named Pixi constructor parameters into initialize and forwards extra
     }
     Object.assign(globalThis, { Point, Point3D });
   `;
-  const { Point, Point3D } = load(restorePixiInitializers(source), {
+  type PixiPoint3DInstance = PixiPointInstance & { z: number };
+  type PixiPointContext = {
+    PIXI: { Point: typeof PixiPoint };
+    Point?: new (x?: number, y?: number) => PixiPointInstance;
+    Point3D?: new (x?: number, y?: number, z?: number) => PixiPoint3DInstance;
+  };
+  const { Point, Point3D } = load<PixiPointContext>(restorePixiInitializers(source), {
     PIXI: { Point: PixiPoint },
   });
+  assert(Point && Point3D);
   const point = new Point(3, 4);
   assert.equal(point.calls, 1);
   assert.equal(point.x, 3);
@@ -217,7 +333,11 @@ test('moves named Pixi constructor parameters into initialize and forwards extra
   assert.equal(point3d.y, 6);
   assert.equal(point3d.z, 7);
 
-  const { LegacyPoint } = load(
+  type LegacyPointContext = {
+    Point: typeof Point;
+    LegacyPoint?: new (x?: number, y?: number) => PixiPointInstance;
+  };
+  const { LegacyPoint } = load<LegacyPointContext>(
     `
     function LegacyPoint(x, y) { Point.prototype.initialize.call(this, x, y); }
     LegacyPoint.prototype = Object.create(Point.prototype);
@@ -227,8 +347,10 @@ test('moves named Pixi constructor parameters into initialize and forwards extra
     { Point },
     false,
   );
+  assert(LegacyPoint);
   const legacy = new LegacyPoint(8, 9);
-  assert.equal(legacy instanceof Point && legacy instanceof PixiPoint, true);
+  expect(legacy).toBeInstanceOf(Point);
+  expect(legacy).toBeInstanceOf(PixiPoint);
   assert.equal(legacy.calls, 1);
   assert.equal(legacy.x, 8);
   assert.equal(legacy.y, 9);

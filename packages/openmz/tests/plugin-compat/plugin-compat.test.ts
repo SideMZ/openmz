@@ -149,10 +149,10 @@ type GameWindow = Window & {
 
 const pluginName = 'OpenMZCompatibilityProbe';
 
-function waitForGame<T>(game: GameWindow, condition: () => T, stage: string) {
+function waitForGame<T>(win: Window, condition: () => T, stage: string) {
   return vi.waitUntil(
     () => {
-      const error = game.document.querySelector('#errorPrinter')?.textContent?.trim();
+      const error = win.document.querySelector('#errorPrinter')?.textContent?.trim();
       if (error) {
         throw new Error(error);
       }
@@ -162,17 +162,53 @@ function waitForGame<T>(game: GameWindow, condition: () => T, stage: string) {
   );
 }
 
+function isGameWindow(win: Window): win is GameWindow {
+  return 'PIXI' in win && 'SceneManager' in win;
+}
+
+function isNamedScene<Name extends keyof Scenes>(
+  scene: GameScene | null | undefined,
+  name: Name,
+): scene is Scenes[Name] {
+  return scene?.constructor.name === name;
+}
+
 function waitForScene<Name extends keyof Scenes>(game: GameWindow, name: Name) {
   return waitForGame(
     game,
     () => {
-      const scene = game.SceneManager?._scene;
-      if (scene?.constructor.name === name && scene.isStarted() && !scene.isBusy()) {
-        return scene as Scenes[Name];
+      const scene = game.SceneManager._scene;
+      if (isNamedScene(scene, name) && scene.isStarted() && !scene.isBusy()) {
+        return scene;
       }
     },
     name,
   );
+}
+
+interface LegacyConstructor<Args extends Array<unknown>, Instance extends object, Proto extends object = Instance> {
+  new (...args: Args): Instance;
+  prototype: Proto;
+}
+
+function isLegacyConstructor<Args extends Array<unknown>, Instance extends object, Proto extends object = Instance>(
+  fn: (this: Instance, ...args: Args) => void,
+): fn is LegacyConstructor<Args, Instance, Proto> & ((this: Instance, ...args: Args) => void) {
+  return typeof fn === 'function' && 'prototype' in fn;
+}
+
+interface LegacyBasePrototype {
+  initialize(...args: Array<never>): void;
+}
+
+function defineLegacyConstructor<Args extends Array<unknown>, Instance extends object, Proto extends object = Instance>(
+  ctor: (this: Instance, ...args: Args) => void,
+  basePrototype: LegacyBasePrototype,
+): LegacyConstructor<Args, Instance, Proto> {
+  assert(isLegacyConstructor<Args, Instance, Proto>(ctor));
+  ctor.prototype = Object.create(basePrototype);
+  ctor.prototype.constructor = ctor;
+  return ctor;
 }
 
 function eventCommand(code: number, ...parameters: Array<unknown>) {
@@ -216,7 +252,13 @@ async function openGame({ engine, pixiVersion }: (typeof engines)[number]) {
   onTestFinished(() => iframe.remove());
   iframe.focus();
 
-  const game = iframe.contentWindow as GameWindow;
+  const contentWindow = iframe.contentWindow;
+  assert(contentWindow);
+  const game = await waitForGame(
+    contentWindow,
+    () => (isGameWindow(contentWindow) ? contentWindow : undefined),
+    'game globals',
+  );
   const title = await waitForScene(game, 'Scene_Title');
   expect(game.PIXI.VERSION).toBe(pixiVersion);
   title.commandNewGame();
@@ -333,23 +375,16 @@ test.each(engines)(
   async (engine) => {
     const { game } = await openGame(engine);
 
-    const LegacySprite = function LegacySprite(this: LegacySprite, bitmap: GameBitmap) {
+    const LegacySprite = defineLegacyConstructor(function LegacySprite(this: LegacySprite, bitmap: GameBitmap) {
       game.Sprite.prototype.initialize.call(this, bitmap);
-    } as unknown as {
-      new (bitmap: GameBitmap): LegacySprite;
-      prototype: LegacySprite;
-    };
-    LegacySprite.prototype = Object.create(game.Sprite.prototype);
-    LegacySprite.prototype.constructor = LegacySprite;
+    }, game.Sprite.prototype);
 
-    const LegacyScene = function LegacyScene(this: Scenes['LegacyScene']) {
-      game.Scene_Base.prototype.initialize.call(this);
-    } as unknown as {
-      new (): Scenes['LegacyScene'];
-      prototype: Scenes['LegacyScene'] & { create(): void };
-    };
-    LegacyScene.prototype = Object.create(game.Scene_Base.prototype);
-    LegacyScene.prototype.constructor = LegacyScene;
+    const LegacyScene = defineLegacyConstructor<[], Scenes['LegacyScene'], Scenes['LegacyScene'] & { create(): void }>(
+      function LegacyScene(this: Scenes['LegacyScene']) {
+        game.Scene_Base.prototype.initialize.call(this);
+      },
+      game.Scene_Base.prototype,
+    );
     LegacyScene.prototype.create = function () {
       const bitmap = new game.Bitmap(8, 8);
       bitmap.fillAll('#ff0000');
@@ -395,26 +430,20 @@ test.each(engines)(
       expect(typeof ctor.prototype.initialize).toBe('function');
     }
 
-    const LegacyPoint = function LegacyPoint(this: { x: number; y: number }, x: number, y: number) {
+    const LegacyPoint = defineLegacyConstructor(function LegacyPoint(
+      this: { x: number; y: number },
+      x: number,
+      y: number,
+    ) {
       game.Point.prototype.initialize.call(this, x, y);
-    } as unknown as {
-      new (x: number, y: number): { x: number; y: number };
-      prototype: { x: number; y: number };
-    };
-    LegacyPoint.prototype = Object.create(game.Point.prototype);
-    LegacyPoint.prototype.constructor = LegacyPoint;
+    }, game.Point.prototype);
     const legacyPoint = new LegacyPoint(12, 34);
     expect(legacyPoint).toBeInstanceOf(game.Point);
     expect([legacyPoint.x, legacyPoint.y]).toEqual([12, 34]);
 
-    const LegacyScreenSprite = function LegacyScreenSprite(this: { opacity: number }) {
+    const LegacyScreenSprite = defineLegacyConstructor(function LegacyScreenSprite(this: { opacity: number }) {
       game.ScreenSprite.prototype.initialize.call(this);
-    } as unknown as {
-      new (): { opacity: number; setWhite(): void };
-      prototype: { opacity: number };
-    };
-    LegacyScreenSprite.prototype = Object.create(game.ScreenSprite.prototype);
-    LegacyScreenSprite.prototype.constructor = LegacyScreenSprite;
+    }, game.ScreenSprite.prototype);
     const legacyScreen = new LegacyScreenSprite();
     expect(legacyScreen).toBeInstanceOf(game.ScreenSprite);
     expect(legacyScreen.opacity).toBe(0);

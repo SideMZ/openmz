@@ -19,26 +19,6 @@ export default defineConfig({
       rules: { 'no-console': ['error', { allow: ['log'] }] },
     },
     {
-      files: ['packages/build-utils/tests/unit/transform-classes.test.ts', 'packages/openmz/tests/unit/build.test.ts'],
-      // VM-evaluated JavaScript has no TypeScript declarations.
-      rules: {
-        '@nkzw/no-instanceof': 'off',
-        'quality/no-unsafe-dictionary-type': 'off',
-        'typescript/no-unsafe-call': 'off',
-        'typescript/no-unsafe-return': 'off',
-        'unicorn/consistent-function-scoping': 'off',
-      },
-    },
-    {
-      files: ['packages/openmz/tests/plugin-compat/plugin-compat.test.ts'],
-      // The iframe fixtures exercise the original engine and legacy function constructors.
-      rules: {
-        'quality/no-chained-type-assertions': 'off',
-        'quality/no-known-value-widening': 'off',
-        'typescript/no-unsafe-type-assertion': 'off',
-      },
-    },
-    {
       files: ['packages/openmz/src/*.ts'],
       rules: {
         'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z]', argsIgnorePattern: '^_' }],

@@ -35,6 +35,33 @@ test('resolvePluginName extracts decoded plugin names from script URLs', () => {
 const mono = (value: string) => value.length;
 class Rectangle {}
 
+interface FakeWindow {
+  openness: number;
+  height: number;
+  innerWidth: number;
+}
+
+function FakeWindowBase(this: FakeWindow) {
+  this.openness = 255;
+  this.height = 0;
+  this.innerWidth = 500;
+}
+FakeWindowBase.prototype.initialize = function () {};
+
+function FakeHorzCommand(this: FakeWindow) {
+  FakeWindowBase.call(this);
+}
+FakeHorzCommand.prototype = Object.create(FakeWindowBase.prototype);
+FakeHorzCommand.prototype.constructor = FakeHorzCommand;
+FakeHorzCommand.prototype.deactivate = function () {};
+FakeHorzCommand.prototype.refresh = function () {};
+FakeHorzCommand.prototype.select = function () {};
+FakeHorzCommand.prototype.addCommand = function () {};
+FakeHorzCommand.prototype.setHandler = function () {};
+FakeHorzCommand.prototype.open = function () {};
+FakeHorzCommand.prototype.activate = function () {};
+FakeHorzCommand.prototype.close = function () {};
+
 test('wrapTextLine wraps words, paths, and unbroken strings predictably', () => {
   assert.deepEqual(wrapTextLine('alpha beta gamma', 10, mono), ['alpha beta', 'gamma']);
   assert.deepEqual(wrapTextLine('js_backup/20260101/main.js', 12, mono), ['js_backup/', '20260101/', 'main.js']);
@@ -85,32 +112,6 @@ test('Scene_Title ignores background checks while scene is changing and adapts c
     }),
   );
 
-  interface FakeWindow {
-    openness: number;
-    height: number;
-    innerWidth: number;
-  }
-  // oxlint-disable-next-line unicorn/consistent-function-scoping -- The engine fixture owns this prototype.
-  function FakeWindowBase(this: FakeWindow) {
-    this.openness = 255;
-    this.height = 0;
-    this.innerWidth = 500;
-  }
-  FakeWindowBase.prototype.initialize = function () {};
-
-  function FakeHorzCommand(this: FakeWindow) {
-    FakeWindowBase.call(this);
-  }
-  FakeHorzCommand.prototype = Object.create(FakeWindowBase.prototype);
-  FakeHorzCommand.prototype.constructor = FakeHorzCommand;
-  FakeHorzCommand.prototype.deactivate = function () {};
-  FakeHorzCommand.prototype.refresh = function () {};
-  FakeHorzCommand.prototype.select = function () {};
-  FakeHorzCommand.prototype.addCommand = function () {};
-  FakeHorzCommand.prototype.setHandler = function () {};
-  FakeHorzCommand.prototype.open = function () {};
-  FakeHorzCommand.prototype.activate = function () {};
-  FakeHorzCommand.prototype.close = function () {};
   class FakeSceneTitle {
     declare checkOpenMzUpdate: () => Promise<void>;
     declare showOpenMzMessage: (title: string, lines: Array<string>) => void;
