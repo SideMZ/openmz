@@ -61,14 +61,11 @@ export default defineConfig({
       rules: {
         // Classic scripts share the engine globals and expose the original plugin API.
         '@nkzw/no-instanceof': 'off',
-        'import/consistent-type-specifier-style': 'off',
-        'import/no-namespace': 'off',
         'quality/no-chained-type-assertions': 'off',
         'quality/no-known-value-widening': 'off',
         'quality/no-reduce-accumulator-copy': 'off',
         'quality/no-unsafe-dictionary-type': 'off',
         'typescript/array-type': 'off',
-        'typescript/consistent-type-imports': 'off',
         'typescript/no-array-delete': 'off',
         'typescript/no-explicit-any': 'off',
         'typescript/no-misused-promises': 'off',

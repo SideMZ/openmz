@@ -60,7 +60,7 @@ class Sprite_Clickable extends Sprite {
     }
 
     isClickEnabled(): boolean {
-        for (let sprite: import("pixi.js").Container | null = this; sprite; sprite = sprite.parent!) {
+        for (let sprite: PIXI.Container | null = this; sprite; sprite = sprite.parent!) {
             if (!sprite.visible) {
                 return false;
             }
@@ -1312,7 +1312,7 @@ class Sprite_Animation extends PIXI.RenderContainer {
         this.z = 8;
     }
 
-    destroy(options?: import("pixi.js").DestroyOptions): void {
+    destroy(options?: PIXI.DestroyOptions): void {
         super.destroy(options);
         if (this._handle) {
             this._handle.stop();
@@ -1452,7 +1452,7 @@ class Sprite_Animation extends PIXI.RenderContainer {
         }
     }
 
-    render(renderer: import("pixi.js").WebGLRenderer): void {
+    render(renderer: PIXI.WebGLRenderer): void {
         if (this._targets.length > 0 && this._handle && this._handle.exists) {
             const gl = renderer.gl;
             const program = gl.getParameter(gl.CURRENT_PROGRAM);
@@ -1472,7 +1472,7 @@ class Sprite_Animation extends PIXI.RenderContainer {
         }
     }
 
-    setProjectionMatrix(renderer: import("pixi.js").Renderer): void {
+    setProjectionMatrix(renderer: PIXI.Renderer): void {
         const x = this._mirror ? -1 : 1;
         const y = -1;
         const p = -(this._viewportSize / renderer.canvas.height);
@@ -1495,7 +1495,7 @@ class Sprite_Animation extends PIXI.RenderContainer {
         ]);
     }
 
-    setViewport(renderer: import("pixi.js").WebGLRenderer): void {
+    setViewport(renderer: PIXI.WebGLRenderer): void {
         const vw = this._viewportSize;
         const vh = this._viewportSize;
         const vx = this._animation.offsetX - vw / 2;
@@ -1504,7 +1504,7 @@ class Sprite_Animation extends PIXI.RenderContainer {
         renderer.gl.viewport(vx + pos.x, vy + pos.y, vw, vh);
     }
 
-    targetPosition(renderer: import("pixi.js").WebGLRenderer): Point {
+    targetPosition(renderer: PIXI.WebGLRenderer): Point {
         const pos = new PIXI.Point();
         if (this._animation.displayType === 2) {
             pos.x = renderer.canvas.width / 2;
@@ -1521,7 +1521,7 @@ class Sprite_Animation extends PIXI.RenderContainer {
         return pos;
     }
 
-    targetSpritePosition(sprite: Sprite): import("pixi.js").Point {
+    targetSpritePosition(sprite: Sprite): PIXI.Point {
         const point = new PIXI.Point(0, -sprite.height / 2);
         if (this._animation.alignBottom) {
             point.y = 0;
@@ -1642,7 +1642,7 @@ class Sprite_AnimationMV extends Sprite {
 
     absoluteX(): number {
         let x = 0;
-        let object: import("pixi.js").Container | null = this;
+        let object: PIXI.Container | null = this;
         while (object) {
             x += object.x;
             object = object.parent!;
@@ -1652,7 +1652,7 @@ class Sprite_AnimationMV extends Sprite {
 
     absoluteY(): number {
         let y = 0;
-        let object: import("pixi.js").Container | null = this;
+        let object: PIXI.Container | null = this;
         while (object) {
             y += object.y;
             object = object.parent!;
@@ -2062,7 +2062,7 @@ class Sprite_Damage extends Sprite {
         this._colorType = 0;
     }
 
-    destroy(options?: import("pixi.js").DestroyOptions): void {
+    destroy(options?: PIXI.DestroyOptions): void {
         for (const child of this.children) {
             if (child.bitmap) {
                 child.bitmap.destroy();
@@ -2231,7 +2231,7 @@ class Sprite_Gauge extends Sprite {
         this._flashingCount = 0;
     }
 
-    destroy(options?: import("pixi.js").DestroyOptions): void {
+    destroy(options?: PIXI.DestroyOptions): void {
         this.bitmap.destroy();
         super.destroy(options);
     }
@@ -2598,7 +2598,7 @@ class Sprite_Name extends Sprite {
         this._textColor = "";
     }
 
-    destroy(options?: import("pixi.js").DestroyOptions): void {
+    destroy(options?: PIXI.DestroyOptions): void {
         this.bitmap.destroy();
         super.destroy(options);
     }
@@ -3128,7 +3128,7 @@ class Sprite_Timer extends Sprite {
         this.update();
     }
 
-    destroy(options?: import("pixi.js").DestroyOptions): void {
+    destroy(options?: PIXI.DestroyOptions): void {
         this.bitmap.destroy();
         super.destroy(options);
     }
@@ -3205,7 +3205,7 @@ class Sprite_Destination extends Sprite {
         this._frameCount = 0;
     }
 
-    destroy(options?: import("pixi.js").DestroyOptions): void {
+    destroy(options?: PIXI.DestroyOptions): void {
         if (this.bitmap) {
             this.bitmap.destroy();
         }
@@ -3256,7 +3256,7 @@ class Sprite_Destination extends Sprite {
  * The superclass of Spriteset_Map and Spriteset_Battle.
  */
 class Spriteset_Base extends Sprite {
-    declare _effectsContainer: import("pixi.js").Container;
+    declare _effectsContainer: PIXI.Container;
 
     declare _animationSprites: (Sprite_Animation | Sprite_AnimationMV)[];
     declare _baseSprite: Sprite;
@@ -3284,7 +3284,7 @@ class Spriteset_Base extends Sprite {
         this._animationSprites = [];
     }
 
-    destroy(options?: import("pixi.js").DestroyOptions): void {
+    destroy(options?: PIXI.DestroyOptions): void {
         this.removeAllAnimations();
         super.destroy(options);
     }
@@ -3514,7 +3514,7 @@ class Spriteset_Map extends Spriteset_Base {
         this._balloonSprites = [];
     }
 
-    destroy(options?: import("pixi.js").DestroyOptions): void {
+    destroy(options?: PIXI.DestroyOptions): void {
         this.removeAllBalloons();
         super.destroy(options);
     }
@@ -3720,7 +3720,7 @@ class Spriteset_Map extends Spriteset_Base {
  */
 class Spriteset_Battle extends Spriteset_Base {
     declare _battlebackLocated: boolean;
-    declare _backgroundFilter: import("pixi.js").BlurFilter;
+    declare _backgroundFilter: PIXI.BlurFilter;
     declare _backgroundSprite: Sprite;
     declare _back1Sprite: Sprite_Battleback;
     declare _back2Sprite: Sprite_Battleback;

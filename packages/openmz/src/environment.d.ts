@@ -1,3 +1,4 @@
+// oxlint-disable-next-line import/no-namespace -- The browser bundle exposes the full PixiJS namespace.
 import type * as PIXIMod from "pixi.js";
 
 declare global {
@@ -33,6 +34,27 @@ declare global {
     }
 
     var PIXI: typeof PIXIMod;
+
+    namespace PIXI {
+        type Application<R extends PIXIMod.Renderer = PIXIMod.Renderer> = PIXIMod.Application<R>;
+        type BLEND_MODES = PIXIMod.BLEND_MODES;
+        type BlurFilter = PIXIMod.BlurFilter;
+        type CanvasSource = PIXIMod.CanvasSource;
+        type Container = PIXIMod.Container;
+        type ContainerChild = PIXIMod.ContainerChild;
+        type DestroyOptions = PIXIMod.DestroyOptions;
+        type Geometry = PIXIMod.Geometry;
+        type Graphics = PIXIMod.Graphics;
+        type ImageSource = PIXIMod.ImageSource;
+        type Point = PIXIMod.Point;
+        type Rectangle = PIXIMod.Rectangle;
+        type Renderer = PIXIMod.Renderer;
+        type Shader = PIXIMod.Shader;
+        type TextureSource = PIXIMod.TextureSource;
+        type Ticker = PIXIMod.Ticker;
+        type VertexFormat = PIXIMod.VertexFormat;
+        type WebGLRenderer<T extends PIXIMod.ICanvas = HTMLCanvasElement> = PIXIMod.WebGLRenderer<T>;
+    }
 
     interface Array<T> {
         /**

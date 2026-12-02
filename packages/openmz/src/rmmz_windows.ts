@@ -31,7 +31,7 @@ class Window_Base extends RmmzWindow {
         this._dimmerSprite = null;
     }
 
-    destroy(options?: import("pixi.js").DestroyOptions): void {
+    destroy(options?: PIXI.DestroyOptions): void {
         this.destroyContents();
         if (this._dimmerSprite) {
             this._dimmerSprite.bitmap.destroy();

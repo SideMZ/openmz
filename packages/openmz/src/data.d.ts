@@ -34,7 +34,7 @@ declare namespace RMMZ {
     }
 
     type DamageDigitSprite = Sprite & { dx: number; dy: number; ry: number };
-    type UpdateableChild = import("pixi.js").ContainerChild & {
+    type UpdateableChild = PIXI.ContainerChild & {
         update?: () => void;
     };
 
@@ -55,8 +55,8 @@ declare namespace RMMZ {
     export type Nullable<T> = T | null;
     export type Color = [red: number, green: number, blue: number, alpha: number];
     export type Tone = [red: number, green: number, blue: number, gray: number];
-    export type BlendMode = number | import("pixi.js").BLEND_MODES;
-    export type PIXIDestroyOptions = import("pixi.js").DestroyOptions;
+    export type BlendMode = number | PIXI.BLEND_MODES;
+    export type PIXIDestroyOptions = PIXI.DestroyOptions;
     export type WeatherType = "none" | "rain" | "storm" | "snow";
     export type PictureEasingType = 0 | 1 | 2 | 3;
     export type Writable<T> = { -readonly [P in keyof T]: T[P] };

@@ -430,7 +430,7 @@ class Graphics {
     declare static _fpsCounter: Graphics.FPSCounter | null;
     declare static _loadingSpinner: HTMLDivElement | null;
     declare static _stretchEnabled: boolean;
-    declare static _app: import("pixi.js").Application<import("pixi.js").WebGLRenderer<HTMLCanvasElement>> | null;
+    declare static _app: PIXI.Application<PIXI.WebGLRenderer<HTMLCanvasElement>> | null;
     declare static _effekseer: effekseer.EffekseerContext | null;
     declare static _wasLoading: boolean;
     declare static frameCount: number;
@@ -490,7 +490,7 @@ class Graphics {
      * The PIXI.Application object.
      * @name Graphics.app
      */
-    static get app(): import("pixi.js").Application<import("pixi.js").WebGLRenderer<HTMLCanvasElement>> {
+    static get app(): PIXI.Application<PIXI.WebGLRenderer<HTMLCanvasElement>> {
         return this._app!;
     }
 
@@ -732,7 +732,7 @@ is pressed.
         this._updateVideo();
     }
 
-    static _onTick(ticker: import("pixi.js").Ticker): void {
+    static _onTick(ticker: PIXI.Ticker): void {
         this._fpsCounter!.startTick();
         if (this._tickHandler) {
             this._tickHandler(ticker.deltaTime);
@@ -952,7 +952,7 @@ is pressed.
     }
 
     static async _createPixiApp(): Promise<void> {
-        const app = new PIXI.Application<import("pixi.js").WebGLRenderer<HTMLCanvasElement>>();
+        const app = new PIXI.Application<PIXI.WebGLRenderer<HTMLCanvasElement>>();
         await app.init({
             canvas: this._canvas!,
             preference: "webgl",
@@ -1106,7 +1106,7 @@ class Rectangle extends PIXI.Rectangle {
 class Bitmap {
     declare _canvas: HTMLCanvasElement | null;
     declare _context: CanvasRenderingContext2D | null;
-    declare _textureSource: import("pixi.js").ImageSource | null;
+    declare _textureSource: PIXI.ImageSource | null;
     declare _image: HTMLImageElement | null;
     declare _url: string;
     declare _paintOpacity: number;
@@ -1245,7 +1245,7 @@ class Bitmap {
      * The PixiJS texture source that holds the bitmap image.
      * @name Bitmap#textureSource
      */
-    get textureSource(): import("pixi.js").TextureSource {
+    get textureSource(): PIXI.TextureSource {
         return this._textureSource!;
     }
 
@@ -1821,16 +1821,16 @@ class Sprite extends PIXI.Sprite {
      * The blend mode to be applied to the sprite.
      * @name Sprite#blendMode
      */
-    get blendMode(): import("pixi.js").BLEND_MODES {
+    get blendMode(): PIXI.BLEND_MODES {
         return this._colorFilter?.blendMode ?? super.blendMode;
     }
 
     set blendMode(value: RMMZ.BlendMode) {
         const mode = typeof value === "number" ? (Sprite._blendModes[value] ?? "normal") : value;
         if (this._colorFilter) {
-            this._colorFilter.blendMode = mode as import("pixi.js").BLEND_MODES;
+            this._colorFilter.blendMode = mode as PIXI.BLEND_MODES;
         } else {
-            super.blendMode = mode as import("pixi.js").BLEND_MODES;
+            super.blendMode = mode as PIXI.BLEND_MODES;
         }
     }
 
@@ -1839,7 +1839,7 @@ class Sprite extends PIXI.Sprite {
     /**
      * Destroys the sprite.
      */
-    destroy(options?: import("pixi.js").DestroyOptions): void;
+    destroy(options?: PIXI.DestroyOptions): void;
     destroy(): void {
         const options = { children: true, texture: true };
         super.destroy(options);
@@ -2004,7 +2004,7 @@ class Sprite extends PIXI.Sprite {
             y: realY,
             width: realW,
             height: realH,
-        } as import("pixi.js").Rectangle);
+        } as PIXI.Rectangle);
         const source = textureSource ?? PIXI.Texture.EMPTY.source;
         if (texture.source !== source) {
             texture.source = source;
@@ -2064,8 +2064,8 @@ class Tilemap extends PIXI.Container {
     declare _lastAnimationFrame: number;
     declare _lastStartX: number | undefined;
     declare _lastStartY: number | undefined;
-    declare _tileAtlases: import("pixi.js").CanvasSource[];
-    declare _tileShader: import("pixi.js").Shader;
+    declare _tileAtlases: PIXI.CanvasSource[];
+    declare _tileShader: PIXI.Shader;
     declare _lowerLayer: Tilemap.CombinedLayer;
     declare _upperLayer: Tilemap.CombinedLayer;
     declare static Layer: typeof TilemapLayer;
@@ -2812,23 +2812,23 @@ declare namespace Tilemap {
     export type Layer = TilemapLayer;
     export type CombinedLayer = TilemapCombinedLayer;
 
-    export type Child = import("pixi.js").ContainerChild & {
+    export type Child = PIXI.ContainerChild & {
         z: number;
         spriteId: number;
     };
 
-    export type ChildComparator = (a: import("pixi.js").ContainerChild, b: import("pixi.js").ContainerChild) => number;
+    export type ChildComparator = (a: PIXI.ContainerChild, b: PIXI.ContainerChild) => number;
 }
 
 // Internal classes
 
-class TilemapLayer extends PIXI.Mesh<import("pixi.js").Geometry, import("pixi.js").Shader> {
+class TilemapLayer extends PIXI.Mesh<PIXI.Geometry, PIXI.Shader> {
     declare _elements: Array<TilemapLayer.Element>;
     declare _indexArray: Uint16Array;
     declare _vertexArray: Float32Array;
     declare _needsVertexUpdate: boolean;
 
-    constructor(shader: import("pixi.js").Shader) {
+    constructor(shader: PIXI.Shader) {
         const vertices = new PIXI.Buffer({
             data: new Float32Array(0),
             usage: PIXI.BufferUsage.VERTEX | PIXI.BufferUsage.COPY_DST,
@@ -2839,7 +2839,7 @@ class TilemapLayer extends PIXI.Mesh<import("pixi.js").Geometry, import("pixi.js
             usage: PIXI.BufferUsage.INDEX | PIXI.BufferUsage.COPY_DST,
             shrinkToFit: false,
         });
-        const attribute = (format: import("pixi.js").VertexFormat, offset: number) => ({
+        const attribute = (format: PIXI.VertexFormat, offset: number) => ({
             buffer: vertices,
             format,
             stride: 9 * Float32Array.BYTES_PER_ELEMENT,
@@ -2858,7 +2858,7 @@ class TilemapLayer extends PIXI.Mesh<import("pixi.js").Geometry, import("pixi.js
         this.initialize(shader);
     }
 
-    initialize(shader: import("pixi.js").Shader): void;
+    initialize(shader: PIXI.Shader): void;
     initialize(...args: any[]): void;
     initialize(): void {
         this._elements = [];
@@ -3005,14 +3005,14 @@ class TilemapCombinedLayer extends PIXI.Container {
     declare z: number;
     declare children: TilemapLayer[];
 
-    constructor(...args: [shader: import("pixi.js").Shader]) {
+    constructor(...args: [shader: PIXI.Shader]) {
         super();
         this.initialize(...args);
     }
 
-    initialize(shader: import("pixi.js").Shader): void;
+    initialize(shader: PIXI.Shader): void;
     initialize(...args: any[]): void;
-    initialize(shader: import("pixi.js").Shader): void {
+    initialize(shader: PIXI.Shader): void {
         for (let i = 0; i < 2; i++) {
             this.addChild(new Tilemap.Layer(shader));
         }
@@ -3195,7 +3195,7 @@ class TilingSprite extends PIXI.TilingSprite {
  * The sprite which covers the entire game screen.
  */
 class ScreenSprite extends PIXI.Container {
-    declare _graphics: import("pixi.js").Graphics;
+    declare _graphics: PIXI.Graphics;
     declare _red: number;
     declare _green: number;
     declare _blue: number;
@@ -3279,7 +3279,7 @@ class ScreenSprite extends PIXI.Container {
  */
 class RmmzWindow extends PIXI.Container {
     declare children: RMMZ.UpdateableChild[];
-    declare _windowLayerMask: import("pixi.js").Graphics | undefined;
+    declare _windowLayerMask: PIXI.Graphics | undefined;
 
     declare _isWindow: boolean;
     declare _windowskin: Bitmap;
@@ -3291,8 +3291,8 @@ class RmmzWindow extends PIXI.Container {
     declare _padding: number;
     declare _margin: number;
     declare _colorTone: RMMZ.Color;
-    declare _innerChildren: import("pixi.js").ContainerChild[];
-    declare _container: import("pixi.js").Container;
+    declare _innerChildren: PIXI.ContainerChild[];
+    declare _container: PIXI.Container;
     declare _backSprite: Sprite;
     declare _frameSprite: Sprite;
     declare _contentsBackSprite: Sprite;
@@ -3549,7 +3549,7 @@ class RmmzWindow extends PIXI.Container {
     /**
      * Destroys the window.
      */
-    destroy(options?: import("pixi.js").DestroyOptions): void;
+    destroy(options?: PIXI.DestroyOptions): void;
     destroy(): void {
         const options = { children: true, texture: true };
         super.destroy(options);
@@ -3662,7 +3662,7 @@ class RmmzWindow extends PIXI.Container {
      * @param child - The child to add.
      * @returns The child that was added.
      */
-    addChildToBack(child: import("pixi.js").ContainerChild): import("pixi.js").ContainerChild {
+    addChildToBack(child: PIXI.ContainerChild): PIXI.ContainerChild {
         const containerIndex = this.children.indexOf(this._container);
         return this.addChildAt(child, containerIndex + 1);
     }
@@ -3672,7 +3672,7 @@ class RmmzWindow extends PIXI.Container {
      * @param child - The child to add.
      * @returns The child that was added.
      */
-    addInnerChild(child: import("pixi.js").ContainerChild): import("pixi.js").ContainerChild {
+    addInnerChild(child: PIXI.ContainerChild): PIXI.ContainerChild {
         this._innerChildren.push(child);
         return this._clientArea.addChild(child);
     }
@@ -3688,7 +3688,7 @@ class RmmzWindow extends PIXI.Container {
         this._updateFilterArea();
     }
 
-    openBounds(): import("pixi.js").Rectangle {
+    openBounds(): PIXI.Rectangle {
         const height = (this.height * this.openness) / 255;
         return new PIXI.Rectangle(this.x, this.y + (this.height - height) / 2, this.width, height);
     }
@@ -3986,7 +3986,7 @@ class RmmzWindow extends PIXI.Container {
 class WindowLayer extends PIXI.Container {
     declare children: RmmzWindow[];
 
-    declare _windowLayout: { window: RmmzWindow; bounds: import("pixi.js").Rectangle | null }[];
+    declare _windowLayout: { window: RmmzWindow; bounds: PIXI.Rectangle | null }[];
 
     constructor(...args: []) {
         super();
@@ -4061,11 +4061,7 @@ class WindowLayer extends PIXI.Container {
         }
     }
 
-    _applyWindowMask(
-        window: RmmzWindow,
-        bounds: import("pixi.js").Rectangle,
-        occluders: import("pixi.js").Rectangle[],
-    ): void {
+    _applyWindowMask(window: RmmzWindow, bounds: PIXI.Rectangle, occluders: PIXI.Rectangle[]): void {
         if (!window._windowLayerMask) {
             window._windowLayerMask = window.addChild(new PIXI.Graphics());
         }
@@ -4081,10 +4077,7 @@ class WindowLayer extends PIXI.Container {
         window.mask = mask;
     }
 
-    static subtractRect(
-        rect: import("pixi.js").Rectangle,
-        occluder: import("pixi.js").Rectangle,
-    ): import("pixi.js").Rectangle[] {
+    static subtractRect(rect: PIXI.Rectangle, occluder: PIXI.Rectangle): PIXI.Rectangle[] {
         if (!rect.intersects(occluder)) {
             return [rect];
         }
@@ -4105,7 +4098,7 @@ class WindowLayer extends PIXI.Container {
  * The weather effect which displays rain, storm, or snow.
  */
 class Weather extends PIXI.Container {
-    declare viewport: import("pixi.js").Rectangle;
+    declare viewport: PIXI.Rectangle;
 
     declare _width: number;
     declare _height: number;

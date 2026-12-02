@@ -84,7 +84,7 @@ class Scene_Base extends Stage {
         this.addChild(this._windowLayer);
     }
 
-    addWindow(window: import("pixi.js").Container): void {
+    addWindow(window: PIXI.Container): void {
         this._windowLayer.addWindow(window as RmmzWindow);
     }
 
@@ -1188,7 +1188,7 @@ class Scene_Map extends Scene_Message {
  */
 class Scene_MenuBase extends Scene_Base {
     declare _actor: Game_Actor;
-    declare _backgroundFilter: import("pixi.js").BlurFilter;
+    declare _backgroundFilter: PIXI.BlurFilter;
     declare _backgroundSprite: Sprite;
     declare _helpWindow: Window_Help;
     declare _cancelButton: Sprite_Button;
