@@ -100,6 +100,15 @@ var PIXI3D = (function (exports, pixi_js) {
     }
     return 0;
   }
+  function readRuntimeUtils(host) {
+    if (!host || typeof host !== 'object' || !('Utils' in host)) return;
+    const value = host.Utils;
+    if (!value || (typeof value !== 'object' && typeof value !== 'function')) return;
+    return {
+      RPGMAKER_NAME: 'RPGMAKER_NAME' in value ? value.RPGMAKER_NAME : void 0,
+      RPGMAKER_VERSION: 'RPGMAKER_VERSION' in value ? value.RPGMAKER_VERSION : void 0,
+    };
+  }
   function formatDetectedEngine(utils) {
     const name = typeof utils?.RPGMAKER_NAME === 'string' && utils.RPGMAKER_NAME ? utils.RPGMAKER_NAME : 'unknown';
     const version = typeof utils?.RPGMAKER_VERSION === 'string' && utils.RPGMAKER_VERSION ? utils.RPGMAKER_VERSION : '';
@@ -109,12 +118,8 @@ var PIXI3D = (function (exports, pixi_js) {
    * Verifies that the current runtime is OpenMZ and meets the required engine version.
    */
   function assertOpenMzRuntime(options = {}) {
-    const {
-      pluginName = DEFAULT_PLUGIN_NAME,
-      minEngineVersion = DEFAULT_MIN_ENGINE_VERSION,
-      runtime = globalThis,
-    } = options;
-    const utils = runtime.Utils;
+    const { pluginName = DEFAULT_PLUGIN_NAME, minEngineVersion = DEFAULT_MIN_ENGINE_VERSION, runtime } = options;
+    const utils = runtime ? runtime.Utils : readRuntimeUtils(globalThis);
     if (utils?.RPGMAKER_NAME !== REQUIRED_ENGINE_NAME)
       throw new Error(
         `${pluginName} requires OpenMZ ${minEngineVersion} or later (detected ${formatDetectedEngine(utils)}).`,

@@ -47,7 +47,8 @@
   }
   function getCurrentScriptSrc() {
     if (typeof document === 'undefined') return '';
-    return document.currentScript?.src || '';
+    const script = document.currentScript;
+    return script && 'src' in script && typeof script.src === 'string' ? script.src : '';
   }
   function resolveProjectRoot(nodeRequire) {
     const path = nodeRequire('path');
@@ -65,7 +66,9 @@
     else if (typeof window !== 'undefined' && window.location?.reload) window.location.reload();
   }
   function waitForNextPaintedFrame() {
-    return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    return new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
   }
   /**
    * Detects whether the plugin is running inside an RPG Maker MZ NW.js environment
@@ -82,7 +85,8 @@
       return null;
     const pluginName = resolvePluginName(getCurrentScriptSrc());
     const manifestUrl = String(PluginManager.parameters(pluginName).manifestUrl || '').trim();
-    const nodeRequire = typeof require === 'function' ? require : null;
+    const runtimeRequire = typeof require === 'function' ? require : null;
+    const nodeRequire = runtimeRequire && ((name) => runtimeRequire(name));
     if (!manifestUrl || !nodeRequire || !Utils.isNwjs()) return null;
     return {
       manifestUrl,
@@ -157,7 +161,7 @@
   }
   // src/installer.ts
   function isErrno(error, code) {
-    return error?.code === code;
+    return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
   }
   /** Returns lstat of a regular file, `undefined` if missing, or throws for non-regular entries. */
   function inspectTargetFile(fs, filePath) {
@@ -165,7 +169,7 @@
     try {
       stat = fs.lstatSync(filePath);
     } catch (error) {
-      if (isErrno(error, 'ENOENT')) return void 0;
+      if (isErrno(error, 'ENOENT')) return;
       throw error;
     }
     if (!stat.isFile()) throw createUpdaterError('UNSAFE_TARGET_PATH', `Unexpected filesystem entry: ${filePath}`);
@@ -195,8 +199,8 @@
       });
     else fs.rmdirSync(directory, { recursive: true });
   }
+  const pad = (value) => String(value).padStart(2, '0');
   function formatBackupTimestamp(date = /* @__PURE__ */ new Date()) {
-    const pad = (value) => String(value).padStart(2, '0');
     return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
   }
   function createBackupDir(fs, path, root) {
@@ -326,8 +330,8 @@
     let raw;
     try {
       raw = JSON.parse(buffer.toString('utf8'));
-    } catch (cause) {
-      throw createUpdaterError('INVALID_MANIFEST', 'Release manifest is not valid JSON.', { cause });
+    } catch (error) {
+      throw createUpdaterError('INVALID_MANIFEST', 'Release manifest is not valid JSON.', { cause: error });
     }
     if (!isRecord(raw) || raw.schemaVersion !== 1)
       throw createUpdaterError('INVALID_MANIFEST', `Expected a schemaVersion 1 manifest.`);
@@ -340,7 +344,7 @@
     if (!isRecord(archive) || typeof archive.url !== 'string' || !archive.url.trim())
       throw createUpdaterError('INVALID_MANIFEST', 'Manifest requires an archive URL.');
     const { size, sha256 } = archive;
-    if (!Number.isSafeInteger(size) || size <= 0)
+    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0)
       throw createUpdaterError('INVALID_MANIFEST', 'Invalid archive size in manifest.');
     if (typeof sha256 !== 'string' || !SHA256_PATTERN.test(sha256))
       throw createUpdaterError('INVALID_MANIFEST', 'Invalid archive SHA-256 in manifest.');
@@ -348,8 +352,8 @@
     let resolvedUrl;
     try {
       resolvedUrl = new URL(archive.url.trim(), baseUrl);
-    } catch (cause) {
-      throw createUpdaterError('INVALID_MANIFEST', `Invalid archive URL in manifest: ${archive.url}`, { cause });
+    } catch (error) {
+      throw createUpdaterError('INVALID_MANIFEST', `Invalid archive URL in manifest: ${archive.url}`, { cause: error });
     }
     if (!ALLOWED_ARCHIVE_PROTOCOLS.has(resolvedUrl.protocol))
       throw createUpdaterError('UNSAFE_PROTOCOL', `Unsupported archive protocol: ${resolvedUrl.protocol}`);
@@ -391,7 +395,7 @@
   function readOctal(field) {
     const value = field.toString('ascii').replace(/\0.*$/, '').trim();
     if (!/^[0-7]+$/.test(value)) throw createUpdaterError('INVALID_ARCHIVE', 'Invalid tar header number.');
-    return parseInt(value, 8);
+    return Number.parseInt(value, 8);
   }
   function isZeroBlock(block) {
     for (let index = 0; index < block.length; index++) if (block[index] !== 0) return false;
@@ -501,24 +505,41 @@
       }
     }
   }
-  function parseRuntimeMetadataEntry(entry) {
+  function parseRuntimeMetadataEntry(entry, manifest) {
     let raw;
     try {
       raw = JSON.parse(entry.content.toString('utf8'));
-    } catch (cause) {
-      throw createUpdaterError('METADATA_MISMATCH', 'Runtime metadata in archive is not valid JSON.', { cause });
+    } catch (error) {
+      throw createUpdaterError('METADATA_MISMATCH', 'Runtime metadata in archive is not valid JSON.', { cause: error });
     }
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
       throw createUpdaterError('METADATA_MISMATCH', 'Runtime metadata in archive is invalid.');
-    return raw;
+    const { name, version, pixiVersion, format } = manifest;
+    if (
+      !('name' in raw) ||
+      raw.name !== name ||
+      !('version' in raw) ||
+      raw.version !== version ||
+      !('pixiVersion' in raw) ||
+      raw.pixiVersion !== pixiVersion ||
+      !('format' in raw) ||
+      raw.format !== format
+    )
+      throw createUpdaterError('METADATA_MISMATCH', 'Runtime metadata does not match the manifest.');
+    return {
+      name,
+      version,
+      pixiVersion,
+      format,
+    };
   }
   function unpackAndValidatePackage(nodeRequire, compressedArchive, manifest) {
     verifyArchiveIntegrity(nodeRequire, compressedArchive, manifest.archive);
     let tarBuffer;
     try {
       tarBuffer = nodeRequire('zlib').gunzipSync(compressedArchive);
-    } catch (cause) {
-      throw createUpdaterError('INVALID_ARCHIVE', 'Failed to decompress runtime archive.', { cause });
+    } catch (error) {
+      throw createUpdaterError('INVALID_ARCHIVE', 'Failed to decompress runtime archive.', { cause: error });
     }
     const entries = parseTarBuffer(tarBuffer);
     validateArchiveEntries(entries);
@@ -526,17 +547,11 @@
     for (const requiredPath of REQUIRED_RUNTIME_FILES)
       if (!entryByPath.has(requiredPath))
         throw createUpdaterError('MISSING_RUNTIME_FILE', `Missing runtime file: ${requiredPath}`);
-    const metadata = parseRuntimeMetadataEntry(entryByPath.get(statePath));
-    if (
-      metadata.name !== manifest.name ||
-      metadata.version !== manifest.version ||
-      metadata.pixiVersion !== manifest.pixiVersion ||
-      metadata.format !== manifest.format
-    )
-      throw createUpdaterError('METADATA_MISMATCH', 'Runtime metadata does not match the manifest.');
+    const metadataEntry = entryByPath.get(statePath);
+    if (!metadataEntry) throw createUpdaterError('MISSING_RUNTIME_FILE', `Missing runtime file: ${statePath}`);
     return {
       entries,
-      metadata,
+      metadata: parseRuntimeMetadataEntry(metadataEntry, manifest),
     };
   }
   const DEFAULT_REQUEST_TIMEOUT_MS = 3e4;
@@ -560,7 +575,7 @@
     return new Promise((resolve, reject) => {
       throwIfAborted(signal);
       const { Buffer: NodeBuffer } = nodeRequire('buffer');
-      const transport = nodeRequire(url.protocol.slice(0, -1));
+      const transport = nodeRequire(url.protocol === 'https:' ? 'https' : 'http');
       let settled = false;
       const cleanup = () => {
         signal?.removeEventListener('abort', onAbort);
@@ -789,7 +804,7 @@
           },
         });
       const { location, buffer } = await httpGet(nodeRequire, url, options);
-      if (!location)
+      if (location === void 0)
         return {
           buffer,
           finalUrl: url.href,
@@ -823,21 +838,36 @@
     try {
       rawText = fs.readFileSync(path.join(projectRoot, statePath), 'utf8');
     } catch (error) {
-      if (error.code === 'ENOENT') return null;
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return null;
       throw error;
     }
     let parsed;
     try {
       parsed = JSON.parse(rawText);
-    } catch (cause) {
-      throw createUpdaterError('INVALID_INSTALLED_METADATA', 'Invalid installed OpenMZ version metadata.', { cause });
+    } catch (error) {
+      throw createUpdaterError('INVALID_INSTALLED_METADATA', 'Invalid installed OpenMZ version metadata.', {
+        cause: error,
+      });
     }
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
       throw createUpdaterError('INVALID_INSTALLED_METADATA', 'Invalid installed OpenMZ version metadata.');
-    const metadata = parsed;
-    if (metadata.name !== 'OpenMZ' || !isVersion(metadata.version) || metadata.format !== 'prototype')
+    if (
+      !('name' in parsed) ||
+      parsed.name !== 'OpenMZ' ||
+      !('version' in parsed) ||
+      !isVersion(parsed.version) ||
+      !('format' in parsed) ||
+      parsed.format !== 'prototype' ||
+      !('pixiVersion' in parsed) ||
+      typeof parsed.pixiVersion !== 'string'
+    )
       throw createUpdaterError('INVALID_INSTALLED_METADATA', 'Invalid installed OpenMZ version metadata.');
-    return metadata;
+    return {
+      name: parsed.name,
+      version: parsed.version,
+      format: parsed.format,
+      pixiVersion: parsed.pixiVersion,
+    };
   }
   async function checkForUpdate({ manifestUrl, projectRoot, nodeRequire, signal }) {
     const installed = readInstalledVersion({
@@ -922,7 +952,7 @@
     return {
       ...metadata,
       updatedFiles: entries.map((entry) => entry.relativePath),
-      backupRelativeDir: path.relative(plan.root, backupDir).replace(/\\/g, '/'),
+      backupRelativeDir: path.relative(plan.root, backupDir).replaceAll('\\', '/'),
       requiresRestart: true,
     };
   }
@@ -1228,9 +1258,13 @@
       const x = Math.floor((Graphics.boxWidth - width) / 2);
       this._openMzMessageWindow = new Window_OpenMzMessage(new Rectangle(x, 0, width, this.calcWindowHeight(1, false)));
       this._openMzConfirmWindow = new Window_OpenMzConfirm(new Rectangle(x, 0, width, this.calcWindowHeight(1, true)));
-      this._openMzConfirmWindow.setHandler('update', this.runOpenMzUpdate.bind(this));
-      this._openMzConfirmWindow.setHandler('check', this.checkOpenMzUpdate.bind(this));
-      this._openMzConfirmWindow.setHandler('reload', env.reloadApp);
+      this._openMzConfirmWindow.setHandler('update', () => {
+        this.runOpenMzUpdate();
+      });
+      this._openMzConfirmWindow.setHandler('check', () => {
+        this.checkOpenMzUpdate();
+      });
+      this._openMzConfirmWindow.setHandler('reload', () => env.reloadApp());
       this._openMzConfirmWindow.setHandler('close', this.closeOpenMzUpdater.bind(this));
       this._openMzConfirmWindow.setHandler('cancel', this.closeOpenMzUpdater.bind(this));
       this.addWindow(this._openMzMessageWindow);
@@ -1242,15 +1276,18 @@
       this._commandWindow?.deactivate();
       const message = this._openMzMessageWindow;
       const commands = this._openMzConfirmWindow;
+      if (!message || !commands) throw new Error('OpenMZ updater windows were not initialized.');
       message.setMessage(heading, lines, progress);
       message.y = Math.max(0, Math.floor((Graphics.boxHeight - message.height - commands.height) / 2));
       commands.y = message.y + message.height;
       message.open();
     };
     title.showOpenMzCommands = function (commands) {
-      this._openMzConfirmWindow.setCommands(commands);
-      this._openMzConfirmWindow.open();
-      this._openMzConfirmWindow.activate();
+      const window = this._openMzConfirmWindow;
+      if (!window) throw new Error('OpenMZ updater command window was not initialized.');
+      window.setCommands(commands);
+      window.open();
+      window.activate();
     };
     title.checkOpenMzUpdate = async function () {
       if (this._openMzState === 'checking' || this._openMzState === 'installing') return;
