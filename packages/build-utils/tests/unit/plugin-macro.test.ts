@@ -34,8 +34,8 @@ describe('buildPlugin macro compilation', () => {
 export const PointStruct = MZAnnotationType.Struct(
   'Point',
   {
-    x: MZAnnotationType.Number({ text: { en: 'X', zh: 'X 坐标' }, default: 0 }),
-    y: MZAnnotationType.Number({ text: { en: 'Y', zh: 'Y 坐标' }, default: 0 }),
+    x: MZAnnotationType.Number({ text: { default: 'X', zh: 'X 坐标' }, default: 0 }),
+    y: MZAnnotationType.Number({ text: { default: 'Y', zh: 'Y 坐标' }, default: 0 }),
   },
   { default: { x: 1, y: 2 } },
 );
@@ -59,15 +59,15 @@ declare const globalLog: Array<unknown>;
 export function registerExtraCommands(): void {
   defineCommand({
     name: 'teleport',
-    text: { en: 'Teleport', zh: '传送' },
-    desc: { en: 'Move player to a point.', zh: '将玩家移动到指定坐标。' },
+    text: { default: 'Teleport', zh: '传送' },
+    desc: { default: 'Move player to a point.', zh: '将玩家移动到指定坐标。' },
     args: {
       target: PointStruct,
       silent: MZAnnotationType.Boolean({
         default: false,
-        text: { en: 'Silent', zh: '静默' },
-        on: { en: 'Yes', zh: '是' },
-        off: { en: 'No', zh: '否' },
+        text: { default: 'Silent', zh: '静默' },
+        on: { default: 'Yes', zh: '是' },
+        off: { default: 'No', zh: '否' },
       }),
     },
     handler(args) {
@@ -77,7 +77,7 @@ export function registerExtraCommands(): void {
 
   defineCommand({
     name: 'reset',
-    text: { en: 'Reset', zh: '重置' },
+    text: { default: 'Reset', zh: '重置' },
     handler() {
       recordCall(globalLog, { self: this, reset: true });
     },
@@ -95,13 +95,13 @@ import { registerExtraCommands } from './commands.ts';
 declare const globalOutput: Record<string, unknown>;
 
 const helpText = {
-  en: 'SamplePlugin.js\\n\\nUsage guide.',
+  default: 'SamplePlugin.js\\n\\nUsage guide.',
   zh: 'SamplePlugin.js\\n\\n使用说明。',
 };
 
 definePlugin({
   plugindesc: {
-    en: \`Sample plugin v\${pkg.version}\`,
+    default: \`Sample plugin v\${pkg.version}\`,
     zh: \`示例插件 v\${pkg.version}\`,
   },
   author: pkg.author,
@@ -114,21 +114,21 @@ definePlugin({
 });
 
 const params = defineParameters({
-  general: MZAnnotationType.Group({ text: { en: 'General', zh: '常规' } }),
+  general: MZAnnotationType.Group({ text: { default: 'General', zh: '常规' } }),
   title: MZAnnotationType.String({
     parent: 'general',
     default: 'OpenMZ',
     pattern: '^[A-Za-z0-9_ -]+$',
-    text: { en: 'Title', zh: '标题' },
+    text: { default: 'Title', zh: '标题' },
   }),
   note: MZAnnotationType.Note({ default: 'Line 1\\nLine 2' }),
   image: MZAnnotationType.File({ dir: 'img/pictures', default: 'Hero' }),
   retries: MZAnnotationType.Number({ min: 0, max: 10, decimals: 0, default: 3 }),
   mode: MZAnnotationType.Select(
-    ['auto', { option: { en: 'Manual', zh: '手动' }, value: 'manual' }],
+    ['auto', { option: { default: 'Manual', zh: '手动' }, value: 'manual' }],
     { default: 'auto' },
   ),
-  combo: MZAnnotationType.Combo(['fast', { en: 'Slow', zh: '慢速' }], { default: 'fast' }),
+  combo: MZAnnotationType.Combo(['fast', { default: 'Slow', zh: '慢速' }], { default: 'fast' }),
   actorId: MZAnnotationType.Actor({ default: 1 }),
   iconId: MZAnnotationType.Icon({ default: 16 }),
   spawn: MZAnnotationType.Location({ default: { mapId: 1, x: 2, y: 3 } }),
@@ -311,23 +311,42 @@ globalThis.__simpleLoaded = true;
     expect(singleBuilt).not.toContain('resolvePluginName');
   });
 
-  it('throws a compile error when a localized label cannot be mapped to the default /*: block', async (t) => {
+  it('treats explicit locale keys (including en) as optional blocks and requires default', async (t) => {
     const dir = await createTempPluginDir(t);
     await writeFile(
-      join(dir, 'bad-locale.ts'),
+      join(dir, 'explicit-en.ts'),
       `import { definePlugin } from 'openmz/plugin/macro';
 
 definePlugin({
   plugindesc: {
-    zh: '只有中文没有默认语言',
+    default: '默认中文描述',
+    en: 'English description',
   },
 });
 `,
     );
 
+    const explicitOut = join(dir, 'dist/ExplicitEn.js');
+    await buildPlugin({ entry: join(dir, 'explicit-en.ts'), outFile: explicitOut });
+    const explicitBuilt = await readFile(explicitOut, 'utf8');
+    expect(explicitBuilt).toContain('/*:\n * @target MZ\n * @plugindesc 默认中文描述\n */');
+    expect(explicitBuilt).toContain('/*:en\n * @target MZ\n * @plugindesc English description\n */');
+
+    await writeFile(
+      join(dir, 'missing-default.ts'),
+      `import { definePlugin } from 'openmz/plugin/macro';
+
+definePlugin({
+  plugindesc: {
+    en: 'Missing default key',
+  } as unknown as { default: string },
+});
+`,
+    );
+
     await expect(
-      buildPlugin({ entry: join(dir, 'bad-locale.ts'), outFile: join(dir, 'dist/BadLocale.js') }),
-    ).rejects.toThrow(/must define a "default" or "en" entry/);
+      buildPlugin({ entry: join(dir, 'missing-default.ts'), outFile: join(dir, 'dist/MissingDefault.js') }),
+    ).rejects.toThrow(/must define a "default" entry/);
   });
 
   it('throws a compile error on conflicting struct definitions with the same name', async (t) => {

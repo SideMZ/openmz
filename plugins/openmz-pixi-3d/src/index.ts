@@ -2,7 +2,7 @@ import './preflight.ts';
 import { definePlugin } from 'openmz/plugin/macro';
 
 definePlugin({
-  en: {
+  default: {
     plugindesc: 'Exposes PixiJS 3D as PIXI3D on OpenMZ.',
     help: [
       'Enable this plugin above any plugin that uses PIXI3D.',

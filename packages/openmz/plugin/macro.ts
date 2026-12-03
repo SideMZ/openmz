@@ -13,7 +13,10 @@ import { Type } from 'typebox';
 import { Value } from 'typebox/value';
 import { resolvePluginName } from './index.ts';
 
-export type LocalizedDescription = Record<string, string>;
+export interface LocalizedDescription {
+  readonly default: string;
+  readonly [locale: string]: string;
+}
 
 export type Label = string | LocalizedDescription;
 
@@ -172,7 +175,12 @@ export interface PluginOptions {
   requiredAssets?: ReadonlyArray<string>;
 }
 
-export type DefinePluginInput = PluginOptions | Record<string, SingleLocalePluginOptions>;
+export interface LocalizedPluginOptions {
+  readonly default: SingleLocalePluginOptions;
+  readonly [locale: string]: SingleLocalePluginOptions;
+}
+
+export type DefinePluginInput = PluginOptions | LocalizedPluginOptions;
 
 export interface DefineCommandOptions<Args extends MZAnnotationType.TProperties | undefined = undefined> {
   name: string;

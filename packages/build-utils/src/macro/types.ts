@@ -1,4 +1,7 @@
-export type LocalizedDescription = Record<string, string>;
+export interface LocalizedDescription {
+  readonly default: string;
+  readonly [locale: string]: string;
+}
 
 export type Label = string | LocalizedDescription;
 

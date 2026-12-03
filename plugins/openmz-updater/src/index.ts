@@ -2,7 +2,7 @@ import { defineParameters, definePlugin, MZAnnotationType } from 'openmz/plugin/
 import { setupUpdater } from './ui.ts';
 
 definePlugin({
-  en: {
+  default: {
     plugindesc: 'Check for OpenMZ updates and install the prototype runtime.',
     author: 'OpenMZ',
     help: [
@@ -35,11 +35,11 @@ const { manifestUrl } = defineParameters({
   manifestUrl: MZAnnotationType.String({
     default: '',
     text: {
-      en: 'Manifest URL',
+      default: 'Manifest URL',
       zh: '更新清单地址',
     },
     desc: {
-      en: 'URL of an OpenMZ schemaVersion 1 release manifest.',
+      default: 'URL of an OpenMZ schemaVersion 1 release manifest.',
       zh: 'OpenMZ schemaVersion 1 发布清单的 URL。',
     },
   }),

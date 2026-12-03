@@ -23,17 +23,17 @@ describe('openmz/plugin/macro', () => {
     );
 
     const schema = {
-      header: MZAnnotationType.Group({ text: { en: 'General', zh: '常规' } }),
+      header: MZAnnotationType.Group({ text: { default: 'General', zh: '常规' } }),
       text: MZAnnotationType.String({ default: 'hi', parent: 'header' }),
       multiline: MZAnnotationType.MultilineString({ default: 'a\nb' }),
       note: MZAnnotationType.Note({ default: 'note' }),
       file: MZAnnotationType.File({ dir: 'img/pictures', default: '' }),
       num: MZAnnotationType.Number({ min: 0, max: 10, decimals: 0, default: 2 }),
       flag: MZAnnotationType.Boolean({ on: 'Yes', off: 'No', default: true }),
-      mode: MZAnnotationType.Select(['fast', { option: { en: 'Safe', zh: '安全' }, value: 'safe' }], {
+      mode: MZAnnotationType.Select(['fast', { option: { default: 'Safe', zh: '安全' }, value: 'safe' }], {
         default: 'safe',
       }),
-      combo: MZAnnotationType.Combo(['alpha', { en: 'Beta', zh: '测试' }], { default: 'alpha' }),
+      combo: MZAnnotationType.Combo(['alpha', { default: 'Beta', zh: '测试' }], { default: 'alpha' }),
       actor: MZAnnotationType.Actor({ default: 1 }),
       cls: MZAnnotationType.Class({ default: 1 }),
       skill: MZAnnotationType.Skill({ default: 1 }),
@@ -70,7 +70,7 @@ describe('openmz/plugin/macro', () => {
     expect(() =>
       defineCommand({
         name: 'ping',
-        text: { en: 'Ping', zh: '测试' },
+        text: { default: 'Ping', zh: '测试' },
         handler() {},
       }),
     ).not.toThrow();

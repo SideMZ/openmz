@@ -65,10 +65,8 @@ function validateLocaleKeys(record: RawInputRecord, context: string): void {
       throw new Error(`${context} contains invalid locale key "${key}".`);
     }
   }
-  if (!('default' in record) && !('en' in record)) {
-    throw new Error(
-      `${context} must define a "default" or "en" entry for the default /*: block (found: ${keys.join(', ')}).`,
-    );
+  if (!('default' in record)) {
+    throw new Error(`${context} must define a "default" entry for the default /*: block (found: ${keys.join(', ')}).`);
   }
 }
 
@@ -80,7 +78,11 @@ function validateLabel(label: unknown, context: string): Label {
     throw new Error(`${context} must be a string or localized record.`);
   }
   validateLocaleKeys(label, context);
-  const validated: LocalizedDescription = {};
+  const defaultText = label.default;
+  if (typeof defaultText !== 'string') {
+    throw new Error(`${context}.default must be a string.`);
+  }
+  const validated: Record<string, string> & { default: string } = { default: defaultText };
   for (const [locale, text] of Object.entries(label)) {
     if (typeof text !== 'string') {
       throw new Error(`${context}.${locale} must be a string.`);
@@ -98,15 +100,10 @@ function collectLabelLocales(label: Label | undefined, locales: Set<string>, con
   if (typeof validated === 'string') {
     return;
   }
-  const hasExplicitDefault = 'default' in validated;
   for (const key of Object.keys(validated)) {
-    if (key === 'default') {
-      continue;
+    if (key !== 'default') {
+      locales.add(key);
     }
-    if (key === 'en' && !hasExplicitDefault) {
-      continue;
-    }
-    locales.add(key);
   }
 }
 
@@ -117,11 +114,10 @@ function resolveLabel(label: Label | undefined, locale: string | null): string |
   if (typeof label === 'string') {
     return label;
   }
-  const defaultValue = label.default ?? label.en;
   if (locale === null) {
-    return defaultValue;
+    return label.default;
   }
-  return label[locale] ?? defaultValue;
+  return label[locale] ?? label.default;
 }
 
 function validateStringList(value: unknown, context: string): ReadonlyArray<string> | undefined {
@@ -242,27 +238,29 @@ export function normalizePluginOptions(raw: unknown): EvaluatedPluginOptions {
     localeMap[locale] = parseSingleLocaleEntry(entry, locale);
   }
 
-  const defaultEntry = localeMap.default ?? localeMap.en;
+  const defaultEntry = localeMap.default;
   const pickLocalizedText = (field: 'plugindesc' | 'author' | 'url' | 'help'): LocalizedDescription | undefined => {
-    const map: LocalizedDescription = {};
-    let found = false;
+    const defaultValue = defaultEntry?.[field];
+    const extras: Record<string, string> = {};
+    let hasAny = defaultValue !== undefined;
     for (const [locale, entry] of Object.entries(localeMap)) {
+      if (locale === 'default') {
+        continue;
+      }
       const value = entry[field];
       if (value !== undefined) {
-        map[locale] = value;
-        found = true;
+        extras[locale] = value;
+        hasAny = true;
       }
     }
-    if (!found) {
+    if (!hasAny) {
       return undefined;
     }
-    if (!('default' in map) && !('en' in map)) {
-      const firstKey = Object.keys(map).join(', ');
-      throw new Error(
-        `definePlugin.${field} must be defined in the "default" or "en" locale (found only in: ${firstKey}).`,
-      );
+    if (defaultValue === undefined) {
+      const localesOnly = Object.keys(extras).join(', ');
+      throw new Error(`definePlugin.${field} must be defined in the "default" locale (found only in: ${localesOnly}).`);
     }
-    return map;
+    return { default: defaultValue, ...extras };
   };
 
   const result: MutablePluginOptions = {};
