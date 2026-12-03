@@ -1,4 +1,5 @@
 import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
+import type { NodeConstructor } from './core/node';
 
 definePlugin({
   default: { plugindesc: 'Scene core for OpenMZ.', author: 'OpenMZ' },
@@ -18,3 +19,22 @@ const { resourceDir: _resourceDir } = defineParameters({
     }
   }),
 })
+
+
+export class Game_SceneCore {
+  resourceDir: string = _resourceDir;
+  registry: Map<string, NodeConstructor> = new Map();
+
+  register(node: NodeConstructor): void {
+    this.registry.set(node.type, node);
+  }
+}
+
+export * from './core/node';
+export * from './core/singal';
+
+globalThis.$gameScene = new Game_SceneCore();
+
+declare global {
+  var $gameScene: Game_SceneCore;
+}
