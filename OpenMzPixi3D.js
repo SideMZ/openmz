@@ -1,6 +1,7 @@
 /*:
  * @target MZ
  * @plugindesc Exposes PixiJS 3D as PIXI3D on OpenMZ.
+ *
  * @help
  * Enable this plugin above any plugin that uses PIXI3D.
  * Access @pixi/3d/extras as PIXI3D.extras, for example PIXI3D.extras.OrbitCamera.
@@ -9,6 +10,7 @@
 /*:zh
  * @target MZ
  * @plugindesc 在 OpenMZ 中将 PixiJS 3D 暴露为全局变量 PIXI3D。
+ *
  * @help
  * 在插件管理器中启用本插件，并将它排在使用 PIXI3D 的插件之前。
  * 通过 PIXI3D.extras 使用 @pixi/3d/extras，例如 PIXI3D.extras.OrbitCamera。
@@ -83,12 +85,11 @@ var PIXI3D = (function (exports, pixi_js) {
     if (!(flags & 1)) __defProp(target, Symbol.toStringTag, { value: 'Module' });
     return flags & 2 ? target : Object.preventExtensions(target);
   };
-  // ../../packages/plugin-utils/src/runtime.ts
+  // ../../packages/plugin/dist/preflight.js
   const REQUIRED_ENGINE_NAME = 'OPENMZ';
   const DEFAULT_PLUGIN_NAME = 'This plugin';
   const DEFAULT_MIN_ENGINE_VERSION = '2.0.0';
   function parseVersion(version) {
-    if (typeof version !== 'string') return null;
     const match = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(version.trim());
     if (!match) return null;
     return [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)];
@@ -100,37 +101,19 @@ var PIXI3D = (function (exports, pixi_js) {
     }
     return 0;
   }
-  function readRuntimeUtils(host) {
-    if (!host || typeof host !== 'object' || !('Utils' in host)) return;
-    const value = host.Utils;
-    if (!value || (typeof value !== 'object' && typeof value !== 'function')) return;
-    return {
-      RPGMAKER_NAME: 'RPGMAKER_NAME' in value ? value.RPGMAKER_NAME : void 0,
-      RPGMAKER_VERSION: 'RPGMAKER_VERSION' in value ? value.RPGMAKER_VERSION : void 0,
-    };
-  }
-  function formatDetectedEngine(utils) {
-    const name = typeof utils?.RPGMAKER_NAME === 'string' && utils.RPGMAKER_NAME ? utils.RPGMAKER_NAME : 'unknown';
-    const version = typeof utils?.RPGMAKER_VERSION === 'string' && utils.RPGMAKER_VERSION ? utils.RPGMAKER_VERSION : '';
-    return version ? `${name} ${version}` : name;
-  }
   /**
    * Verifies that the current runtime is OpenMZ and meets the required engine version.
    */
-  function assertOpenMzRuntime(options = {}) {
-    const { pluginName = DEFAULT_PLUGIN_NAME, minEngineVersion = DEFAULT_MIN_ENGINE_VERSION, runtime } = options;
-    const utils = runtime ? runtime.Utils : readRuntimeUtils(globalThis);
-    if (utils?.RPGMAKER_NAME !== REQUIRED_ENGINE_NAME)
-      throw new Error(
-        `${pluginName} requires OpenMZ ${minEngineVersion} or later (detected ${formatDetectedEngine(utils)}).`,
-      );
-    const engineVersion = parseVersion(utils.RPGMAKER_VERSION);
+  function assertOpenMzRuntime({
+    pluginName = DEFAULT_PLUGIN_NAME,
+    minEngineVersion = DEFAULT_MIN_ENGINE_VERSION,
+  } = {}) {
     const requiredEngineVersion = parseVersion(minEngineVersion);
     if (!requiredEngineVersion) throw new Error(`Invalid minEngineVersion: ${minEngineVersion}`);
-    if (!engineVersion || compareVersions(engineVersion, requiredEngineVersion) < 0)
-      throw new Error(
-        `${pluginName} requires OpenMZ ${minEngineVersion} or later (detected ${formatDetectedEngine(utils)}).`,
-      );
+    const { RPGMAKER_NAME: name, RPGMAKER_VERSION: version } = Utils;
+    const engineVersion = parseVersion(version);
+    if (name !== REQUIRED_ENGINE_NAME || !engineVersion || compareVersions(engineVersion, requiredEngineVersion) < 0)
+      throw new Error(`${pluginName} requires OpenMZ ${minEngineVersion} or later (detected ${name} ${version}).`);
   }
   // src/preflight.ts
   assertOpenMzRuntime({

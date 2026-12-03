@@ -9,7 +9,8 @@
  * @type string
  * @default
  *
- * @help OpenMzUpdater.js
+ * @help
+ * OpenMzUpdater.js
  *
  * Install OpenMzUpdater.js in your project's js/plugins/ directory.
  * In NW.js, checks the configured manifest when the title scene first opens.
@@ -29,7 +30,8 @@
  * @type string
  * @default
  *
- * @help OpenMzUpdater.js
+ * @help
+ * OpenMzUpdater.js
  *
  * 将 OpenMzUpdater.js 放入工程的 js/plugins/ 并启用。
  * 在 NW.js 中首次进入标题画面时检查更新，有新版本时显示版本并询问安装。
@@ -38,18 +40,27 @@
  * 安装完成后重启游戏生效。留空更新清单地址时不检查更新。
  */
 (function () {
-  // src/ui/env.ts
-  function resolvePluginName(scriptSrc) {
-    if (!scriptSrc) return 'OpenMzUpdater';
-    const filename = scriptSrc.split('/').pop();
-    if (!filename) return 'OpenMzUpdater';
-    return decodeURIComponent(filename.replace(/\.js$/i, '')) || 'OpenMzUpdater';
-  }
+  // ../../packages/plugin/dist/index.js
   function getCurrentScriptSrc() {
     if (typeof document === 'undefined') return '';
     const script = document.currentScript;
     return script && 'src' in script && typeof script.src === 'string' ? script.src : '';
   }
+  /**
+   * Resolves the active RPG Maker MZ plugin name from a script URL, falling back to `fallbackName`.
+   */
+  function resolvePluginName(fallbackName, scriptSrc = getCurrentScriptSrc()) {
+    if (!scriptSrc) return fallbackName;
+    const filename = scriptSrc.split('/').pop();
+    if (!filename) return fallbackName;
+    const stripped = filename.replace(/\.js(?:\?.*)?$/i, '');
+    try {
+      return decodeURIComponent(stripped) || fallbackName;
+    } catch {
+      return stripped || fallbackName;
+    }
+  }
+  // src/ui/env.ts
   function resolveProjectRoot(nodeRequire) {
     const path = nodeRequire('path');
     if (typeof window !== 'undefined' && window.location?.protocol === 'file:' && window.location.href)
@@ -74,28 +85,16 @@
    * Detects whether the plugin is running inside an RPG Maker MZ NW.js environment
    * with a non-empty `manifestUrl` parameter. Returns `null` when inert.
    */
-  function detectUpdaterEnvironment() {
-    if (
-      typeof PluginManager === 'undefined' ||
-      typeof Scene_Title === 'undefined' ||
-      typeof Window_Base === 'undefined' ||
-      typeof Window_HorzCommand === 'undefined' ||
-      typeof Utils === 'undefined'
-    )
-      return null;
-    const pluginName = resolvePluginName(getCurrentScriptSrc());
-    const manifestUrl = String(PluginManager.parameters(pluginName).manifestUrl || '').trim();
-    const runtimeRequire = typeof require === 'function' ? require : null;
-    const nodeRequire = runtimeRequire && ((name) => runtimeRequire(name));
-    if (!manifestUrl || !nodeRequire || !Utils.isNwjs()) return null;
+  function detectUpdaterEnvironment(configuredManifestUrl) {
+    const manifestUrl = configuredManifestUrl.trim();
+    if (!manifestUrl || !Utils.isNwjs() || typeof require !== 'function') return null;
+    const runtimeRequire = require;
+    const nodeRequire = (name) => runtimeRequire(name);
     return {
       manifestUrl,
       nodeRequire,
       getProjectRoot: () => resolveProjectRoot(nodeRequire),
-      getLocale: () =>
-        (typeof $dataSystem !== 'undefined' && $dataSystem?.locale) ||
-        (typeof navigator !== 'undefined' && navigator.language) ||
-        'en',
+      getLocale: () => $dataSystem?.locale || (typeof navigator !== 'undefined' && navigator.language) || 'en',
       reloadApp: reloadApplication,
       waitForRender: waitForNextPaintedFrame,
     };
@@ -1116,10 +1115,6 @@
   }
   // src/ui/windows.ts
   const PROGRESS_BAR_HEIGHT = 12;
-  /**
-   * Lazily defines updater window subclasses after RMMZ globals are verified,
-   * keeping the bundled prototype script inert outside RPG Maker MZ.
-   */
   function createUpdaterWindows() {
     function Window_OpenMzMessage() {
       return Object.getPrototypeOf(Window_OpenMzMessage).apply(this, arguments);
@@ -1216,10 +1211,7 @@
   const DIALOG_MAX_WIDTH = 540;
   const DIALOG_HORIZONTAL_MARGIN = 48;
   function isSceneStillActive(scene) {
-    if (typeof SceneManager === 'undefined') return false;
-    if (SceneManager._scene !== scene) return false;
-    if (typeof SceneManager.isSceneChanging === 'function' && SceneManager.isSceneChanging()) return false;
-    return true;
+    return SceneManager._scene === scene && !SceneManager.isSceneChanging();
   }
   function presentDialog(scene, view) {
     scene.showOpenMzMessage(view.title, view.lines, view.progress);
@@ -1245,13 +1237,11 @@
         originalIsBusy.call(this)
       );
     };
-    if (typeof title.terminate === 'function') {
-      const originalTerminate = title.terminate;
-      title.terminate = function () {
-        if (this._openMzState === 'checking') this._openMzAbortController?.abort();
-        originalTerminate.call(this);
-      };
-    }
+    const originalTerminate = title.terminate;
+    title.terminate = function () {
+      if (this._openMzState === 'checking') this._openMzAbortController?.abort();
+      originalTerminate.call(this);
+    };
     title.createOpenMzUpdater = function () {
       if (this._openMzMessageWindow) return;
       const width = Math.min(DIALOG_MAX_WIDTH, Graphics.boxWidth - DIALOG_HORIZONTAL_MARGIN);
@@ -1381,11 +1371,23 @@
     };
   }
   // src/ui.ts
-  function setupUpdater() {
-    const env = detectUpdaterEnvironment();
+  function setupUpdater(manifestUrl) {
+    const env = detectUpdaterEnvironment(manifestUrl);
     if (!env) return;
     attachUpdaterToSceneTitle(env);
   }
   // src/index.ts
-  setupUpdater();
+  const { manifestUrl } = (() => {
+    const __p = PluginManager.parameters(resolvePluginName('OpenMzUpdater'));
+    const value = { manifestUrl: typeof __p.manifestUrl === 'string' ? __p.manifestUrl : '' };
+    const check_0 = (value) =>
+      typeof value === 'object' &&
+      value !== null &&
+      !Array.isArray(value) &&
+      'manifestUrl' in value &&
+      typeof value.manifestUrl === 'string';
+    if (!check_0(value)) throw new RangeError('Invalid plugin parameters for "OpenMzUpdater".');
+    return value;
+  })();
+  setupUpdater(manifestUrl);
 })();
