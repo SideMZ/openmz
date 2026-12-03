@@ -36,16 +36,7 @@ const DIALOG_MAX_WIDTH = 540;
 const DIALOG_HORIZONTAL_MARGIN = 48;
 
 function isSceneStillActive(scene: UpdaterTitleScene): boolean {
-  if (typeof SceneManager === 'undefined') {
-    return false;
-  }
-  if (SceneManager._scene !== scene) {
-    return false;
-  }
-  if (typeof SceneManager.isSceneChanging === 'function' && SceneManager.isSceneChanging()) {
-    return false;
-  }
-  return true;
+  return SceneManager._scene === scene && !SceneManager.isSceneChanging();
 }
 
 function presentDialog(scene: UpdaterTitleScene, view: DialogView): void {
@@ -80,16 +71,14 @@ export function attachUpdaterToSceneTitle(env: UpdaterEnvironment): void {
     );
   };
 
-  if (typeof title.terminate === 'function') {
-    // oxlint-disable-next-line typescript/unbound-method -- Called with the scene receiver below.
-    const originalTerminate = title.terminate;
-    title.terminate = function (this: UpdaterTitleScene) {
-      if (this._openMzState === 'checking') {
-        this._openMzAbortController?.abort();
-      }
-      originalTerminate.call(this);
-    };
-  }
+  // oxlint-disable-next-line typescript/unbound-method -- Called with the scene receiver below.
+  const originalTerminate = title.terminate;
+  title.terminate = function (this: UpdaterTitleScene) {
+    if (this._openMzState === 'checking') {
+      this._openMzAbortController?.abort();
+    }
+    originalTerminate.call(this);
+  };
 
   title.createOpenMzUpdater = function (this: UpdaterTitleScene) {
     if (this._openMzMessageWindow) {

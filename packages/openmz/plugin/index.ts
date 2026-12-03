@@ -26,4 +26,4 @@ export function resolvePluginName(fallbackName: string, scriptSrc: string = getC
 }
 
 export { assertOpenMzRuntime } from './preflight.ts';
-export type { OpenMzRuntimeOptions, RuntimeGlobals } from './preflight.ts';
+export type { OpenMzRuntimeOptions } from './preflight.ts';

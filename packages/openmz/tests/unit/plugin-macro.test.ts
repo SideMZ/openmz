@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { resolvePluginName } from '../../plugin/index.ts';
 import { defineCommand, defineParameters, definePlugin, MZAnnotationType } from '../../plugin/macro.ts';
 
@@ -11,7 +11,13 @@ describe('openmz/plugin', () => {
 });
 
 describe('openmz/plugin/macro', () => {
-  it('constructs all MZAnnotationType schemas and provides TypeBox-backed uncompiled fallback', () => {
+  it('constructs all MZAnnotationType schemas and provides TypeBox-backed uncompiled fallback', (t) => {
+    const registerCommand = vi.fn();
+    vi.stubGlobal('PluginManager', { parameters: () => ({}), registerCommand });
+    t.onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+
     const point = MZAnnotationType.Struct(
       'Point',
       {
@@ -67,12 +73,11 @@ describe('openmz/plugin/macro', () => {
     expect(params.location).toEqual({ mapId: 1, x: 4, y: 5 });
     expect('header' in params).toBe(false);
 
-    expect(() =>
-      defineCommand({
-        name: 'ping',
-        text: { default: 'Ping', zh: '测试' },
-        handler() {},
-      }),
-    ).not.toThrow();
+    defineCommand({
+      name: 'ping',
+      text: { default: 'Ping', zh: '测试' },
+      handler() {},
+    });
+    expect(registerCommand).toHaveBeenCalledWith('', 'ping', expect.any(Function));
   });
 });

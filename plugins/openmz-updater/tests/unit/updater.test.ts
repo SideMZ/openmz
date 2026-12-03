@@ -325,11 +325,13 @@ test('title integration shows the checked target version and ignores a scene alr
     isBusy() {
       return false;
     }
+    terminate() {}
   }
   interface TestSceneManager {
     _scene?: object;
+    isSceneChanging(): boolean;
   }
-  const manager: TestSceneManager = {};
+  const manager: TestSceneManager = { isSceneChanging: () => false };
   runInNewContext(updaterSource, {
     require,
     URL,
@@ -363,7 +365,7 @@ test('title integration shows the checked target version and ignores a scene alr
   assert.deepEqual(messages, []);
 });
 
-test('builds a standalone prototype updater that is inert outside RPG Maker', () => {
+test('builds a prototype updater and leaves the browser title scene untouched', () => {
   assert.match(updaterSource, /@param manifestUrl/);
   assert(updaterSource.includes('/*:zh'));
   new Script(updaterSource, { filename: 'OpenMzUpdater.js' });
@@ -382,5 +384,17 @@ test('builds a standalone prototype updater that is inert outside RPG Maker', ()
     return text === '"use strict"' || text === "'use strict'";
   });
   assert.equal(strictDirectives.length, 0);
-  assert.doesNotThrow(() => runInNewContext(updaterSource, {}));
+
+  class Title {
+    create() {}
+  }
+  const createTitle = Title.prototype.create;
+  runInNewContext(updaterSource, {
+    PluginManager: { parameters: () => ({ manifestUrl: 'https://example.com/manifest.json' }) },
+    Scene_Title: Title,
+    Window_Base,
+    Window_HorzCommand,
+    Utils: { isNwjs: () => false },
+  });
+  assert.equal(Title.prototype.create, createTitle);
 });

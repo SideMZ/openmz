@@ -13,7 +13,6 @@ import { test } from 'vitest';
 import { coreScripts, manifestSchema, runtimeFormat, statePath } from '@openmz-internal/release-spec';
 import { createTarBuffer } from '@openmz-internal/release-spec/tar';
 import { buildUpdater } from '../../scripts/build.ts';
-import { resolvePluginName } from '../../src/ui/env.ts';
 import { resolveUpdaterLocale } from '../../src/ui/i18n.ts';
 import { wrapMessageLines, wrapTextLine } from '../../src/ui/presenter.ts';
 
@@ -24,12 +23,6 @@ test('resolveUpdaterLocale maps Chinese and fallback locales', () => {
   assert.equal(resolveUpdaterLocale('zh-TW'), 'zh');
   assert.equal(resolveUpdaterLocale('en_US'), 'en');
   assert.equal(resolveUpdaterLocale(undefined), 'en');
-});
-
-test('resolvePluginName extracts decoded plugin names from script URLs', () => {
-  assert.equal(resolvePluginName('file:///game/js/plugins/OpenMzUpdater.js'), 'OpenMzUpdater');
-  assert.equal(resolvePluginName('file:///game/js/plugins/My%20Updater.js'), 'My Updater');
-  assert.equal(resolvePluginName(''), 'OpenMzUpdater');
 });
 
 const mono = (value: string) => value.length;

@@ -45,3 +45,4 @@ RPG Maker MZ 核心引擎：使用 TypeScript class 与 PixiJS 8 维护，构建
 10. 不手改 dist，不维护第二份原型式源码。新增引擎语法时扩展转换与相关单元测试，并检查真实插件场景。
 11. 使用 Oxlint 与 Oxfmt，不再临时运行 Prettier。引擎源码（`packages/openmz/src/*.ts`）保留四空格、双引号；工具、内部包与插件代码保留双空格、单引号。vendor、兼容性夹具与生成目录不参与 CLI 格式化；构建通过 Oxfmt API 按基础配置并使用 printWidth 120 格式化文本产物，WASM 按字节复制。
 12. Oxlint 对引擎大写全局声明保留跨文件引用例外，局部未用变量继续由 TypeScript 检查。事件脚本的 eval、文本控制码正则和祖先遍历中的 this 游标是明确允许的引擎机制。
+13. `main.ts` 加载完全部核心脚本后才调用 `PluginManager.setup($plugins)` 加载插件。插件源码和宏生成代码直接使用 `PluginManager`、`Utils`、`SceneManager` 等引擎全局对象及其固定方法，不添加存在性判断或缺失时的回退。宿主平台、引擎身份和版本、场景和游戏数据就绪状态按插件实际需要判断。

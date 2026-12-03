@@ -19,10 +19,6 @@ export interface UpdaterWindowConstructors {
 
 const PROGRESS_BAR_HEIGHT = 12;
 
-/**
- * Lazily defines updater window subclasses after RMMZ globals are verified,
- * keeping the bundled prototype script inert outside RPG Maker MZ.
- */
 export function createUpdaterWindows(): UpdaterWindowConstructors {
   class Window_OpenMzMessage extends Window_Base {
     initialize(rect: Rectangle) {

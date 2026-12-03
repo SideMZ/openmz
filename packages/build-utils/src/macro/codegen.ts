@@ -351,7 +351,7 @@ export function emitReadParametersCode(
   }
   const helperCode = emitHelperDeclarations(helpers);
   const validatorCode = emitSchemaBuildValidator(jsonSchema, `plugin parameters for "${fallbackPluginName}"`);
-  return `(() => { ${helperCode} const __p = typeof PluginManager !== 'undefined' && typeof PluginManager.parameters === 'function' ? PluginManager.parameters(${resolveHelperName}(${JSON.stringify(fallbackPluginName)})) : {}; const value = ${literal}; ${validatorCode} return value; })()`;
+  return `(() => { ${helperCode} const __p = PluginManager.parameters(${resolveHelperName}(${JSON.stringify(fallbackPluginName)})); const value = ${literal}; ${validatorCode} return value; })()`;
 }
 
 /**
@@ -366,14 +366,14 @@ export function emitRegisterCommandCode(
 ): string {
   const nameExpr = `${resolveHelperName}(${JSON.stringify(fallbackPluginName)})`;
   if (!args) {
-    return `(() => { if (typeof PluginManager !== 'undefined' && typeof PluginManager.registerCommand === 'function') { PluginManager.registerCommand(${nameExpr}, ${JSON.stringify(commandName)}, function () { (${handlerExpr}).call(this); }); } })()`;
+    return `PluginManager.registerCommand(${nameExpr}, ${JSON.stringify(commandName)}, function () { (${handlerExpr}).call(this); })`;
   }
   const jsonSchema = toJsonSchemaObject(args, commandName);
   const { literal, helpers, hasFields } = emitParametersDecode('__p', args);
   if (!hasFields || !jsonSchema) {
-    return `(() => { if (typeof PluginManager !== 'undefined' && typeof PluginManager.registerCommand === 'function') { PluginManager.registerCommand(${nameExpr}, ${JSON.stringify(commandName)}, function () { (${handlerExpr}).call(this, {}); }); } })()`;
+    return `PluginManager.registerCommand(${nameExpr}, ${JSON.stringify(commandName)}, function () { (${handlerExpr}).call(this, {}); })`;
   }
   const helperCode = emitHelperDeclarations(helpers);
   const validatorCode = emitSchemaBuildValidator(jsonSchema, `arguments for command "${commandName}"`);
-  return `(() => { if (typeof PluginManager !== 'undefined' && typeof PluginManager.registerCommand === 'function') { ${helperCode} PluginManager.registerCommand(${nameExpr}, ${JSON.stringify(commandName)}, function (__raw) { const __p = typeof __raw === 'object' && __raw !== null ? __raw : {}; const value = ${literal}; ${validatorCode} (${handlerExpr}).call(this, value); }); } })()`;
+  return `(() => { ${helperCode} PluginManager.registerCommand(${nameExpr}, ${JSON.stringify(commandName)}, function (__raw) { const __p = typeof __raw === 'object' && __raw !== null ? __raw : {}; const value = ${literal}; ${validatorCode} (${handlerExpr}).call(this, value); }); })()`;
 }

@@ -399,10 +399,7 @@ export function definePlugin(_options: DefinePluginInput): void {
 export function defineParameters<Parameters extends MZAnnotationType.TProperties>(
   parameters: Parameters,
 ): MZAnnotationType.Static<Parameters> {
-  const raw =
-    typeof PluginManager !== 'undefined' && typeof PluginManager.parameters === 'function'
-      ? PluginManager.parameters(resolvePluginName(''))
-      : undefined;
+  const raw = PluginManager.parameters(resolvePluginName(''));
   return parseUncompiled<MZAnnotationType.Static<Parameters>>(parameters, raw);
 }
 
@@ -413,9 +410,6 @@ export function defineParameters<Parameters extends MZAnnotationType.TProperties
 export function defineCommand<Args extends MZAnnotationType.TProperties | undefined = undefined>(
   options: DefineCommandOptions<Args>,
 ): void {
-  if (typeof PluginManager === 'undefined' || typeof PluginManager.registerCommand !== 'function') {
-    return;
-  }
   const pluginName = resolvePluginName('');
   const { args, handler } = options;
   PluginManager.registerCommand(pluginName, options.name, function (this: Game_Interpreter, rawArgs) {
