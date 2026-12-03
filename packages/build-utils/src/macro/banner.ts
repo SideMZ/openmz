@@ -6,6 +6,8 @@ import type {
   EvaluatedPluginOptions,
   Label,
   LocalizedDescription,
+  NoteDataType,
+  NoteParamOption,
   SelectChoice,
   SerializedDefaultRecord,
   SerializedDefaultValue,
@@ -21,7 +23,26 @@ const PLUGIN_OPTION_KEYS = new Set([
   'orderAfter',
   'orderBefore',
   'requiredAssets',
+  'noteParams',
 ]);
+
+const NOTE_DATA_TYPES = new Set<string>([
+  'actors',
+  'classes',
+  'skills',
+  'items',
+  'weapons',
+  'armors',
+  'enemies',
+  'states',
+  'tilesets',
+  'maps',
+  'events',
+]);
+
+function isNoteDataType(value: string): value is NoteDataType {
+  return NOTE_DATA_TYPES.has(value);
+}
 
 const LOCALE_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const STRUCT_TYPE_PATTERN = /^struct<([^>]+)>$/;
@@ -35,6 +56,7 @@ interface MutablePluginOptions {
   orderAfter?: ReadonlyArray<string>;
   orderBefore?: ReadonlyArray<string>;
   requiredAssets?: ReadonlyArray<string>;
+  noteParams?: ReadonlyArray<NoteParamOption>;
 }
 
 interface MutableParametersMap {
@@ -130,6 +152,40 @@ function validateStringList(value: unknown, context: string): ReadonlyArray<stri
   return value;
 }
 
+function validateNoteParams(value: unknown, context: string): ReadonlyArray<NoteParamOption> | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    throw new Error(`${context} must be an array of note parameter declarations.`);
+  }
+  return value.map((item, index): NoteParamOption => {
+    const itemContext = `${context}[${index}]`;
+    if (!isRawRecord(item)) {
+      throw new Error(`${itemContext} must be an object.`);
+    }
+    const { param, dir, type, data } = item;
+    if (typeof param !== 'string' || !param.trim()) {
+      throw new Error(`${itemContext}.param must be a non-empty string.`);
+    }
+    if (typeof dir !== 'string' || !dir.trim()) {
+      throw new Error(`${itemContext}.dir must be a non-empty string.`);
+    }
+    if (type !== undefined && type !== 'file') {
+      throw new Error(`${itemContext}.type must be "file" when specified.`);
+    }
+    if (typeof data !== 'string' || !isNoteDataType(data)) {
+      throw new Error(`${itemContext}.data must be one of: ${[...NOTE_DATA_TYPES].join(', ')}.`);
+    }
+    return {
+      param,
+      dir,
+      type: type ?? 'file',
+      data,
+    };
+  });
+}
+
 function parseDefaultValue(value: unknown, context: string): SerializedDefaultValue {
   if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
     return value;
@@ -174,6 +230,7 @@ function parseSingleLocaleEntry(entry: RawInputRecord, locale: string): SingleLo
     orderAfter: validateStringList(entry.orderAfter, `definePlugin().${locale}.orderAfter`),
     orderBefore: validateStringList(entry.orderBefore, `definePlugin().${locale}.orderBefore`),
     requiredAssets: validateStringList(entry.requiredAssets, `definePlugin().${locale}.requiredAssets`),
+    noteParams: validateNoteParams(entry.noteParams, `definePlugin().${locale}.noteParams`),
   };
 }
 
@@ -225,6 +282,10 @@ export function normalizePluginOptions(raw: unknown): EvaluatedPluginOptions {
     const requiredAssets = validateStringList(raw.requiredAssets, 'definePlugin.requiredAssets');
     if (requiredAssets) {
       result.requiredAssets = requiredAssets;
+    }
+    const noteParams = validateNoteParams(raw.noteParams, 'definePlugin.noteParams');
+    if (noteParams) {
+      result.noteParams = noteParams;
     }
     return result;
   }
@@ -291,6 +352,9 @@ export function normalizePluginOptions(raw: unknown): EvaluatedPluginOptions {
   }
   if (defaultEntry?.requiredAssets) {
     result.requiredAssets = defaultEntry.requiredAssets;
+  }
+  if (defaultEntry?.noteParams) {
+    result.noteParams = defaultEntry.noteParams;
   }
   return result;
 }
@@ -605,6 +669,13 @@ function emitPluginBlock(macros: CollectedPluginMacros, locale: string | null): 
     }
     for (const asset of plugin.requiredAssets ?? []) {
       pushTag(lines, 'requiredAssets', asset);
+    }
+    for (const noteParam of plugin.noteParams ?? []) {
+      lines.push('');
+      pushTag(lines, 'noteParam', noteParam.param);
+      pushTag(lines, 'noteDir', noteParam.dir);
+      pushTag(lines, 'noteType', noteParam.type ?? 'file');
+      pushTag(lines, 'noteData', noteParam.data);
     }
   }
 

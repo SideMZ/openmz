@@ -16,6 +16,8 @@ export type {
   Label,
   LocalizedDescription,
   LocationValue,
+  NoteDataType,
+  NoteParamOption,
   PluginMacroController,
   SelectChoice,
   SerializedDefaultRecord,

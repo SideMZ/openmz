@@ -153,6 +153,26 @@ export declare namespace MZAnnotationType {
       : never;
 }
 
+export type NoteDataType =
+  | 'actors'
+  | 'classes'
+  | 'skills'
+  | 'items'
+  | 'weapons'
+  | 'armors'
+  | 'enemies'
+  | 'states'
+  | 'tilesets'
+  | 'maps'
+  | 'events';
+
+export interface NoteParamOption {
+  readonly param: string;
+  readonly dir: string;
+  readonly type?: 'file';
+  readonly data: NoteDataType;
+}
+
 export interface SingleLocalePluginOptions {
   plugindesc?: string;
   author?: string;
@@ -162,6 +182,7 @@ export interface SingleLocalePluginOptions {
   orderAfter?: ReadonlyArray<string>;
   orderBefore?: ReadonlyArray<string>;
   requiredAssets?: ReadonlyArray<string>;
+  noteParams?: ReadonlyArray<NoteParamOption>;
 }
 
 export interface PluginOptions {
@@ -173,6 +194,7 @@ export interface PluginOptions {
   orderAfter?: ReadonlyArray<string>;
   orderBefore?: ReadonlyArray<string>;
   requiredAssets?: ReadonlyArray<string>;
+  noteParams?: ReadonlyArray<NoteParamOption>;
 }
 
 export interface LocalizedPluginOptions {

@@ -110,6 +110,7 @@ definePlugin({
   orderAfter: ['CorePlugin'],
   orderBefore: ['LatePlugin'],
   requiredAssets: ['img/pictures/Hero'],
+  noteParams: [{ param: 'sampleImage', dir: 'img/pictures/', data: 'items' }],
   help: helpText,
 });
 
@@ -148,6 +149,9 @@ registerExtraCommands();
     expect(built).toContain('/*:\n * @target MZ\n * @plugindesc Sample plugin v1.2.3\n * @author OpenMZ Team');
     expect(built).toContain(' * @base BasePlugin\n * @orderAfter CorePlugin\n * @orderBefore LatePlugin');
     expect(built).toContain(' * @requiredAssets img/pictures/Hero');
+    expect(built).toContain(
+      ' * @noteParam sampleImage\n * @noteDir img/pictures/\n * @noteType file\n * @noteData items',
+    );
     expect(built).toContain(' * @param general\n * @text General\n *\n * @param title\n * @parent general');
     expect(built).toContain(' * @type note\n * @default "Line 1\\nLine 2"');
     expect(built).toContain(' * @type file\n * @dir img/pictures\n * @default Hero');

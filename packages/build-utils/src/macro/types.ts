@@ -63,6 +63,26 @@ export interface EvaluatedParametersMap {
   readonly [key: string]: EvaluatedFieldSchema;
 }
 
+export type NoteDataType =
+  | 'actors'
+  | 'classes'
+  | 'skills'
+  | 'items'
+  | 'weapons'
+  | 'armors'
+  | 'enemies'
+  | 'states'
+  | 'tilesets'
+  | 'maps'
+  | 'events';
+
+export interface NoteParamOption {
+  readonly param: string;
+  readonly dir: string;
+  readonly type?: 'file';
+  readonly data: NoteDataType;
+}
+
 export interface SingleLocalePluginOptions {
   readonly plugindesc?: string;
   readonly author?: string;
@@ -72,6 +92,7 @@ export interface SingleLocalePluginOptions {
   readonly orderAfter?: ReadonlyArray<string>;
   readonly orderBefore?: ReadonlyArray<string>;
   readonly requiredAssets?: ReadonlyArray<string>;
+  readonly noteParams?: ReadonlyArray<NoteParamOption>;
 }
 
 export interface EvaluatedPluginOptions {
@@ -83,6 +104,7 @@ export interface EvaluatedPluginOptions {
   readonly orderAfter?: ReadonlyArray<string>;
   readonly orderBefore?: ReadonlyArray<string>;
   readonly requiredAssets?: ReadonlyArray<string>;
+  readonly noteParams?: ReadonlyArray<NoteParamOption>;
 }
 
 export interface EvaluatedCommand {

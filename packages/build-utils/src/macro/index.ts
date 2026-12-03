@@ -11,6 +11,8 @@ export type {
   Label,
   LocalizedDescription,
   LocationValue,
+  NoteDataType,
+  NoteParamOption,
   SelectChoice,
   SerializedDefaultRecord,
   SerializedDefaultValue,
