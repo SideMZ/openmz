@@ -1,10 +1,13 @@
-import { createSignal } from "./singal";
-import type { Signal } from "./singal";
+import { createSignal } from './singal';
+import type { Signal } from './singal';
+
+export type NodeProperties<Exports extends object> = {
+  [Key in keyof Exports]?: string;
+};
 
 export abstract class Node {
   abstract readonly type: string;
-  // oxlint-disable-next-line quality/no-unsafe-dictionary-type
-  declare exports?: Record<string, unknown>;
+  exports = {};
   readonly id: string;
   parent?: Node;
   children: Array<Node> = [];
@@ -12,6 +15,8 @@ export abstract class Node {
   readonly childRemoved: Signal<[child: Node]> = createSignal();
   private inTree = false;
   private ready = false;
+
+  properties: NodeProperties<this['exports']> = {};
 
   constructor(id: string) {
     this.id = id;
@@ -57,18 +62,18 @@ export abstract class Node {
   }
 
   getChild(id: string): Node | undefined {
-    return this.children.find(child => child.id === id);
+    return this.children.find((child) => child.id === id);
   }
 
   private enterTree(): void {
     if (this.inTree) {
-      return
-    };
+      return;
+    }
     this.inTree = true;
     this.onEnterTree?.();
     for (const child of this.children) {
-      child.enterTree()
-    };
+      child.enterTree();
+    }
     if (this.inTree && !this.ready) {
       this.ready = true;
       this.onReady?.();
@@ -77,12 +82,12 @@ export abstract class Node {
 
   private exitTree(): void {
     if (!this.inTree) {
-      return
-    };
+      return;
+    }
     this.inTree = false;
     for (const child of this.children) {
-      child.exitTree()
-    };
+      child.exitTree();
+    }
     this.onExitTree?.();
   }
 
