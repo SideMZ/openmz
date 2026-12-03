@@ -81,7 +81,8 @@ pnpm build
 │   └── release-spec/     # 内部协议：发布清单、版本比较与 tar 归档
 ├── plugins/              # 独立插件子包（构建产物持续发布至 plugins 分支）
 │   ├── openmz-updater/   # 更新器插件子包（输出 dist/OpenMzUpdater.js）
-│   └── openmz-pixi-3d/   # PixiJS 3D 暴露插件子包（输出 dist/OpenMzPixi3D.js）
+│   ├── openmz-pixi-3d/   # PixiJS 3D 暴露插件子包（输出 dist/OpenMzPixi3D.js）
+│   └── openmz-scene-core/ # 场景核心插件脚手架（输出 dist/OpenMzSceneCore.js）
 └── vendor/js/            # 原版 RPG Maker MZ 参考与默认运行库（只读）
 ```
 

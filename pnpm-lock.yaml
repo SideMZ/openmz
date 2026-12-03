@@ -375,6 +375,18 @@ importers:
         specifier: workspace:*
         version: link:../../packages/plugin
 
+  plugins/openmz-scene-core:
+    devDependencies:
+      '@openmz/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@openmz/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@openmz/plugin':
+        specifier: workspace:*
+        version: link:../../packages/plugin
+
   plugins/openmz-updater:
     dependencies:
       '@openmz-internal/release-spec':
