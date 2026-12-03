@@ -1,6 +1,6 @@
 {
   "name": "@openmz/cli",
-  "version": "2.0.0-beta.5",
+  "version": "2.0.0-beta.6",
   "description": "OpenMZ plugin CLI and programmatic build tools.",
   "type": "module",
   "license": "MIT",

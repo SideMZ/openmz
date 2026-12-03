@@ -1,6 +1,6 @@
 {
   "name": "@openmz/core",
-  "version": "2.0.0-beta.5",
+  "version": "2.0.0-beta.6",
   "description": "Global TypeScript declarations for the OpenMZ engine.",
   "type": "module",
   "license": "MIT",
