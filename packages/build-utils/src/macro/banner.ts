@@ -602,7 +602,13 @@ function emitFieldTags(
   }
 
   lines.push(`@type ${escapeCommentText(schema.mzType)}`);
+  emitEditorTags(lines, schema.items ?? schema, locale);
+  if (schema.default !== undefined) {
+    pushTag(lines, 'default', serializeNestedValue(schema.default, schema));
+  }
+}
 
+function emitEditorTags(lines: Array<string>, schema: EvaluatedFieldSchema, locale: string | null): void {
   if (schema.mzType === 'file' && schema.dir !== undefined) {
     pushTag(lines, 'dir', schema.dir);
   }
@@ -639,9 +645,6 @@ function emitFieldTags(
         pushTag(lines, 'option', resolveLabel(choice, locale));
       }
     }
-  }
-  if (schema.default !== undefined) {
-    pushTag(lines, 'default', serializeNestedValue(schema.default, schema));
   }
 }
 

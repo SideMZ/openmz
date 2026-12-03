@@ -289,6 +289,38 @@ registerExtraCommands();
     }).toThrow(/Invalid plugin parameters for "SamplePlugin"/);
   });
 
+  it('emits item editor tags for arrays while preserving array field metadata', async (t) => {
+    const dir = await createTempPluginDir(t);
+    const entry = join(dir, 'arrays.ts');
+    const outFile = join(dir, 'dist/Arrays.js');
+    await writeFile(
+      entry,
+      `import { defineParameters, MZAnnotationType as T } from '@openmz/plugin/macro';
+
+defineParameters({
+  assets: T.Group(),
+  images: T.Array(T.File({ dir: 'img/pictures/', text: 'Image', default: 'Icon' }), {
+    parent: 'assets', text: 'Gallery', desc: 'Title images', default: ['Hero'],
+  }),
+  weights: T.Array(T.Number({ min: 0, max: 10, decimals: 2 })),
+  flags: T.Array(T.Boolean({ on: { default: 'Yes', zh: '是' }, off: { default: 'No', zh: '否' } })),
+  modes: T.Array(T.Select(['auto', { option: { default: 'Manual', zh: '手动' }, value: 'manual' }])),
+  speeds: T.Array(T.Combo(['fast', { default: 'Slow', zh: '慢速' }])),
+});
+`,
+    );
+
+    await buildPlugin({ entry, outFile });
+    const built = await readFile(outFile, 'utf8');
+    expect(built).toContain(
+      ' * @param images\n * @parent assets\n * @text Gallery\n * @desc Title images\n * @type file[]\n * @dir img/pictures/\n * @default ["Hero"]',
+    );
+    expect(built).toContain(' * @type number[]\n * @min 0\n * @max 10\n * @decimals 2');
+    expect(built).toContain(' * @type boolean[]\n * @on 是\n * @off 否');
+    expect(built).toContain(' * @type select[]\n * @option auto\n * @option 手动\n * @value manual');
+    expect(built).toContain(' * @type combo[]\n * @option fast\n * @option 慢速');
+  });
+
   it('supports single-locale definePlugin and Record<locale, SingleLocalePluginOptions> with zero runtime overhead', async (t) => {
     const dir = await createTempPluginDir(t);
     await writeFile(
