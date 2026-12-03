@@ -28,12 +28,12 @@ In this repository, run `pnpm build:sdk` (or `pnpm build`) before using the pack
 import { defineConfig } from '@openmz/cli';
 
 export default defineConfig({
-  plugin: { entry: './src/index.ts', outFile: './dist/MyPlugin.js' },
+  build: { entry: './src/index.ts', outFile: './dist/MyPlugin.js' },
 });
 ```
 
 1. Import macros from `@openmz/plugin/macro` and runtime helpers from `@openmz/plugin`.
-2. Run `pnpm exec openmz plugin build`. Citty handles command arguments and c12 loads project configuration. Explicit `--entry` and `--out-file` take precedence. Paths resolve relative to the main config file, or to the working directory without one. Use `--cwd` or `--config` to select another project or config.
+2. Run `pnpm exec openmz build`. Citty handles command arguments and c12 loads project configuration. Explicit `--entry` and `--out-file` take precedence. Paths resolve relative to the main config file, or to the working directory without one. Use `--cwd` or `--config` to select another project or config.
 3. Node scripts can import `buildPlugin(options)` and `bundleScript(input, options)` from `@openmz/cli/build` without loading any configuration. Engine builds, archives and manifest serving remain internal scripts in `packages/core/scripts/`.
 
 `pnpm test:packages` installs all three npm tarballs in a temporary external project, type-checks it strictly, and compares plugin output from the CLI and Node API. Run it after type-checking and unit tests, since packing runs the `prepack` scripts.

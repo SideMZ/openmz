@@ -11,7 +11,7 @@ const [pixi3dLicense, meshoptLicense] = await Promise.all([
 ]);
 
 export default defineConfig({
-  plugin: {
+  build: {
     entry: './src/index.ts',
     outFile: './dist/OpenMzPixi3D.js',
     transformPrototype: false,

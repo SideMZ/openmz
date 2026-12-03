@@ -19,17 +19,17 @@ const build = defineCommand({
       cwd,
       configFile: args.config,
       configFileRequired: Boolean(args.config),
-      defaults: { plugin: { entry: 'src/index.ts' } },
+      defaults: { build: { entry: 'src/index.ts' } },
       overrides: {
-        plugin: {
+        build: {
           ...(args.entry !== undefined && { entry: args.entry }),
           ...(args['out-file'] !== undefined && { outFile: args['out-file'] }),
         },
       },
     });
-    const { entry, outFile, ...options } = config.plugin ?? {};
+    const { entry, outFile, ...options } = config.build ?? {};
     if (!entry || !outFile) {
-      throw new Error('Set plugin.entry and plugin.outFile in openmz.config.ts or pass --entry and --out-file.');
+      throw new Error('Set build.entry and build.outFile in openmz.config.ts or pass --entry and --out-file.');
     }
     const root = configFile ? dirname(configFile) : cwd;
     const file = await buildPlugin({ ...options, entry: resolve(root, entry), outFile: resolve(root, outFile) });
@@ -40,6 +40,6 @@ const build = defineCommand({
 await runMain(
   defineCommand({
     meta: { name: 'openmz', description: 'OpenMZ plugin tools' },
-    subCommands: { plugin: defineCommand({ meta: { name: 'plugin' }, subCommands: { build } }) },
+    subCommands: { build },
   }),
 );

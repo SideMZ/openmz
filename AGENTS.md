@@ -14,7 +14,7 @@ RPG Maker MZ 核心引擎：使用 TypeScript class 与 PixiJS 8 维护，构建
   - `tests/unit/`：引擎构建的 Vitest Node.js 测试。
   - `tests/plugin-compat/`：Vitest Browser + Playwright Chromium，对照原版和正式产物；`fixtures/` 包含可直接检出的最小游戏数据、自制 PNG、HTML 和 JavaScript 插件样本。
 - `packages/plugin/`（`@openmz/plugin`）：插件运行时助手及 `@openmz/plugin/macro` 创作 API。
-- `packages/cli/`（`@openmz/cli`）：Citty 的 `openmz plugin build` 与 c12 配置加载；包根导出 `defineConfig`，`./build` 提供无需配置文件的 Node API，不注册引擎命令。
+- `packages/cli/`（`@openmz/cli`）：Citty 的 `openmz build` 构建插件，c12 读取 `openmz.config.ts` 的 `build` 配置；包根导出 `defineConfig`，`./build` 提供无需配置文件的 Node API，不注册引擎命令。
 - `packages/build-utils/`（`@openmz-internal/build-utils`）：内部公共包（直接导出 `.ts`），提供 ast-grep 类转原型、Pixi 初始化恢复、Rolldown 打包、Oxfmt 产物格式化与通用插件构建器，含 `tests/unit/` 单元测试。
 - `packages/release-spec/`（`@openmz-internal/release-spec`）：内部公共包（直接导出 `.ts`），提供发布清单、版本比较、运行时格式与 tar 归档公共协议。
 - `plugins/`：独立插件子包集合，目录统一采用 kebab-case（构建产物输出为 RPG Maker 插件大驼峰命名），每个插件维护自己的 `package.json`、版本、构建脚本、`src/` 与 `tests/unit/`。

@@ -46,7 +46,7 @@ try {
   await writeFile(
     join(cwd, 'config/openmz.config.ts'),
     `import { defineConfig } from '@openmz/cli';
-export default defineConfig({ plugin: { entry: '../plugin.ts', outFile: '../unused.js' } });\n`,
+export default defineConfig({ build: { entry: '../plugin.ts', outFile: '../unused.js' } });\n`,
   );
   await writeFile(
     join(cwd, 'plugin.ts'),
@@ -89,7 +89,7 @@ new RmmzWindow();\n`,
   execFileSync(process.execPath, [join(repo, 'node_modules/typescript/bin/tsc'), '-p', '.'], { cwd, stdio: 'inherit' });
   execFileSync(
     'pnpm',
-    ['exec', 'openmz', 'plugin', 'build', '--config', 'config/openmz.config.ts', '--out-file', '../cli/Sample.js'],
+    ['exec', 'openmz', 'build', '--config', 'config/openmz.config.ts', '--out-file', '../cli/Sample.js'],
     { cwd, stdio: 'inherit' },
   );
   assert(!existsSync(join(cwd, 'unused.js')));
