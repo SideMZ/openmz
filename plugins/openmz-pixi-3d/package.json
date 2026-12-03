@@ -1,5 +1,5 @@
 {
-  "name": "@openmz-plugin/pixi-3d",
+  "name": "@openmz/plugin-pixi-3d",
   "version": "2.0.0-beta.6",
   "description": "Exposes PixiJS 3D as PIXI3D for OpenMZ plugins.",
   "private": true,

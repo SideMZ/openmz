@@ -1,5 +1,5 @@
 {
-  "name": "@openmz-plugin/updater",
+  "name": "@openmz/plugin-updater",
   "version": "2.0.0-beta.6",
   "description": "RPG Maker MZ plugin that checks for OpenMZ updates and installs the prototype runtime.",
   "private": true,
