@@ -6,13 +6,14 @@ import formatOptions from '../../../.oxfmtrc.json' with { type: 'json' };
 
 export const outputFormatOptions = { ...formatOptions, printWidth: 120 };
 
-export type BundleScriptOptions = OutputOptions & Pick<InputOptions, 'external'>;
+export type BundleScriptOptions = Omit<OutputOptions, 'plugins'> & Pick<InputOptions, 'external' | 'plugins'>;
 
-export async function bundleScript(input: string, { external, ...output }: BundleScriptOptions = {}) {
+export async function bundleScript(input: string, { external, plugins, ...output }: BundleScriptOptions = {}) {
   const bundle = await rolldown({
     input: resolve(input),
     platform: 'browser',
     external,
+    plugins,
   });
   try {
     const result = await bundle.generate({

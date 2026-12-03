@@ -14,6 +14,7 @@
   "dependencies": {
     "@ast-grep/napi": "catalog:",
     "oxfmt": "catalog:",
-    "rolldown": "catalog:"
+    "rolldown": "catalog:",
+    "typebox": "catalog:"
   }
 }

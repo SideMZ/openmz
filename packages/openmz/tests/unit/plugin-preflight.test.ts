@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertOpenMzRuntime } from '../../src/index.ts';
+import { assertOpenMzRuntime } from '../../plugin/index.ts';
 
 describe('assertOpenMzRuntime', () => {
   it('accepts OpenMZ 2.0.0+', () => {

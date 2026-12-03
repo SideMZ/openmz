@@ -1,0 +1,368 @@
+import type { TestContext } from 'vitest';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import { describe, expect, it } from 'vitest';
+import { buildPlugin } from '../../src/plugin.ts';
+
+const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
+const openmzPackageDir = join(repoRoot, 'packages/openmz');
+
+async function createTempPluginDir(t: TestContext): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'openmz-macro-'));
+  await mkdir(join(dir, 'node_modules'), { recursive: true });
+  await symlink(openmzPackageDir, join(dir, 'node_modules/openmz'), 'dir');
+  t.onTestFinished(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+  return dir;
+}
+
+describe('buildPlugin macro compilation', () => {
+  it('compiles definePlugin, defineParameters, and defineCommand with imported variables and eliminates typebox', async (t) => {
+    const dir = await createTempPluginDir(t);
+    await writeFile(
+      join(dir, 'package.json'),
+      JSON.stringify({ name: 'sample-plugin', version: '1.2.3', author: 'OpenMZ Team' }),
+    );
+    await writeFile(
+      join(dir, 'structs.ts'),
+      `import { MZAnnotationType } from 'openmz/plugin/macro';
+
+export const PointStruct = MZAnnotationType.Struct(
+  'Point',
+  {
+    x: MZAnnotationType.Number({ text: { en: 'X', zh: 'X 坐标' }, default: 0 }),
+    y: MZAnnotationType.Number({ text: { en: 'Y', zh: 'Y 坐标' }, default: 0 }),
+  },
+  { default: { x: 1, y: 2 } },
+);
+`,
+    );
+    await writeFile(
+      join(dir, 'handlers.ts'),
+      `export function recordCall(log: Array<unknown>, entry: unknown): void {
+  log.push(entry);
+}
+`,
+    );
+    await writeFile(
+      join(dir, 'commands.ts'),
+      `import { defineCommand, MZAnnotationType } from 'openmz/plugin/macro';
+import { PointStruct } from './structs.ts';
+import { recordCall } from './handlers.ts';
+
+declare const globalLog: Array<unknown>;
+
+export function registerExtraCommands(): void {
+  defineCommand({
+    name: 'teleport',
+    text: { en: 'Teleport', zh: '传送' },
+    desc: { en: 'Move player to a point.', zh: '将玩家移动到指定坐标。' },
+    args: {
+      target: PointStruct,
+      silent: MZAnnotationType.Boolean({
+        default: false,
+        text: { en: 'Silent', zh: '静默' },
+        on: { en: 'Yes', zh: '是' },
+        off: { en: 'No', zh: '否' },
+      }),
+    },
+    handler(args) {
+      recordCall(globalLog, { self: this, args });
+    },
+  });
+
+  defineCommand({
+    name: 'reset',
+    text: { en: 'Reset', zh: '重置' },
+    handler() {
+      recordCall(globalLog, { self: this, reset: true });
+    },
+  });
+}
+`,
+    );
+    await writeFile(
+      join(dir, 'index.ts'),
+      `import pkg from './package.json' with { type: 'json' };
+import { defineParameters, definePlugin, MZAnnotationType } from 'openmz/plugin/macro';
+import { PointStruct } from './structs.ts';
+import { registerExtraCommands } from './commands.ts';
+
+declare const globalOutput: Record<string, unknown>;
+
+const helpText = {
+  en: 'SamplePlugin.js\\n\\nUsage guide.',
+  zh: 'SamplePlugin.js\\n\\n使用说明。',
+};
+
+definePlugin({
+  plugindesc: {
+    en: \`Sample plugin v\${pkg.version}\`,
+    zh: \`示例插件 v\${pkg.version}\`,
+  },
+  author: pkg.author,
+  url: 'https://openmz.example',
+  base: ['BasePlugin'],
+  orderAfter: ['CorePlugin'],
+  orderBefore: ['LatePlugin'],
+  requiredAssets: ['img/pictures/Hero'],
+  help: helpText,
+});
+
+const params = defineParameters({
+  general: MZAnnotationType.Group({ text: { en: 'General', zh: '常规' } }),
+  title: MZAnnotationType.String({
+    parent: 'general',
+    default: 'OpenMZ',
+    pattern: '^[A-Za-z0-9_ -]+$',
+    text: { en: 'Title', zh: '标题' },
+  }),
+  note: MZAnnotationType.Note({ default: 'Line 1\\nLine 2' }),
+  image: MZAnnotationType.File({ dir: 'img/pictures', default: 'Hero' }),
+  retries: MZAnnotationType.Number({ min: 0, max: 10, decimals: 0, default: 3 }),
+  mode: MZAnnotationType.Select(
+    ['auto', { option: { en: 'Manual', zh: '手动' }, value: 'manual' }],
+    { default: 'auto' },
+  ),
+  combo: MZAnnotationType.Combo(['fast', { en: 'Slow', zh: '慢速' }], { default: 'fast' }),
+  actorId: MZAnnotationType.Actor({ default: 1 }),
+  iconId: MZAnnotationType.Icon({ default: 16 }),
+  spawn: MZAnnotationType.Location({ default: { mapId: 1, x: 2, y: 3 } }),
+  waypoints: MZAnnotationType.Array(PointStruct, { default: [{ x: 10, y: 20 }] }),
+});
+
+globalOutput.params = params;
+registerExtraCommands();
+`,
+    );
+
+    const outFile = join(dir, 'dist/SamplePlugin.js');
+    await buildPlugin({ entry: join(dir, 'index.ts'), outFile });
+    const built = await readFile(outFile, 'utf8');
+
+    // Verify default and zh plugin header blocks + struct blocks.
+    expect(built).toContain('/*:\n * @target MZ\n * @plugindesc Sample plugin v1.2.3\n * @author OpenMZ Team');
+    expect(built).toContain(' * @base BasePlugin\n * @orderAfter CorePlugin\n * @orderBefore LatePlugin');
+    expect(built).toContain(' * @requiredAssets img/pictures/Hero');
+    expect(built).toContain(' * @param general\n * @text General\n *\n * @param title\n * @parent general');
+    expect(built).toContain(' * @type note\n * @default "Line 1\\nLine 2"');
+    expect(built).toContain(' * @type file\n * @dir img/pictures\n * @default Hero');
+    expect(built).toContain(' * @type number\n * @min 0\n * @max 10\n * @decimals 0\n * @default 3');
+    expect(built).toContain(' * @type select\n * @option auto\n * @option Manual\n * @value manual');
+    expect(built).toContain(' * @type icon\n * @default 16');
+    expect(built).toContain(' * @type struct<Point>[]\n * @default ["{\\"x\\":\\"10\\",\\"y\\":\\"20\\"}"]');
+    expect(built).toContain(' * @command teleport\n * @text Teleport\n * @desc Move player to a point.');
+    expect(built).toContain(' * @command reset\n * @text Reset');
+    expect(built).toContain('/*:zh\n * @target MZ\n * @plugindesc 示例插件 v1.2.3');
+    expect(built).toContain(' * @option 手动\n * @value manual');
+    expect(built).toContain(' * @command teleport\n * @text 传送\n * @desc 将玩家移动到指定坐标。');
+    expect(built).toContain('/*~struct~Point:\n * @param x\n * @text X');
+    expect(built).toContain('/*~struct~Point:zh\n * @param x\n * @text X 坐标');
+
+    // Verify complete elimination of typebox, macro APIs, and editor-only labels from JS body.
+    const bodyStart = built.indexOf('(function');
+    const body = built.slice(bodyStart);
+    expect(body).not.toContain('typebox');
+    expect(body).not.toContain('MZAnnotationType');
+    expect(body).not.toContain('definePlugin');
+    expect(body).not.toContain('defineParameters');
+    expect(body).not.toContain('defineCommand');
+    expect(body).not.toContain('使用说明');
+    expect(body).not.toContain('OpenMZ Team');
+    expect(body).not.toContain('Move player to a point.');
+
+    // Execute built plugin inside a simulated RPG Maker MZ runtime.
+    const registeredCommands = new Map<string, (this: unknown, args: Record<string, string>) => void>();
+    interface SampleOutput {
+      params?: unknown;
+    }
+    const globalLog: Array<unknown> = [];
+    const globalOutput: SampleOutput = {};
+    const context = vm.createContext({
+      document: { currentScript: { src: 'file:///game/js/plugins/RenamedPlugin.js' } },
+      PluginManager: {
+        parameters(name: string) {
+          expect(name).toBe('RenamedPlugin');
+          return {
+            title: 'CustomTitle',
+            note: JSON.stringify('A\nB'),
+            image: 'Actor1',
+            retries: '8',
+            mode: 'manual',
+            combo: 'Slow',
+            actorId: '4',
+            iconId: '32',
+            spawn: JSON.stringify({ mapId: '2', x: '7', y: '9' }),
+            waypoints: JSON.stringify([JSON.stringify({ x: '5', y: '6' })]),
+          };
+        },
+        registerCommand(
+          pluginName: string,
+          commandName: string,
+          fn: (this: unknown, args: Record<string, string>) => void,
+        ) {
+          registeredCommands.set(`${pluginName}:${commandName}`, fn);
+        },
+      },
+      globalLog,
+      globalOutput,
+    });
+
+    vm.runInContext(built, context);
+
+    expect(globalOutput.params).toEqual({
+      title: 'CustomTitle',
+      note: 'A\nB',
+      image: 'Actor1',
+      retries: 8,
+      mode: 'manual',
+      combo: 'Slow',
+      actorId: 4,
+      iconId: 32,
+      spawn: { mapId: 2, x: 7, y: 9 },
+      waypoints: [{ x: 5, y: 6 }],
+    });
+
+    const interpreter = { id: 'interp-1' };
+    const teleport = registeredCommands.get('RenamedPlugin:teleport');
+    const reset = registeredCommands.get('RenamedPlugin:reset');
+    expect(teleport).toBeTypeOf('function');
+    expect(reset).toBeTypeOf('function');
+
+    teleport?.call(interpreter, {
+      target: JSON.stringify({ x: '11', y: '22' }),
+      silent: 'true',
+    });
+    reset?.call(interpreter, {});
+
+    expect(globalLog).toEqual([
+      { self: interpreter, args: { target: { x: 11, y: 22 }, silent: true } },
+      { self: interpreter, reset: true },
+    ]);
+
+    // Verify Schema.Build AOT runtime validation rejects out-of-range numbers, invalid enums, and pattern mismatches.
+    const invalidRangeContext = vm.createContext({
+      document: { currentScript: { src: 'file:///game/js/plugins/SamplePlugin.js' } },
+      PluginManager: {
+        parameters: () => ({ retries: '99' }),
+        registerCommand: () => {},
+      },
+      globalLog: [],
+      globalOutput: {},
+    });
+    expect(() => {
+      vm.runInContext(built, invalidRangeContext);
+    }).toThrow(/Invalid plugin parameters for "SamplePlugin"/);
+
+    const invalidSelectContext = vm.createContext({
+      document: { currentScript: { src: 'file:///game/js/plugins/SamplePlugin.js' } },
+      PluginManager: {
+        parameters: () => ({ mode: 'invalid' }),
+        registerCommand: () => {},
+      },
+      globalLog: [],
+      globalOutput: {},
+    });
+    expect(() => {
+      vm.runInContext(built, invalidSelectContext);
+    }).toThrow(/Invalid plugin parameters for "SamplePlugin"/);
+
+    const invalidPatternContext = vm.createContext({
+      document: { currentScript: { src: 'file:///game/js/plugins/SamplePlugin.js' } },
+      PluginManager: {
+        parameters: () => ({ title: '!!!' }),
+        registerCommand: () => {},
+      },
+      globalLog: [],
+      globalOutput: {},
+    });
+    expect(() => {
+      vm.runInContext(built, invalidPatternContext);
+    }).toThrow(/Invalid plugin parameters for "SamplePlugin"/);
+  });
+
+  it('supports single-locale definePlugin and Record<locale, SingleLocalePluginOptions> with zero runtime overhead', async (t) => {
+    const dir = await createTempPluginDir(t);
+    await writeFile(
+      join(dir, 'single.ts'),
+      `import { definePlugin } from 'openmz/plugin/macro';
+
+definePlugin({
+  plugindesc: 'Simple single-locale plugin */ safe',
+  author: 'OpenMZ',
+});
+
+globalThis.__simpleLoaded = true;
+`,
+    );
+
+    const singleOut = join(dir, 'dist/SinglePlugin.js');
+    await buildPlugin({ entry: join(dir, 'single.ts'), outFile: singleOut });
+    const singleBuilt = await readFile(singleOut, 'utf8');
+    expect(singleBuilt).toContain(
+      `/*:\n * @target MZ\n * @plugindesc Simple single-locale plugin ${String.raw`*\/`} safe\n * @author OpenMZ\n */`,
+    );
+    expect(singleBuilt).not.toContain('/*:zh');
+    expect(singleBuilt).not.toContain('typebox');
+    expect(singleBuilt).not.toContain('resolvePluginName');
+  });
+
+  it('throws a compile error when a localized label cannot be mapped to the default /*: block', async (t) => {
+    const dir = await createTempPluginDir(t);
+    await writeFile(
+      join(dir, 'bad-locale.ts'),
+      `import { definePlugin } from 'openmz/plugin/macro';
+
+definePlugin({
+  plugindesc: {
+    zh: '只有中文没有默认语言',
+  },
+});
+`,
+    );
+
+    await expect(
+      buildPlugin({ entry: join(dir, 'bad-locale.ts'), outFile: join(dir, 'dist/BadLocale.js') }),
+    ).rejects.toThrow(/must define a "default" or "en" entry/);
+  });
+
+  it('throws a compile error on conflicting struct definitions with the same name', async (t) => {
+    const dir = await createTempPluginDir(t);
+    await writeFile(
+      join(dir, 'conflict-struct.ts'),
+      `import { defineParameters, MZAnnotationType } from 'openmz/plugin/macro';
+
+defineParameters({
+  a: MZAnnotationType.Struct('Dup', { x: MZAnnotationType.Number() }),
+  b: MZAnnotationType.Struct('Dup', { label: MZAnnotationType.String() }),
+});
+`,
+    );
+
+    await expect(
+      buildPlugin({ entry: join(dir, 'conflict-struct.ts'), outFile: join(dir, 'dist/Conflict.js') }),
+    ).rejects.toThrow(/Conflicting struct definition for "Dup"/);
+  });
+
+  it('preserves backward compatibility for plugins with hand-written /*: headers', async (t) => {
+    const dir = await createTempPluginDir(t);
+    await writeFile(
+      join(dir, 'legacy.ts'),
+      `/*:
+ * @target MZ
+ * @plugindesc Legacy manual header.
+ */
+globalThis.__legacyLoaded = true;
+`,
+    );
+
+    const outFile = join(dir, 'dist/Legacy.js');
+    await buildPlugin({ entry: join(dir, 'legacy.ts'), outFile });
+    const built = await readFile(outFile, 'utf8');
+    expect(built).toContain('/*:\n * @target MZ\n * @plugindesc Legacy manual header.\n */');
+  });
+});

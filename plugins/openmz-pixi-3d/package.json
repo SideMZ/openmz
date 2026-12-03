@@ -12,11 +12,11 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@openmz-internal/plugin-utils": "workspace:*",
     "@pixi/3d": "0.1.0",
     "pixi.js": "catalog:"
   },
   "devDependencies": {
-    "@openmz-internal/build-utils": "workspace:*"
+    "@openmz-internal/build-utils": "workspace:*",
+    "openmz": "workspace:*"
   }
 }

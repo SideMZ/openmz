@@ -72,9 +72,8 @@ See the [Development & Release Guide](./docs/development_en.md) for package-scop
 ```text
 .
 ├── packages/
-│   ├── openmz/           # Core engine source, build/pack scripts, and tests
-│   ├── build-utils/      # Internal utilities: AST prototype transform, Rolldown bundling & formatting
-│   ├── plugin-utils/     # Internal utilities: plugin runtime environment & version preflight
+│   ├── openmz/           # Core engine source, plugin utils/macros, build/pack scripts, and tests
+│   ├── build-utils/      # Internal utilities: AST prototype transform, plugin macro compiler, Rolldown & formatting
 │   └── release-spec/     # Internal spec: release manifest, semver, and tar archive protocol
 ├── plugins/              # Standalone plugin packages (built outputs published to the plugins branch)
 │   ├── openmz-updater/   # Updater plugin package (emits dist/OpenMzUpdater.js)

@@ -72,9 +72,8 @@ pnpm build
 ```text
 .
 ├── packages/
-│   ├── openmz/           # 核心引擎源码、构建/打包脚本与测试
-│   ├── build-utils/      # 内部工具：AST 原型转换、Rolldown 打包与格式化
-│   ├── plugin-utils/     # 内部工具：插件运行时环境与版本预检
+│   ├── openmz/           # 核心引擎源码、插件运行库/宏、构建/打包脚本与测试
+│   ├── build-utils/      # 内部工具：AST 原型转换、插件宏编译、Rolldown 打包与格式化
 │   └── release-spec/     # 内部协议：发布清单、版本比较与 tar 归档
 ├── plugins/              # 独立插件子包（构建产物持续发布至 plugins 分支）
 │   ├── openmz-updater/   # 更新器插件子包（输出 dist/OpenMzUpdater.js）

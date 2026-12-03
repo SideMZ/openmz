@@ -7,6 +7,7 @@ on:
     paths:
       - 'plugins/**'
       - 'packages/openmz/src/**'
+      - 'packages/openmz/plugin/**'
       - 'packages/build-utils/**'
       - 'packages/release-spec/**'
       - 'package.json'

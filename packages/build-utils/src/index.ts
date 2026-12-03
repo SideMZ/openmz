@@ -1,3 +1,27 @@
+export {
+  createPluginMacroPlugin,
+  emitPluginBanner,
+  emitReadParametersCode,
+  emitRegisterCommandCode,
+  normalizePluginOptions,
+  validateCommandSchema,
+  validateParametersSchema,
+} from './macro/index.ts';
+export type {
+  CollectedPluginMacros,
+  EvaluatedCommand,
+  EvaluatedFieldSchema,
+  EvaluatedParametersMap,
+  EvaluatedPluginOptions,
+  Label,
+  LocalizedDescription,
+  LocationValue,
+  PluginMacroController,
+  SelectChoice,
+  SerializedDefaultRecord,
+  SerializedDefaultValue,
+  SingleLocalePluginOptions,
+} from './macro/index.ts';
 export { bundleScript, formatOutput, outputFormatOptions } from './output.ts';
 export { buildPlugin } from './plugin.ts';
 export type { BuildPluginOptions } from './plugin.ts';

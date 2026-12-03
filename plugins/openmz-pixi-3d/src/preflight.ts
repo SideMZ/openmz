@@ -1,4 +1,4 @@
-import { assertOpenMzRuntime } from '@openmz-internal/plugin-utils';
+import { assertOpenMzRuntime } from 'openmz/plugin';
 
 assertOpenMzRuntime({
   pluginName: 'OpenMzPixi3D',

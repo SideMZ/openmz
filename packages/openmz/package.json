@@ -7,6 +7,8 @@
   "exports": {
     "./build": "./scripts/commands/build/runtime.ts",
     "./pack": "./scripts/commands/pack/artifacts.ts",
+    "./plugin": "./plugin/index.ts",
+    "./plugin/macro": "./plugin/macro.ts",
     "./serve-manifest": "./scripts/serve-manifest.ts"
   },
   "scripts": {
@@ -21,7 +23,8 @@
   },
   "license": "MIT",
   "dependencies": {
-    "pixi.js": "catalog:"
+    "pixi.js": "catalog:",
+    "typebox": "catalog:"
   },
   "devDependencies": {
     "@ast-grep/napi": "catalog:",

@@ -1,4 +1,5 @@
 import type { NodeRequire } from '../types.ts';
+import { resolvePluginName as resolveMzPluginName } from 'openmz/plugin';
 
 export interface UpdaterEnvironment {
   readonly manifestUrl: string;
@@ -10,22 +11,7 @@ export interface UpdaterEnvironment {
 }
 
 export function resolvePluginName(scriptSrc?: string): string {
-  if (!scriptSrc) {
-    return 'OpenMzUpdater';
-  }
-  const filename = scriptSrc.split('/').pop();
-  if (!filename) {
-    return 'OpenMzUpdater';
-  }
-  return decodeURIComponent(filename.replace(/\.js$/i, '')) || 'OpenMzUpdater';
-}
-
-function getCurrentScriptSrc(): string {
-  if (typeof document === 'undefined') {
-    return '';
-  }
-  const script = document.currentScript;
-  return script && 'src' in script && typeof script.src === 'string' ? script.src : '';
+  return resolveMzPluginName('OpenMzUpdater', scriptSrc);
 }
 
 function resolveProjectRoot(nodeRequire: NodeRequire): string {
@@ -61,7 +47,7 @@ function waitForNextPaintedFrame(): Promise<void> {
  * Detects whether the plugin is running inside an RPG Maker MZ NW.js environment
  * with a non-empty `manifestUrl` parameter. Returns `null` when inert.
  */
-export function detectUpdaterEnvironment(): UpdaterEnvironment | null {
+export function detectUpdaterEnvironment(configuredManifestUrl?: string): UpdaterEnvironment | null {
   if (
     typeof PluginManager === 'undefined' ||
     typeof Scene_Title === 'undefined' ||
@@ -72,8 +58,9 @@ export function detectUpdaterEnvironment(): UpdaterEnvironment | null {
     return null;
   }
 
-  const pluginName = resolvePluginName(getCurrentScriptSrc());
-  const manifestUrl = String(PluginManager.parameters(pluginName).manifestUrl || '').trim();
+  const manifestUrl = (
+    configuredManifestUrl ?? String(PluginManager.parameters(resolvePluginName()).manifestUrl || '')
+  ).trim();
   const runtimeRequire = typeof require === 'function' ? require : null;
   // NW.js resolves built-in modules by name and Node's require has no typed overloads for them.
   // oxlint-disable-next-line typescript/no-unsafe-return

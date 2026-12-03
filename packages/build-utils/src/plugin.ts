@@ -2,6 +2,7 @@ import type { BundleScriptOptions } from './output.ts';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
 import { Lang, parse } from '@ast-grep/napi';
+import { createPluginMacroPlugin, emitPluginBanner } from './macro/index.ts';
 import { bundleScript, formatOutput } from './output.ts';
 import { transformClasses } from './transform-classes.ts';
 
@@ -12,12 +13,8 @@ export interface BuildPluginOptions {
   bundleOptions?: BundleScriptOptions;
 }
 
-export async function buildPlugin({ entry, outFile, transformPrototype = true, bundleOptions }: BuildPluginOptions) {
-  const entryPath = resolve(entry);
-  const file = resolve(outFile);
-  const filename = basename(file);
-  const entrySource = await readFile(entryPath, 'utf8');
-  const header = parse(Lang.TypeScript, entrySource)
+function extractManualHeader(entrySource: string): string {
+  return parse(Lang.TypeScript, entrySource)
     .root()
     .children()
     .filter((node) => {
@@ -29,7 +26,31 @@ export async function buildPlugin({ entry, outFile, transformPrototype = true, b
     })
     .map((node) => node.text())
     .join('\n');
-  const bundled = await bundleScript(entryPath, bundleOptions);
+}
+
+export async function buildPlugin({ entry, outFile, transformPrototype = true, bundleOptions }: BuildPluginOptions) {
+  const entryPath = resolve(entry);
+  const file = resolve(outFile);
+  const filename = basename(file);
+  const fallbackPluginName = filename.replace(/\.js$/i, '');
+  const macroController = createPluginMacroPlugin(fallbackPluginName);
+
+  const userPlugins = bundleOptions?.plugins;
+  const mergedPlugins = userPlugins
+    ? Array.isArray(userPlugins)
+      ? [macroController.plugin, ...userPlugins]
+      : [macroController.plugin, userPlugins]
+    : [macroController.plugin];
+
+  const bundled = await bundleScript(entryPath, {
+    ...bundleOptions,
+    plugins: mergedPlugins,
+  });
+
+  const header = macroController.hasMacros()
+    ? emitPluginBanner(macroController.collected)
+    : extractManualHeader(await readFile(entryPath, 'utf8'));
+
   const body = transformPrototype ? transformClasses(bundled, filename) : bundled;
   const combined = header ? `${header}\n${body}` : body;
   await mkdir(dirname(file), { recursive: true });
