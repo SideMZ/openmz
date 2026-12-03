@@ -6,8 +6,10 @@ on:
       - main
     paths:
       - 'plugins/**'
-      - 'packages/openmz/src/**'
-      - 'packages/openmz/plugin/**'
+      - 'packages/core/**'
+      - 'packages/plugin/**'
+      - 'packages/cli/**'
+      - 'pnpm-workspace.yaml'
       - 'packages/build-utils/**'
       - 'packages/release-spec/**'
       - 'package.json'
@@ -28,6 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+      - run: pnpm build:sdk
       - run: pnpm --filter './plugins/*' run build
       - name: Push built plugins to plugins branch
         shell: bash

@@ -1,5 +1,5 @@
 import './preflight.ts';
-import { definePlugin } from 'openmz/plugin/macro';
+import { definePlugin } from '@openmz/plugin/macro';
 
 definePlugin({
   default: {

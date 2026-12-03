@@ -9,8 +9,8 @@ import { rolldown } from 'rolldown';
 import { normalizePluginOptions, validateCommandSchema, validateParametersSchema } from './banner.ts';
 import { emitReadParametersCode, emitRegisterCommandCode } from './codegen.ts';
 
-const MACRO_MODULE_ID = 'openmz/plugin/macro';
-const PLUGIN_UTILS_MODULE_ID = 'openmz/plugin';
+const MACRO_MODULE_ID = '@openmz/plugin/macro';
+const PLUGIN_UTILS_MODULE_ID = '@openmz/plugin';
 const RESOLVE_HELPER_NAME = '__openmzResolvePluginName';
 
 type MacroKind = 'definePlugin' | 'defineParameters' | 'defineCommand';

@@ -31,21 +31,21 @@ OpenMZ 在构建产物中保留了 RPG Maker MZ 的全局原型结构与引擎�
 
 ### 速查表
 
-| 领域           | 原版 MZ (PixiJS 5)                                 | OpenMZ (PixiJS 8)                                                    | 引擎参考实现                                                          |
-| -------------- | -------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| 模糊滤镜       | `PIXI.filters.BlurFilter`                          | `PIXI.BlurFilter`                                                    | —                                                                     |
-| 自定义着色器   | `new PIXI.Filter(vert, frag, uniforms)`            | `new PIXI.Filter({ glProgram, resources })`                          | [`ColorFilter`](../packages/openmz/src/rmmz_core.ts#L4273)            |
-| 离屏纹理创建   | `RenderTexture.create(w, h)`                       | `RenderTexture.create({ width, height })`                            | [`Bitmap.snap`](../packages/openmz/src/rmmz_core.ts#L1200)            |
-| 离屏渲染与提取 | `renderer.render(stage, target)`                   | `renderer.render({ container, target })` / `extract.canvas()`        | [`Bitmap.snap`](../packages/openmz/src/rmmz_core.ts#L1200)            |
-| 混合模式       | 数字 `0–3` 或字符串                                | `PIXI.Sprite` 与 `TilingSprite` 需使用字符串；`Sprite` 兼容 `0–3`    | [`Sprite#blendMode`](../packages/openmz/src/rmmz_core.ts#L1819)       |
-| 逐帧渲染钩子   | 覆写子对象 `updateTransform()` / `render()`        | 挂载 `onRender`                                                      | [`WindowLayer`](../packages/openmz/src/rmmz_core.ts#L3990)            |
-| 窗口遮挡遮罩   | `Window.prototype.drawShape`                       | `openBounds()` 与矩形遮罩                                            | [`WindowLayer`](../packages/openmz/src/rmmz_core.ts#L3990)            |
-| 瓦片地图批处理 | `Tilemap.Renderer` / `renderer.plugins.rpgtilemap` | 基于 `PIXI.Mesh` 的 `TilemapLayer`                                   | [`TilemapLayer`](../packages/openmz/src/rmmz_core.ts#L2829)           |
-| 位图底层纹理   | `bitmap.baseTexture`                               | `bitmap.textureSource`（刷新调用 `textureSource.update()`）          | [`Bitmap#textureSource`](../packages/openmz/src/rmmz_core.ts#L1242)   |
-| 资源加载器     | `PIXI.Loader.shared.add(...)`                      | `await PIXI.Assets.load(url)`                                        | —                                                                     |
-| 交互系统       | `renderer.plugins.interaction`                     | `renderer.events` 与显示对象事件（拖拽移出监听 `globalpointermove`） | —                                                                     |
-| 应用初始化     | 同步 `new PIXI.Application(options)`               | `const app = new PIXI.Application(); await app.init(options)`        | [`Graphics._createPixiApp`](../packages/openmz/src/rmmz_core.ts#L952) |
-| 粒子容器       | `ParticleContainer.addChild(sprite)`               | 使用 `Particle` 与 `addParticle()`                                   | —                                                                     |
+| 领域           | 原版 MZ (PixiJS 5)                                 | OpenMZ (PixiJS 8)                                                    | 引擎参考实现                                                        |
+| -------------- | -------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| 模糊滤镜       | `PIXI.filters.BlurFilter`                          | `PIXI.BlurFilter`                                                    | —                                                                   |
+| 自定义着色器   | `new PIXI.Filter(vert, frag, uniforms)`            | `new PIXI.Filter({ glProgram, resources })`                          | [`ColorFilter`](../packages/core/src/rmmz_core.ts#L4273)            |
+| 离屏纹理创建   | `RenderTexture.create(w, h)`                       | `RenderTexture.create({ width, height })`                            | [`Bitmap.snap`](../packages/core/src/rmmz_core.ts#L1200)            |
+| 离屏渲染与提取 | `renderer.render(stage, target)`                   | `renderer.render({ container, target })` / `extract.canvas()`        | [`Bitmap.snap`](../packages/core/src/rmmz_core.ts#L1200)            |
+| 混合模式       | 数字 `0–3` 或字符串                                | `PIXI.Sprite` 与 `TilingSprite` 需使用字符串；`Sprite` 兼容 `0–3`    | [`Sprite#blendMode`](../packages/core/src/rmmz_core.ts#L1819)       |
+| 逐帧渲染钩子   | 覆写子对象 `updateTransform()` / `render()`        | 挂载 `onRender`                                                      | [`WindowLayer`](../packages/core/src/rmmz_core.ts#L3990)            |
+| 窗口遮挡遮罩   | `Window.prototype.drawShape`                       | `openBounds()` 与矩形遮罩                                            | [`WindowLayer`](../packages/core/src/rmmz_core.ts#L3990)            |
+| 瓦片地图批处理 | `Tilemap.Renderer` / `renderer.plugins.rpgtilemap` | 基于 `PIXI.Mesh` 的 `TilemapLayer`                                   | [`TilemapLayer`](../packages/core/src/rmmz_core.ts#L2829)           |
+| 位图底层纹理   | `bitmap.baseTexture`                               | `bitmap.textureSource`（刷新调用 `textureSource.update()`）          | [`Bitmap#textureSource`](../packages/core/src/rmmz_core.ts#L1242)   |
+| 资源加载器     | `PIXI.Loader.shared.add(...)`                      | `await PIXI.Assets.load(url)`                                        | —                                                                   |
+| 交互系统       | `renderer.plugins.interaction`                     | `renderer.events` 与显示对象事件（拖拽移出监听 `globalpointermove`） | —                                                                   |
+| 应用初始化     | 同步 `new PIXI.Application(options)`               | `const app = new PIXI.Application(); await app.init(options)`        | [`Graphics._createPixiApp`](../packages/core/src/rmmz_core.ts#L952) |
+| 粒子容器       | `ParticleContainer.addChild(sprite)`               | 使用 `Particle` 与 `addParticle()`                                   | —                                                                   |
 
 ### 1. 滤镜与着色器
 
@@ -68,7 +68,7 @@ const filter = new PIXI.Filter({
 });
 ```
 
-参考实现：[`ColorFilter`](../packages/openmz/src/rmmz_core.ts#L4273)。
+参考实现：[`ColorFilter`](../packages/core/src/rmmz_core.ts#L4273)。
 
 ### 2. 截图与离屏渲染
 
@@ -81,7 +81,7 @@ renderer.render({ container: stage, target: renderTexture });
 const canvas = renderer.extract.canvas(renderTexture);
 ```
 
-参考实现：[`Bitmap.snap`](../packages/openmz/src/rmmz_core.ts#L1200)。
+参考实现：[`Bitmap.snap`](../packages/core/src/rmmz_core.ts#L1200)。
 
 ### 3. 混合模式
 
@@ -89,17 +89,17 @@ const canvas = renderer.extract.canvas(renderTexture);
 - **`PIXI.Sprite` 与引擎 `TilingSprite`**：直接赋值数字（如 `blendMode = 1`）不会触发加色等混合效果，必须使用字符串（例如 `"add"`）。
 
 > [!NOTE]
-> 贡献者在维护 `packages/openmz/src/rmmz_core.ts` 中的 [`Sprite#blendMode`](../packages/openmz/src/rmmz_core.ts#L1819) 时，需保留数字到字符串的兼容映射，避免破坏依赖数字常量的既有插件。
+> 贡献者在维护 `packages/core/src/rmmz_core.ts` 中的 [`Sprite#blendMode`](../packages/core/src/rmmz_core.ts#L1819) 时，需保留数字到字符串的兼容映射，避免破坏依赖数字常量的既有插件。
 
 ### 4. 渲染钩子、窗口遮罩与瓦片地图
 
 - **渲染钩子**：PixiJS 8 在常规场景遍历时不再调用子对象覆写的 `updateTransform()` 或 `render()`。需要在每次渲染前执行的逻辑，应挂载到显示对象的 `onRender` 回调。
-- **窗口遮挡**：原版 MZ 通过 `Window.prototype.drawShape` 实现窗口遮罩；OpenMZ 的 [`WindowLayer`](../packages/openmz/src/rmmz_core.ts#L3990) 改用 `openBounds()` 与矩形遮罩，并通过 `this.onRender` 更新。
-- **瓦片地图**：原版 `Tilemap.Renderer` 与 `renderer.plugins.rpgtilemap` 已移除。修改瓦片批处理或自定义着色器的插件，需要适配基于 `PIXI.Mesh` 的 [`TilemapLayer`](../packages/openmz/src/rmmz_core.ts#L2829)。
+- **窗口遮挡**：原版 MZ 通过 `Window.prototype.drawShape` 实现窗口遮罩；OpenMZ 的 [`WindowLayer`](../packages/core/src/rmmz_core.ts#L3990) 改用 `openBounds()` 与矩形遮罩，并通过 `this.onRender` 更新。
+- **瓦片地图**：原版 `Tilemap.Renderer` 与 `renderer.plugins.rpgtilemap` 已移除。修改瓦片批处理或自定义着色器的插件，需要适配基于 `PIXI.Mesh` 的 [`TilemapLayer`](../packages/core/src/rmmz_core.ts#L2829)。
 
 ### 5. 纹理与资源加载
 
-- **Bitmap 纹理源**：引擎将 `Bitmap.baseTexture` 替换为 `Bitmap.textureSource`（[`Bitmap#textureSource`](../packages/openmz/src/rmmz_core.ts#L1242)）。向 Bitmap 的 Canvas 直接绘图后，调用 `bitmap.textureSource.update()` 通知 PixiJS 刷新纹理。
+- **Bitmap 纹理源**：引擎将 `Bitmap.baseTexture` 替换为 `Bitmap.textureSource`（[`Bitmap#textureSource`](../packages/core/src/rmmz_core.ts#L1242)）。向 Bitmap 的 Canvas 直接绘图后，调用 `bitmap.textureSource.update()` 通知 PixiJS 刷新纹理。
 - **`PIXI.Texture.baseTexture`**：实例仍保留 `baseTexture` getter，指向 `texture.source`。
 - **异步资源加载**：`PIXI.Loader` 的 `.add()` 与 `.shared` 已移除，且直接对未缓存 URL 调用 `Texture.from(url)` 会返回 `null`。请改用 `PIXI.Assets`：
 
@@ -116,7 +116,7 @@ const texture = await PIXI.Assets.load(url);
 
 ### 7. 应用、Ticker 与粒子
 
-- **应用初始化**：自行创建 `PIXI.Application` 的插件必须等待 `await app.init(options)` 完成后再访问 `app.renderer`（参考 [`Graphics._createPixiApp`](../packages/openmz/src/rmmz_core.ts#L952)）。
+- **应用初始化**：自行创建 `PIXI.Application` 的插件必须等待 `await app.init(options)` 完成后再访问 `app.renderer`（参考 [`Graphics._createPixiApp`](../packages/core/src/rmmz_core.ts#L952)）。
 - **Ticker 回调**：回调参数变为 `Ticker` 实例而非数值时间增量，通过 `ticker.deltaTime` 读取帧间隔。
 - **粒子容器**：`ParticleContainer.addChild(sprite)` 会抛出异常，需改用 `Particle` 与 `addParticle()`。
 
@@ -140,10 +140,10 @@ OpenMZ 使用 Playwright Chromium 对照原版 MZ 与 OpenMZ 构建产物运行�
 运行测试（详细环境要求见[开发与测试指南](./development.md#测试体系)）：
 
 ```sh
-pnpm --filter openmz test:plugin-compat
+pnpm --filter @openmz/core test:plugin-compat
 ```
 
-测试实现见 [`plugin-compat.test.ts`](../packages/openmz/tests/plugin-compat/plugin-compat.test.ts)。
+测试实现见 [`plugin-compat.test.ts`](../packages/core/tests/plugin-compat/plugin-compat.test.ts)。
 
 ### 发布前检查清单（面向插件与游戏开发者）
 

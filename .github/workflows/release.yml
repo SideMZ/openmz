@@ -36,12 +36,12 @@ jobs:
             *) echo "prerelease=false" ;;
           esac >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup
-      - run: pnpm --filter openmz run pack
+      - run: pnpm --filter @openmz/core run pack
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           prerelease: ${{ steps.tag.outputs.prerelease }}
           fail_on_unmatched_files: true
           files: |
-            packages/openmz/dist/release/openmz-core-*.tar.gz
-            packages/openmz/dist/release/manifest.json
+            packages/core/dist/release/openmz-core-*.tar.gz
+            packages/core/dist/release/manifest.json

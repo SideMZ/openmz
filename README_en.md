@@ -34,7 +34,7 @@ See the [OpenMzUpdater documentation](./plugins/openmz-updater/README_en.md) for
 
 #### Option 2: Manual Runtime Installation
 
-Download the core archive from Releases or build from source, then copy all contents of `packages/openmz/dist/runtime/js/` into your RPG Maker MZ project's `js/` directory.
+Download the core archive from Releases or build from source, then copy all contents of `packages/core/dist/runtime/js/` into your RPG Maker MZ project's `js/` directory.
 
 > [!NOTE]
 > The runtime output excludes `plugins.js` and `plugins/`. Your existing plugin configuration, database, assets, and save files remain untouched.
@@ -50,9 +50,11 @@ pnpm build
 
 Main build outputs:
 
-- `packages/openmz/dist/runtime/js/`: Core engine scripts, prototype-based PixiJS 8, runtime libs, and `openmz.json`
-- `packages/openmz/dist/release/`: Core release archive and `manifest.json` generated via `pnpm --filter openmz run pack`
+- `packages/core/dist/runtime/js/`: Core engine scripts, prototype-based PixiJS 8, runtime libs, and `openmz.json`
+- `packages/core/dist/release/`: Core release archive and `manifest.json` generated via `pnpm --filter @openmz/core run pack`
 - `plugins/<plugin-dir>/dist/*.js`: Standalone installable scripts built by each plugin package
+
+Plugin authors can use `@openmz/core` for global types, `@openmz/plugin/macro` for plugin metadata and commands, and `@openmz/cli` to build a game-ready script. See the [plugin development example](./docs/development_en.md#plugin-development).
 
 ## Development & Testing
 
@@ -72,7 +74,9 @@ See the [Development & Release Guide](./docs/development_en.md) for package-scop
 ```text
 .
 ├── packages/
-│   ├── openmz/           # Core engine source, plugin utils/macros, build/pack scripts, and tests
+│   ├── core/             # Engine source and internal build/pack scripts; npm ships declarations only
+│   ├── plugin/           # Plugin runtime helpers and authoring macros
+│   ├── cli/              # Plugin CLI, configuration and Node build API
 │   ├── build-utils/      # Internal utilities: AST prototype transform, plugin macro compiler, Rolldown & formatting
 │   └── release-spec/     # Internal spec: release manifest, semver, and tar archive protocol
 ├── plugins/              # Standalone plugin packages (built outputs published to the plugins branch)

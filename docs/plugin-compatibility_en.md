@@ -31,21 +31,21 @@ Two categories of plugins require migration or dual-version handling:
 
 ### Quick Reference
 
-| Area                | Vanilla MZ (PixiJS 5)                              | OpenMZ (PixiJS 8)                                                          | Engine Reference                                                      |
-| ------------------- | -------------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| Blur filter         | `PIXI.filters.BlurFilter`                          | `PIXI.BlurFilter`                                                          | —                                                                     |
-| Custom shaders      | `new PIXI.Filter(vert, frag, uniforms)`            | `new PIXI.Filter({ glProgram, resources })`                                | [`ColorFilter`](../packages/openmz/src/rmmz_core.ts#L4273)            |
-| Offscreen textures  | `RenderTexture.create(w, h)`                       | `RenderTexture.create({ width, height })`                                  | [`Bitmap.snap`](../packages/openmz/src/rmmz_core.ts#L1200)            |
-| Offscreen rendering | `renderer.render(stage, target)`                   | `renderer.render({ container, target })` / `extract.canvas()`              | [`Bitmap.snap`](../packages/openmz/src/rmmz_core.ts#L1200)            |
-| Blend modes         | Numeric `0–3` or string                            | String required for `PIXI.Sprite` & `TilingSprite`; `Sprite` accepts `0–3` | [`Sprite#blendMode`](../packages/openmz/src/rmmz_core.ts#L1819)       |
-| Per-render hooks    | Override `updateTransform()` / `render()`          | Assign `onRender`                                                          | [`WindowLayer`](../packages/openmz/src/rmmz_core.ts#L3990)            |
-| Window masking      | `Window.prototype.drawShape`                       | `openBounds()` and rectangular masks                                       | [`WindowLayer`](../packages/openmz/src/rmmz_core.ts#L3990)            |
-| Tilemap batching    | `Tilemap.Renderer` / `renderer.plugins.rpgtilemap` | `PIXI.Mesh`-based `TilemapLayer`                                           | [`TilemapLayer`](../packages/openmz/src/rmmz_core.ts#L2829)           |
-| Bitmap texture      | `bitmap.baseTexture`                               | `bitmap.textureSource` (call `textureSource.update()` to flush)            | [`Bitmap#textureSource`](../packages/openmz/src/rmmz_core.ts#L1242)   |
-| Asset loading       | `PIXI.Loader.shared.add(...)`                      | `await PIXI.Assets.load(url)`                                              | —                                                                     |
-| Interaction         | `renderer.plugins.interaction`                     | `renderer.events` & display object events (`globalpointermove` for drag)   | —                                                                     |
-| App initialization  | Synchronous `new PIXI.Application(options)`        | `const app = new PIXI.Application(); await app.init(options)`              | [`Graphics._createPixiApp`](../packages/openmz/src/rmmz_core.ts#L952) |
-| Particle containers | `ParticleContainer.addChild(sprite)`               | Use `Particle` and `addParticle()`                                         | —                                                                     |
+| Area                | Vanilla MZ (PixiJS 5)                              | OpenMZ (PixiJS 8)                                                          | Engine Reference                                                    |
+| ------------------- | -------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Blur filter         | `PIXI.filters.BlurFilter`                          | `PIXI.BlurFilter`                                                          | —                                                                   |
+| Custom shaders      | `new PIXI.Filter(vert, frag, uniforms)`            | `new PIXI.Filter({ glProgram, resources })`                                | [`ColorFilter`](../packages/core/src/rmmz_core.ts#L4273)            |
+| Offscreen textures  | `RenderTexture.create(w, h)`                       | `RenderTexture.create({ width, height })`                                  | [`Bitmap.snap`](../packages/core/src/rmmz_core.ts#L1200)            |
+| Offscreen rendering | `renderer.render(stage, target)`                   | `renderer.render({ container, target })` / `extract.canvas()`              | [`Bitmap.snap`](../packages/core/src/rmmz_core.ts#L1200)            |
+| Blend modes         | Numeric `0–3` or string                            | String required for `PIXI.Sprite` & `TilingSprite`; `Sprite` accepts `0–3` | [`Sprite#blendMode`](../packages/core/src/rmmz_core.ts#L1819)       |
+| Per-render hooks    | Override `updateTransform()` / `render()`          | Assign `onRender`                                                          | [`WindowLayer`](../packages/core/src/rmmz_core.ts#L3990)            |
+| Window masking      | `Window.prototype.drawShape`                       | `openBounds()` and rectangular masks                                       | [`WindowLayer`](../packages/core/src/rmmz_core.ts#L3990)            |
+| Tilemap batching    | `Tilemap.Renderer` / `renderer.plugins.rpgtilemap` | `PIXI.Mesh`-based `TilemapLayer`                                           | [`TilemapLayer`](../packages/core/src/rmmz_core.ts#L2829)           |
+| Bitmap texture      | `bitmap.baseTexture`                               | `bitmap.textureSource` (call `textureSource.update()` to flush)            | [`Bitmap#textureSource`](../packages/core/src/rmmz_core.ts#L1242)   |
+| Asset loading       | `PIXI.Loader.shared.add(...)`                      | `await PIXI.Assets.load(url)`                                              | —                                                                   |
+| Interaction         | `renderer.plugins.interaction`                     | `renderer.events` & display object events (`globalpointermove` for drag)   | —                                                                   |
+| App initialization  | Synchronous `new PIXI.Application(options)`        | `const app = new PIXI.Application(); await app.init(options)`              | [`Graphics._createPixiApp`](../packages/core/src/rmmz_core.ts#L952) |
+| Particle containers | `ParticleContainer.addChild(sprite)`               | Use `Particle` and `addParticle()`                                         | —                                                                   |
 
 ### 1. Filters and Shaders
 
@@ -68,7 +68,7 @@ const filter = new PIXI.Filter({
 });
 ```
 
-Reference: [`ColorFilter`](../packages/openmz/src/rmmz_core.ts#L4273).
+Reference: [`ColorFilter`](../packages/core/src/rmmz_core.ts#L4273).
 
 ### 2. Snapshots and Offscreen Rendering
 
@@ -81,7 +81,7 @@ renderer.render({ container: stage, target: renderTexture });
 const canvas = renderer.extract.canvas(renderTexture);
 ```
 
-Reference: [`Bitmap.snap`](../packages/openmz/src/rmmz_core.ts#L1200).
+Reference: [`Bitmap.snap`](../packages/core/src/rmmz_core.ts#L1200).
 
 ### 3. Blend Modes
 
@@ -89,17 +89,17 @@ Reference: [`Bitmap.snap`](../packages/openmz/src/rmmz_core.ts#L1200).
 - **`PIXI.Sprite` and engine `TilingSprite`**: Setting numeric values such as `blendMode = 1` will not apply additive blending. Always assign string values (for example, `"add"`).
 
 > [!NOTE]
-> When maintaining [`Sprite#blendMode`](../packages/openmz/src/rmmz_core.ts#L1819) in `packages/openmz/src/rmmz_core.ts`, contributors must preserve the numeric-to-string mapping so existing plugins using numeric constants continue to work.
+> When maintaining [`Sprite#blendMode`](../packages/core/src/rmmz_core.ts#L1819) in `packages/core/src/rmmz_core.ts`, contributors must preserve the numeric-to-string mapping so existing plugins using numeric constants continue to work.
 
 ### 4. Render Hooks, Window Masking, and Tilemaps
 
 - **Render hooks**: PixiJS 8 skips child overrides of `updateTransform()` and `render()` during normal scene traversal. Attach per-render updates to the display object’s `onRender` callback instead.
-- **Window occlusion**: Vanilla MZ uses `Window.prototype.drawShape` for window masking. OpenMZ’s [`WindowLayer`](../packages/openmz/src/rmmz_core.ts#L3990) uses `openBounds()` and rectangular masks, updated via `this.onRender`.
-- **Tilemaps**: `Tilemap.Renderer` and `renderer.plugins.rpgtilemap` have been removed. Plugins that customize tile batching or shaders need to adapt to the `PIXI.Mesh`-based [`TilemapLayer`](../packages/openmz/src/rmmz_core.ts#L2829).
+- **Window occlusion**: Vanilla MZ uses `Window.prototype.drawShape` for window masking. OpenMZ’s [`WindowLayer`](../packages/core/src/rmmz_core.ts#L3990) uses `openBounds()` and rectangular masks, updated via `this.onRender`.
+- **Tilemaps**: `Tilemap.Renderer` and `renderer.plugins.rpgtilemap` have been removed. Plugins that customize tile batching or shaders need to adapt to the `PIXI.Mesh`-based [`TilemapLayer`](../packages/core/src/rmmz_core.ts#L2829).
 
 ### 5. Textures and Asset Loading
 
-- **Bitmap texture source**: `Bitmap.baseTexture` has been replaced by `Bitmap.textureSource` ([`Bitmap#textureSource`](../packages/openmz/src/rmmz_core.ts#L1242)). After drawing directly to a bitmap’s canvas, call `bitmap.textureSource.update()` to notify PixiJS.
+- **Bitmap texture source**: `Bitmap.baseTexture` has been replaced by `Bitmap.textureSource` ([`Bitmap#textureSource`](../packages/core/src/rmmz_core.ts#L1242)). After drawing directly to a bitmap’s canvas, call `bitmap.textureSource.update()` to notify PixiJS.
 - **`PIXI.Texture.baseTexture`**: `PIXI.Texture` instances still expose `baseTexture` as a getter pointing to `texture.source`.
 - **Async asset loading**: `PIXI.Loader.prototype.add()` and `PIXI.Loader.shared` are gone, and calling `Texture.from(url)` on an uncached URL returns `null`. Use `PIXI.Assets` instead:
 
@@ -116,7 +116,7 @@ const texture = await PIXI.Assets.load(url);
 
 ### 7. Application, Ticker, and Particles
 
-- **Application initialization**: Plugins creating their own `PIXI.Application` must `await app.init(options)` before accessing `app.renderer` (see [`Graphics._createPixiApp`](../packages/openmz/src/rmmz_core.ts#L952)).
+- **Application initialization**: Plugins creating their own `PIXI.Application` must `await app.init(options)` before accessing `app.renderer` (see [`Graphics._createPixiApp`](../packages/core/src/rmmz_core.ts#L952)).
 - **Ticker callbacks**: Callbacks receive the `Ticker` instance rather than a numeric delta; read `ticker.deltaTime`.
 - **Particle containers**: `ParticleContainer.addChild(sprite)` throws; use `Particle` and `addParticle()`.
 
@@ -140,10 +140,10 @@ OpenMZ runs end-to-end compatibility tests in Playwright Chromium comparing vani
 Run the suite (see [Development and Testing Guide](./development_en.md#test-suite) for setup):
 
 ```sh
-pnpm --filter openmz test:plugin-compat
+pnpm --filter @openmz/core test:plugin-compat
 ```
 
-Test source: [`plugin-compat.test.ts`](../packages/openmz/tests/plugin-compat/plugin-compat.test.ts).
+Test source: [`plugin-compat.test.ts`](../packages/core/tests/plugin-compat/plugin-compat.test.ts).
 
 ### Pre-Release Checklist (For Plugin & Game Developers)
 

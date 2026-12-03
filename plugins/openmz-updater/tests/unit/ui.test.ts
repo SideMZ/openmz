@@ -12,7 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'vitest';
 import { coreScripts, manifestSchema, runtimeFormat, statePath } from '@openmz-internal/release-spec';
 import { createTarBuffer } from '@openmz-internal/release-spec/tar';
-import { buildUpdater } from '../../scripts/build.ts';
+import { buildUpdater } from '../build-updater.ts';
 import { resolveUpdaterLocale } from '../../src/ui/i18n.ts';
 import { wrapMessageLines, wrapTextLine } from '../../src/ui/presenter.ts';
 

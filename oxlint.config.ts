@@ -8,18 +8,18 @@ export default defineConfig({
     ...(cloudflare.ignorePatterns ?? []),
     '**/dist/**',
     'vendor/**',
-    'packages/openmz/tests/plugin-compat/fixtures/**',
+    'packages/core/tests/plugin-compat/fixtures/**',
     '.agents/**',
     '.codemod/**',
     '.planning/**',
   ],
   overrides: [
     {
-      files: ['scripts/release.ts', 'packages/openmz/scripts/**/*.ts', 'plugins/*/scripts/build.ts'],
+      files: ['scripts/release.ts', 'packages/core/scripts/**/*.ts', 'packages/cli/src/cli.ts'],
       rules: { 'no-console': ['error', { allow: ['log'] }] },
     },
     {
-      files: ['packages/openmz/src/*.ts'],
+      files: ['packages/core/src/*.ts'],
       rules: {
         'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z]', argsIgnorePattern: '^_' }],
         'prefer-rest-params': 'off',
@@ -29,15 +29,15 @@ export default defineConfig({
       },
     },
     {
-      files: ['packages/openmz/src/rmmz_objects.ts'],
+      files: ['packages/core/src/rmmz_objects.ts'],
       rules: { 'no-eval': 'off' },
     },
     {
-      files: ['packages/openmz/src/rmmz_windows.ts'],
+      files: ['packages/core/src/rmmz_windows.ts'],
       rules: { 'no-control-regex': 'off' },
     },
     {
-      files: ['packages/openmz/src/*.ts'],
+      files: ['packages/core/src/*.ts'],
       rules: {
         // Classic scripts share the engine globals and expose the original plugin API.
         '@nkzw/no-instanceof': 'off',
@@ -66,22 +66,22 @@ export default defineConfig({
       },
     },
     {
-      files: ['packages/openmz/src/rmmz_sprites.ts'],
+      files: ['packages/core/src/rmmz_sprites.ts'],
       rules: {
         'typescript/no-this-alias': ['error', { allowedNames: ['sprite', 'object'] }],
       },
     },
     {
-      files: ['packages/openmz/src/rmmz_managers.ts'],
+      files: ['packages/core/src/rmmz_managers.ts'],
       rules: { 'no-console': ['error', { allow: ['error', 'warn'] }] },
     },
     {
-      files: ['packages/openmz/src/data.d.ts'],
+      files: ['packages/core/src/data.d.ts'],
       // Ambient var declarations also describe properties on the browser global object.
       rules: { 'no-var': 'off' },
     },
     {
-      files: ['packages/openmz/src/environment.d.ts'],
+      files: ['packages/core/src/environment.d.ts'],
       rules: { 'quality/no-object-parameters': 'off' },
     },
   ],

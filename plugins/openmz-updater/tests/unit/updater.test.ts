@@ -27,11 +27,11 @@ import {
   statePath,
 } from '@openmz-internal/release-spec';
 import { createTarBuffer } from '@openmz-internal/release-spec/tar';
-import { buildRuntime } from 'openmz/build';
-import { buildRelease } from 'openmz/pack';
-import { createManifestServer } from 'openmz/serve-manifest';
+import { buildRuntime } from '../../../../packages/core/scripts/build-runtime.ts';
+import { buildRelease } from '../../../../packages/core/scripts/pack.ts';
+import { createManifestServer } from '../../../../packages/core/scripts/serve-manifest.ts';
 import { afterAll, beforeAll, test } from 'vitest';
-import { buildUpdater } from '../../scripts/build.ts';
+import { buildUpdater } from '../build-updater.ts';
 import { checkForUpdate, fetchBuffer, installUpdate, parseTarBuffer } from '../../src/core.ts';
 
 const require = createRequire(import.meta.url);

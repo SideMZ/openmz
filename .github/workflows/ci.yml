@@ -22,11 +22,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+      - run: pnpm build
       - run: pnpm lint
       - run: pnpm format:check
       - run: pnpm typecheck
       - run: pnpm test:unit
-      - run: pnpm build
+      - run: pnpm test:packages
 
   plugin-compat:
     name: Plugin Compatibility (Chromium)
@@ -34,5 +35,5 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
-      - run: pnpm --filter openmz exec playwright install --with-deps chromium
-      - run: pnpm --filter openmz run test:plugin-compat
+      - run: pnpm --filter @openmz/core exec playwright install --with-deps chromium
+      - run: pnpm --filter @openmz/core run test:plugin-compat

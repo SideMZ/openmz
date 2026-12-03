@@ -3,7 +3,12 @@ import { globSync } from 'node:fs';
 import { versionBump, versionBumpInfo } from 'bumpp';
 import type { VersionBumpRelease } from 'bumpp';
 
-const files = ['packages/openmz/package.json', ...globSync('plugins/*/package.json').sort()];
+const files = [
+  'packages/core/package.json',
+  'packages/plugin/package.json',
+  'packages/cli/package.json',
+  ...globSync('plugins/*/package.json').sort(),
+];
 
 function readGit(args: Array<string>) {
   return execFileSync('git', args, { encoding: 'utf8' }).trim();

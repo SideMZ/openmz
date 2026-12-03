@@ -1,0 +1,40 @@
+{
+  "name": "@openmz/plugin",
+  "version": "2.0.0-beta.5",
+  "description": "Runtime helpers and compile-time macros for RPG Maker MZ plugins.",
+  "type": "module",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist"
+  ],
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./macro": {
+      "types": "./dist/macro.d.ts",
+      "import": "./dist/macro.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "pnpm run build",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run"
+  },
+  "dependencies": {
+    "typebox": "catalog:"
+  },
+  "peerDependencies": {
+    "@openmz/core": "workspace:^"
+  },
+  "devDependencies": {
+    "@openmz/core": "workspace:*",
+    "typescript": "catalog:"
+  }
+}

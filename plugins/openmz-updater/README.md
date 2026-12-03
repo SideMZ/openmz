@@ -46,10 +46,10 @@ OpenMZ 官方更新器插件，用于在 NW.js 环境中安全检查、下载并
 pnpm --filter ./plugins/openmz-updater build
 
 # 构建核心发布包并启动本地更新源（默认 http://127.0.0.1:4173/manifest.json）
-pnpm --filter openmz serve:manifest
+pnpm --filter @openmz/core serve:manifest
 
-# 指定端口或跳过构建直接使用已有 packages/openmz/dist/release/
-pnpm --filter openmz serve:manifest --port 8080 --no-build
+# 指定端口或跳过构建直接使用已有 packages/core/dist/release/
+pnpm --filter @openmz/core serve:manifest --port 8080 --no-build
 ```
 
 ## 目录结构
@@ -57,7 +57,7 @@ pnpm --filter openmz serve:manifest --port 8080 --no-build
 ```text
 plugins/openmz-updater/
 ├── package.json             # 独立版本号、依赖与脚本
-├── scripts/build.ts         # 调用 @openmz-internal/build-utils 输出 dist/OpenMzUpdater.js
+├── openmz.config.ts        # 插件 CLI 构建配置，输出 dist/OpenMzUpdater.js
 ├── src/
 │   ├── index.ts             # 插件入口与中英文元数据声明
 │   ├── core.ts              # 更新编排核心

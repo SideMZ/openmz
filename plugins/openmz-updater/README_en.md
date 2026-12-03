@@ -46,10 +46,10 @@ Release manifests use `schemaVersion: 1`, defined in [`packages/release-spec/src
 pnpm --filter ./plugins/openmz-updater build
 
 # Pack a core release and serve locally (default: http://127.0.0.1:4173/manifest.json)
-pnpm --filter openmz serve:manifest
+pnpm --filter @openmz/core serve:manifest
 
-# Custom port or reuse existing packages/openmz/dist/release/ without rebuilding
-pnpm --filter openmz serve:manifest --port 8080 --no-build
+# Custom port or reuse existing packages/core/dist/release/ without rebuilding
+pnpm --filter @openmz/core serve:manifest --port 8080 --no-build
 ```
 
 ## Directory Structure
@@ -57,7 +57,7 @@ pnpm --filter openmz serve:manifest --port 8080 --no-build
 ```text
 plugins/openmz-updater/
 ├── package.json             # Independent version, dependencies & scripts
-├── scripts/build.ts         # Uses @openmz-internal/build-utils to emit dist/OpenMzUpdater.js
+├── openmz.config.ts        # CLI build config for dist/OpenMzUpdater.js
 ├── src/
 │   ├── index.ts             # Plugin entry point & EN/ZH metadata headers
 │   ├── core.ts              # Update orchestration

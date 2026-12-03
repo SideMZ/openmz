@@ -1,0 +1,42 @@
+{
+  "name": "@openmz/core",
+  "version": "2.0.0-beta.5",
+  "description": "Global TypeScript declarations for the OpenMZ engine.",
+  "type": "module",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist/types"
+  ],
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "pnpm run build:types && pnpm run build:runtime",
+    "build:types": "node scripts/build-types.ts",
+    "prepack": "pnpm run build:types",
+    "build:runtime": "node scripts/build-runtime.ts",
+    "pack": "node scripts/pack.ts",
+    "serve:manifest": "node scripts/serve-manifest.ts",
+    "test": "pnpm test:unit && pnpm test:plugin-compat",
+    "test:unit": "vitest run --config vitest.config.ts",
+    "test:plugin-compat": "vitest run --config vitest.compat.config.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "pixi.js": "catalog:"
+  },
+  "devDependencies": {
+    "@ast-grep/napi": "catalog:",
+    "@openmz-internal/build-utils": "workspace:*",
+    "@openmz-internal/release-spec": "workspace:*",
+    "@vitest/browser-playwright": "catalog:",
+    "playwright": "catalog:",
+    "typescript": "catalog:"
+  }
+}

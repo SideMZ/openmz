@@ -1,4 +1,4 @@
-import { defineParameters, definePlugin, MZAnnotationType } from 'openmz/plugin/macro';
+import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
 import { setupUpdater } from './ui.ts';
 
 definePlugin({

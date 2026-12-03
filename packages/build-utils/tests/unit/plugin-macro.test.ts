@@ -8,12 +8,12 @@ import { describe, expect, it } from 'vitest';
 import { buildPlugin } from '../../src/plugin.ts';
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
-const openmzPackageDir = join(repoRoot, 'packages/openmz');
+const pluginPackageDir = join(repoRoot, 'packages/plugin');
 
 async function createTempPluginDir(t: TestContext): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'openmz-macro-'));
-  await mkdir(join(dir, 'node_modules'), { recursive: true });
-  await symlink(openmzPackageDir, join(dir, 'node_modules/openmz'), 'dir');
+  await mkdir(join(dir, 'node_modules/@openmz'), { recursive: true });
+  await symlink(pluginPackageDir, join(dir, 'node_modules/@openmz/plugin'), 'dir');
   t.onTestFinished(async () => {
     await rm(dir, { recursive: true, force: true });
   });
@@ -29,7 +29,7 @@ describe('buildPlugin macro compilation', () => {
     );
     await writeFile(
       join(dir, 'structs.ts'),
-      `import { MZAnnotationType } from 'openmz/plugin/macro';
+      `import { MZAnnotationType } from '@openmz/plugin/macro';
 
 export const PointStruct = MZAnnotationType.Struct(
   'Point',
@@ -50,7 +50,7 @@ export const PointStruct = MZAnnotationType.Struct(
     );
     await writeFile(
       join(dir, 'commands.ts'),
-      `import { defineCommand, MZAnnotationType } from 'openmz/plugin/macro';
+      `import { defineCommand, MZAnnotationType } from '@openmz/plugin/macro';
 import { PointStruct } from './structs.ts';
 import { recordCall } from './handlers.ts';
 
@@ -88,7 +88,7 @@ export function registerExtraCommands(): void {
     await writeFile(
       join(dir, 'index.ts'),
       `import pkg from './package.json' with { type: 'json' };
-import { defineParameters, definePlugin, MZAnnotationType } from 'openmz/plugin/macro';
+import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
 import { PointStruct } from './structs.ts';
 import { registerExtraCommands } from './commands.ts';
 
@@ -293,7 +293,7 @@ registerExtraCommands();
     const dir = await createTempPluginDir(t);
     await writeFile(
       join(dir, 'single.ts'),
-      `import { definePlugin } from 'openmz/plugin/macro';
+      `import { definePlugin } from '@openmz/plugin/macro';
 
 definePlugin({
   plugindesc: 'Simple single-locale plugin */ safe',
@@ -319,7 +319,7 @@ globalThis.__simpleLoaded = true;
     const dir = await createTempPluginDir(t);
     await writeFile(
       join(dir, 'explicit-en.ts'),
-      `import { definePlugin } from 'openmz/plugin/macro';
+      `import { definePlugin } from '@openmz/plugin/macro';
 
 definePlugin({
   plugindesc: {
@@ -338,7 +338,7 @@ definePlugin({
 
     await writeFile(
       join(dir, 'missing-default.ts'),
-      `import { definePlugin } from 'openmz/plugin/macro';
+      `import { definePlugin } from '@openmz/plugin/macro';
 
 definePlugin({
   plugindesc: {
@@ -357,7 +357,7 @@ definePlugin({
     const dir = await createTempPluginDir(t);
     await writeFile(
       join(dir, 'conflict-struct.ts'),
-      `import { defineParameters, MZAnnotationType } from 'openmz/plugin/macro';
+      `import { defineParameters, MZAnnotationType } from '@openmz/plugin/macro';
 
 defineParameters({
   a: MZAnnotationType.Struct('Dup', { x: MZAnnotationType.Number() }),

@@ -6,7 +6,7 @@
   "ignorePatterns": [
     "**/dist/**",
     "vendor/**",
-    "packages/openmz/tests/plugin-compat/fixtures/**",
+    "packages/core/tests/plugin-compat/fixtures/**",
     ".agents/**",
     ".codemod/**",
     ".planning/**",
@@ -14,7 +14,7 @@
   ],
   "overrides": [
     {
-      "files": ["packages/openmz/src/*.ts"],
+      "files": ["packages/core/src/*.ts"],
       "options": { "tabWidth": 4, "singleQuote": false }
     }
   ]

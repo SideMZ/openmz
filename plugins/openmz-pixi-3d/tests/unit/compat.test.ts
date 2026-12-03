@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { bundleScript } from '@openmz-internal/build-utils';
+import { bundleScript } from '@openmz/cli/build';
 import { describe, expect, it } from 'vitest';
 
 describe('OpenMzPixi3D bundle preflight', () => {

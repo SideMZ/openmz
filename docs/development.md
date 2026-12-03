@@ -15,9 +15,28 @@
 
 单包操作直接通过 `pnpm --filter` 执行：
 
-- `pnpm --filter openmz build` / `pnpm --filter openmz run pack` / `pnpm --filter openmz serve:manifest`
-- `pnpm --filter openmz test:plugin-compat`
+- `pnpm --filter @openmz/core build` / `pnpm --filter @openmz/core run pack` / `pnpm --filter @openmz/core serve:manifest`
+- `pnpm --filter @openmz/core test:plugin-compat`
 - `pnpm --filter './plugins/*' build` / `pnpm --filter ./plugins/openmz-updater build`
+
+## 插件开发
+
+仓库内首次开发先运行 `pnpm build:sdk`（或完整的 `pnpm build`），以生成包入口。外部工程安装 `pnpm add -D @openmz/core @openmz/plugin @openmz/cli`。将 `@openmz/core` 追加到 tsconfig 的 `compilerOptions.types`；无需从引擎导入 JS。与 DOM 同名的引擎构造器可在插件模块中局部声明，例如 `declare const StorageManager: typeof import('@openmz/core').StorageManager`。
+
+```ts
+// openmz.config.ts
+import { defineConfig } from '@openmz/cli';
+
+export default defineConfig({
+  plugin: { entry: './src/index.ts', outFile: './dist/MyPlugin.js' },
+});
+```
+
+1. 在插件源码中从 `@openmz/plugin/macro` 导入宏，从 `@openmz/plugin` 导入运行时助手。
+2. 执行 `pnpm exec openmz plugin build`。Citty 解析参数，c12 加载工程配置。显式 `--entry`、`--out-file` 优先；相对路径以主配置文件目录为准，无配置时使用工作目录。可用 `--cwd` 或 `--config` 指定工程或配置。
+3. Node 脚本可从 `@openmz/cli/build` 导入 `buildPlugin(options)` 或 `bundleScript(input, options)`；它们不自动读取配置。引擎的构建、打包和清单服务仍为 `packages/core/scripts/` 内部脚本。
+
+`pnpm test:packages` 会把三个 npm 压缩包装入临时外部工程，执行严格类型检查，并比较 CLI 与 Node API 生成的插件。它会触发 `prepack`，请在类型检查和单测结束后单独运行。
 
 ## 测试体系
 
@@ -26,27 +45,31 @@
 | 项目             | 运行环境            | 覆盖范围                                                      |
 | ---------------- | ------------------- | ------------------------------------------------------------- |
 | `build-utils`    | Node.js             | AST 类转原型、Pixi 初始化恢复等公共转换工具                   |
-| `openmz`         | Node.js             | 引擎类型擦除、原型结构与完整运行时构建                        |
+| `core`           | Node.js             | 引擎类型擦除、原型结构与完整运行时构建                        |
 | `openmz-updater` | Node.js             | 清单解析、压缩包校验、传输重试、安装回滚与标题 UI 集成        |
 | `plugin-compat`  | Playwright Chromium | 使用最小工程夹具对照原版 MZ 与构建产物测试插件、UI 与渲染表现 |
 
 首次运行浏览器兼容性测试前，需先安装 Chromium：
 
 ```sh
-pnpm --filter openmz exec playwright install chromium
+pnpm --filter @openmz/core exec playwright install chromium
 ```
 
 ## 代码规范
 
-由 `.oxlintrc.json` 与 `.oxfmtrc.json` 统一约束：
+由 `oxlint.config.ts` 与 `.oxfmtrc.json` 统一约束：
 
-- 引擎源码（`packages/openmz/src/*.ts`）保留四空格缩进与双引号。
+- 引擎源码（`packages/core/src/*.ts`）保留四空格缩进与双引号。
 - 内部包、工具链、插件与测试代码采用双空格缩进与单引号。
 - `vendor/`、兼容性夹具与各包 `dist/` 不参与源码检查与 CLI 格式化。
 
+## npm 开发包
+
+`@openmz/core`、`@openmz/plugin` 和 `@openmz/cli` 使用相同版本，均可用 `pnpm pack` 生成 npm 压缩包。发布由拥有 `@openmz` 权限的维护者显式执行；例如测试版使用 `pnpm --filter @openmz/core --filter @openmz/plugin --filter @openmz/cli publish --tag beta`。这与产生游戏更新清单的 `pnpm --filter @openmz/core run pack` 是两个不同操作。
+
 ## CI 与发布流程
 
-在干净的工作区运行 `pnpm release`，选择并确认版本。命令会在同一个提交中更新核心及 `plugins/` 下所有插件的版本，并向 `origin` 推送一个 `v<版本>` 标签。
+在干净的工作区运行 `pnpm release`，选择并确认版本。命令会在同一个提交中更新三个公共包及 `plugins/` 下所有插件的版本，并向 `origin` 推送一个 `v<版本>` 标签。
 
 - **持续集成（CI）**：推送或发起 PR 至 `main` 时触发 [CI 工作流](../.github/workflows/ci.yml)，并行执行 `lint`、`format:check`、`typecheck`、`test:unit`、`build` 以及 Playwright Chromium 插件兼容性测试。
-- **发布（CD）**：推送 `v*` 标签或为已有标签手动触发发布，都会构建核心和所有插件，并将核心压缩包、`manifest.json` 和各插件的 `dist/*.js` 上传到同一个 GitHub Release。 [Release OpenMZ 工作流](../.github/workflows/release.yml)
+- **发布（CD）**：推送 `v*` 标签或为已有标签手动触发发布，仅将核心压缩包和 `manifest.json` 上传到 GitHub Release。游戏插件由独立工作流推送到 `plugins` 分支。 [Release OpenMZ 工作流](../.github/workflows/release.yml)
