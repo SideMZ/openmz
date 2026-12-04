@@ -1,12 +1,12 @@
 import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
-import type { NodeConstructor } from './core/node';
+import { Game_SceneCore } from './core/scene';
 
 definePlugin({
   default: { plugindesc: 'Scene core for OpenMZ.', author: 'OpenMZ' },
   zh: { plugindesc: 'OpenMZ 场景核心插件。' },
 });
 
-const { resourceDir: _resourceDir } = defineParameters({
+const { resourceDir } = defineParameters({
   resourceDir: MZAnnotationType.String({
     default: '',
     text: {
@@ -21,19 +21,15 @@ const { resourceDir: _resourceDir } = defineParameters({
   }),
 });
 
-export class Game_SceneCore {
-  resourceDir: string = _resourceDir;
-  registry: Map<string, NodeConstructor> = new Map();
-
-  register(node: NodeConstructor): void {
-    this.registry.set(node.type, node);
-  }
-}
-
+export { Game_SceneCore };
 export * from './core/node';
+export { Node2D } from './core/node-2d';
+export type { NodeExtension } from './core/node-extension';
+export { material2DSchema, sceneNodeDataSchema } from './core/scene-data';
+export type { JsonObject, JsonValue, Material2D, SceneNodeData } from './core/scene-data';
 export * from './core/signal';
 
-globalThis.$gameScene = new Game_SceneCore();
+globalThis.$gameScene = new Game_SceneCore(resourceDir);
 
 declare global {
   var $gameScene: Game_SceneCore;

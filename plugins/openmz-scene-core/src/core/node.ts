@@ -1,11 +1,9 @@
 import { createSignal } from './signal';
 
-export type NodeProperties<Exports extends object> = {
-  [Key in keyof Exports]?: string;
-};
-
 export interface NodeConstructor {
+  readonly prototype: Node;
   readonly type: string;
+  readonly exports: ReadonlyArray<string>;
   new (id: string): Node;
 }
 
@@ -45,11 +43,11 @@ function publishChange(change: TreeChange): void {
   }
 }
 
-export abstract class Node {
-  abstract readonly type: string;
-  exports = {};
+export class Node {
+  static readonly type: string = 'Node';
+  static readonly exports: ReadonlyArray<string> = [];
+  readonly type: string;
   readonly id: string;
-  properties: NodeProperties<this['exports']> = {};
 
   #parent?: Node;
   #children: Array<Node> = [];
@@ -61,6 +59,7 @@ export abstract class Node {
   #ready = false;
 
   constructor(id: string) {
+    this.type = new.target.type;
     this.id = id;
   }
 

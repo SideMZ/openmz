@@ -376,6 +376,10 @@ importers:
         version: link:../../packages/plugin
 
   plugins/openmz-scene-core:
+    dependencies:
+      typebox:
+        specifier: 'catalog:'
+        version: 1.4.7
     devDependencies:
       '@openmz/cli':
         specifier: workspace:*
