@@ -1,6 +1,6 @@
 export interface Signal<Args extends Array<unknown> = [], Meta = unknown> {
-  connect(listener: (...args: Args) => void): () => void;
-  emit(...args: Args): void;
+  connect(this: void, listener: (...args: Args) => void): () => void;
+  emit(this: void, ...args: Args): void;
   meta?: Meta;
 }
 

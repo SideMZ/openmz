@@ -1,102 +1,170 @@
-import { createSignal } from './singal';
-import type { Signal } from './singal';
+import { createSignal } from './signal';
 
 export type NodeProperties<Exports extends object> = {
   [Key in keyof Exports]?: string;
 };
 
+export interface NodeConstructor {
+  readonly type: string;
+  new (id: string): Node;
+}
+
+function createChildEvent() {
+  const { connect, emit } = createSignal<[child: Node]>();
+  return { signal: Object.freeze({ connect }), emit };
+}
+
+const readonlyChildren: ProxyHandler<Array<Node>> = {
+  set: () => false,
+  deleteProperty: () => false,
+  defineProperty: () => false,
+  setPrototypeOf: () => false,
+  preventExtensions: () => false,
+};
+
+type TreeChange = { notify: () => void; sync: () => void };
+let pendingChanges: Array<TreeChange> | undefined;
+
+// Deliver nested edits to all subscribers in order before running lifecycle hooks.
+function publishChange(change: TreeChange): void {
+  if (pendingChanges) {
+    pendingChanges.push(change);
+    return;
+  }
+  const changes = [change];
+  pendingChanges = changes;
+  try {
+    for (const entry of changes) {
+      entry.notify();
+    }
+  } finally {
+    pendingChanges = undefined;
+    for (const entry of changes) {
+      entry.sync();
+    }
+  }
+}
+
 export abstract class Node {
   abstract readonly type: string;
   exports = {};
   readonly id: string;
-  parent?: Node;
-  children: Array<Node> = [];
-  readonly childAdded: Signal<[child: Node]> = createSignal();
-  readonly childRemoved: Signal<[child: Node]> = createSignal();
-  private inTree = false;
-  private ready = false;
-
   properties: NodeProperties<this['exports']> = {};
+
+  #parent?: Node;
+  #children: Array<Node> = [];
+  #childrenView = new Proxy(this.#children, readonlyChildren);
+  #added = createChildEvent();
+  #removed = createChildEvent();
+  #activeRoot = false;
+  #inTree = false;
+  #ready = false;
 
   constructor(id: string) {
     this.id = id;
   }
 
+  get parent(): Node | undefined {
+    return this.#parent;
+  }
+
+  get children(): ReadonlyArray<Node> {
+    return this.#childrenView;
+  }
+
+  get childAdded() {
+    return this.#added.signal;
+  }
+
+  get childRemoved() {
+    return this.#removed.signal;
+  }
+
+  /** Activate this root and its subtree; detaching a child never turns it into an active root. */
+  activateTree(): void {
+    this.#setRootActive(true);
+  }
+
+  deactivateTree(): void {
+    this.#setRootActive(false);
+  }
+
+  #setRootActive(active: boolean): void {
+    if (this.#parent) {
+      throw new Error('Only a root node can activate or deactivate its tree.');
+    }
+    this.#activeRoot = active;
+    this.#syncTree();
+  }
+
   addSibling(node: Node): void {
-    const parent = this.parent;
+    const parent = this.#parent;
     if (!parent) {
       throw new Error('A root node cannot have siblings.');
     }
-    parent.insertChild(node, parent.children.indexOf(this) + 1);
+    parent.#insertChild(node, parent.#children.indexOf(this) + 1);
   }
 
   addChild<T extends Node>(child: T): T {
-    this.insertChild(child, this.children.length);
+    this.#insertChild(child, this.#children.length);
     return child;
   }
 
-  private insertChild(child: Node, index: number): void {
-    if (child.parent) {
+  #insertChild(child: Node, index: number): void {
+    if (child.#parent) {
       throw new Error('Remove the node from its parent before adding it.');
     }
-    for (let ancestor: Node | undefined = this; ancestor; ancestor = ancestor.parent) {
+    if (child.#activeRoot) {
+      throw new Error('Deactivate the root before adding it as a child.');
+    }
+    for (let ancestor: Node | undefined = this; ancestor; ancestor = ancestor.#parent) {
       if (ancestor === child) {
         throw new Error('A node cannot be added below itself.');
       }
     }
-    this.children.splice(index, 0, child);
-    child.parent = this;
-    child.enterTree();
-    this.childAdded.emit(child);
+    this.#children.splice(index, 0, child);
+    child.#parent = this;
+    publishChange({ notify: () => this.#added.emit(child), sync: () => child.#syncTree() });
   }
 
-  removeChild(node: Node): void {
-    const index = this.children.indexOf(node);
-    if (index < 0) {
+  removeChild(child: Node): void {
+    if (child.#parent !== this) {
       return;
     }
-    this.children.splice(index, 1);
-    node.parent = undefined;
-    node.exitTree();
-    this.childRemoved.emit(node);
+    this.#children.splice(this.#children.indexOf(child), 1);
+    child.#parent = undefined;
+    publishChange({ notify: () => this.#removed.emit(child), sync: () => child.#syncTree() });
   }
 
   getChild(id: string): Node | undefined {
-    return this.children.find((child) => child.id === id);
+    return this.#children.find((child) => child.id === id);
   }
 
-  private enterTree(): void {
-    if (this.inTree) {
+  #syncTree(): void {
+    const active = this.#parent ? this.#parent.#inTree : this.#activeRoot;
+    if (this.#inTree === active) {
       return;
     }
-    this.inTree = true;
-    this.onEnterTree?.();
-    for (const child of this.children) {
-      child.enterTree();
+    this.#inTree = active;
+    if (active) {
+      this.onEnterTree?.();
     }
-    if (this.inTree && !this.ready) {
-      this.ready = true;
+    // A hook may remove itself or a sibling. Visit the other original children exactly once.
+    for (const child of this.#children.slice()) {
+      child.#syncTree();
+    }
+    if (this.#inTree !== active) {
+      return;
+    }
+    if (!active) {
+      this.onExitTree?.();
+    } else if (!this.#ready) {
+      this.#ready = true;
       this.onReady?.();
     }
-  }
-
-  private exitTree(): void {
-    if (!this.inTree) {
-      return;
-    }
-    this.inTree = false;
-    for (const child of this.children) {
-      child.exitTree();
-    }
-    this.onExitTree?.();
   }
 
   onEnterTree?(): void;
   onReady?(): void;
   onExitTree?(): void;
-}
-
-export interface NodeConstructor {
-  readonly type: string;
-  new(): Node;
 }
