@@ -3,7 +3,7 @@ import { bindMapSprite } from './map-view.ts';
 import { Sprite2D } from './sprite-2d.ts';
 
 export { Sprite2D } from './sprite-2d.ts';
-export type { Sprite2DFrame } from './sprite-2d.ts';
+export type { Sprite2DRegion } from './sprite-2d.ts';
 
 definePlugin({
   base: ['OpenMzSceneCore', 'OpenMzSceneMap2D'],
