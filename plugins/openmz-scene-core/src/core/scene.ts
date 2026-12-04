@@ -3,7 +3,7 @@ import { Node } from './node';
 import type { NodeConstructor } from './node';
 import { Node2D } from './node-2d';
 import { bindNodeView, installNodeExtension, validateNodeRegistration } from './node-extension';
-import type { NodeExtension, SceneView, SceneViewMap } from './node-extension';
+import type { NodeExtension, SceneView } from './node-extension';
 import { copyJson, readSceneData } from './scene-data';
 import type { JsonValue, SceneNodeData } from './scene-data';
 
@@ -35,10 +35,9 @@ export class Game_SceneCore {
     this.registry.set(node.type, node);
   }
 
-  extendNode<Host extends Node = Node, Views = SceneViewMap>(
-    type: string,
-    extension: NodeExtension<Host, Views>,
-  ): void {
+  extendNode<Host extends Node = Node>(type: string, extension: NodeExtension<Host>): void;
+  extendNode<Host extends Node, Views>(type: string, extension: NodeExtension<Host, Views>): void;
+  extendNode<Host extends Node, Views>(type: string, extension: NodeExtension<Host, Views>): void {
     const target = this.registry.get(type);
     if (!target) {
       throw new TypeError(`Cannot extend unknown node type "${type}". Register it first.`);

@@ -66,7 +66,7 @@ $gameScene.extendNode('Surface', {
     },
   },
   views: {
-    'openmz-render/2d'(node, view) {
+    'openmz-scene-map/2d'(node, view) {
       litViews.set(view, node);
       return () => litViews.delete(view);
     },
@@ -78,7 +78,9 @@ surface.normalMap = 'res://img/trees/oak.normal.png';
 
 1. **类型扩展**：`members` 接受 getter/setter 和方法。它们装在目标原型上，已有实例、新实例和子类都能使用；不会加入 `exports`。上例仍只保存 `material.textures.normal` 一份数据。不要用原型保存实例状态。
 2. **命名冲突**：扩展基类或子类时，不允许与目标原型成员（含继承成员）、已注册子类的原型成员、目标及已注册子类的静态 `exports` 字段或 `Node` 的保留成员冲突；后调用 `register()` 的节点类型同样会校验其 `exports` 及原型成员不与已安装的祖先扩展或 `Node` 保留成员冲突。注册时不执行 getter，也不构造探测实例；宿主未导出的实例自有字段会按 JavaScript 规则遮蔽同名原型成员。
-3. **多通道视图绑定**：视图绑定按非空字符串通道名（如 `'openmz-render/2d'`、`'openmz-debug/bounds'`）精确隔离。创建视图的插件调用 `const unbind = $gameScene.bindNodeView(node, channel, view)`，在销毁该视图前调用 `unbind()`。每次绑定只触发对应通道的钩子，先调用基类钩子，再调用子类钩子；同一类型按注册顺序绑定，逆序清理。重建视图只需重新绑定，不必再次注册扩展。
+3. **多通道视图绑定**：视图绑定按非空字符串通道名（如 `'openmz-scene-map/2d'`、`'openmz-debug/bounds'`）精确隔离。创建视图的插件调用 `const unbind = $gameScene.bindNodeView(node, channel, view)`，在销毁该视图前调用 `unbind()`。每次绑定只触发对应通道的钩子，先调用基类钩子，再调用子类钩子；同一类型按注册顺序绑定，逆序清理。重建视图只需重新绑定，不必再次注册扩展。
+
+视图创建者也可以先调用 `const bind = OpenMz.SceneCore.resolveNodeView(node, channel)`。有匹配的钩子时，返回的 `bind(view)` 接受该通道的视图对象，并返回本次绑定的清理函数；没有匹配时返回 `undefined`，可以跳过视图分配。解析只读取当前原型链上的钩子。
 
 `members` 和 `views` 都是可选项。核心不创建视图，也不会在节点进出树时隐式调用视图钩子。TypeScript 插件可通过增强 `SceneViewMap` 为通道声明视图类型，或用 `extendNode<Surface, { 'custom/view': ViewType }>()` 标注成员中的 `this` 及通道视图参数。
 

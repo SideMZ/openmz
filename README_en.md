@@ -79,10 +79,7 @@ See the [Development & Release Guide](./docs/development_en.md) for package-scop
 │   ├── cli/              # Plugin CLI, configuration and Node build API
 │   ├── build-utils/      # Internal utilities: AST prototype transform, plugin macro compiler, Rolldown & formatting
 │   └── release-spec/     # Internal spec: release manifest, semver, and tar archive protocol
-├── plugins/              # Standalone plugin packages (built outputs published to the plugins branch)
-│   ├── openmz-updater/   # Updater plugin package (emits dist/OpenMzUpdater.js)
-│   ├── openmz-pixi-3d/   # PixiJS 3D global plugin package (emits dist/OpenMzPixi3D.js)
-│   └── openmz-scene-core/ # Scene node tree and lifecycle (emits dist/OpenMzSceneCore.js)
+├── plugins/              # Standalone plugin packages
 └── vendor/js/            # Vanilla RPG Maker MZ reference and default libs (read-only)
 ```
 
@@ -90,7 +87,7 @@ See the [Development & Release Guide](./docs/development_en.md) for package-scop
 
 - [Plugin Compatibility & PixiJS Migration](./docs/plugin-compatibility_en.md)
 - [Build Pipeline & Transformation Rules](./docs/architecture_en.md)
-- [OpenMzUpdater Plugin](./plugins/openmz-updater/README_en.md)
+- [Plugin Directory](./plugins/README.md)
 - [Development, Testing & Release Guide](./docs/development_en.md)
 
 ## License

@@ -1,4 +1,5 @@
 import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { resolveNodeView } from '../../src/api';
 import { Node } from '../../src/core/node';
 import { Node2D } from '../../src/core/node-2d';
 import { Game_SceneCore } from '../../src/core/scene';
@@ -36,6 +37,39 @@ describe('third-party node extensions', () => {
     restored.clearNormalMap();
     expect(restored.normalMap).toBe('');
     expect(oak.normalMap).toBe('res://oak.normal.png');
+  });
+
+  it('resolves inherited hooks before allocating a view and gives each binding its own cleanup', () => {
+    class Surface extends Node2D {
+      static override readonly type = 'Surface';
+    }
+    class Tree extends Surface {}
+    const scene = new Game_SceneCore();
+    scene.register(Surface);
+    const tree = new Tree('oak');
+    expect(resolveNodeView(tree, 'lighting/2d')).toBeUndefined();
+    const active = new Set<LitSpriteView>();
+    scene.extendNode('Surface', {
+      views: {
+        'lighting/2d'(_node, view) {
+          active.add(view);
+          return () => {
+            active.delete(view);
+          };
+        },
+      },
+    });
+    const bind = resolveNodeView(tree, 'lighting/2d');
+    assert.isDefined(bind);
+    expect(active.size).toBe(0);
+    const first = { normalTexture: 'a' };
+    const second = { normalTexture: 'b' };
+    const releaseFirst = bind(first);
+    const releaseSecond = bind(second);
+    releaseFirst();
+    expect([...active]).toEqual([second]);
+    releaseSecond();
+    expect(active.size).toBe(0);
   });
 
   it('isolates view channels while keeping base-to-derived binding and reverse release order', () => {
