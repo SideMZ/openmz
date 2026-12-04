@@ -21,3 +21,17 @@ catalog:
   typebox: ^1.4.7
   typescript: ^6.0.3
   vitest: ^5.1.1
+
+permissions:
+  '@cloudflare/oxlint-config':
+    skills: false
+  '@pixi/3d':
+    skills: true
+  pixi.js:
+    skills: true
+  tsdown:
+    skills: false
+
+skills:
+  dirs:
+    - .agents/skills
