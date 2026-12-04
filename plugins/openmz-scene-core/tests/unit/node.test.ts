@@ -4,7 +4,6 @@ import type { NodeConstructor } from '../../src/core/node';
 
 class TestNode extends Node {
   static readonly type = 'TestNode';
-  readonly type = TestNode.type;
 }
 
 function tracedNode(id: string, events: Array<string>): TestNode {

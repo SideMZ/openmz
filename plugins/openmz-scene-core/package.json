@@ -11,6 +11,9 @@
     "typecheck": "tsc --noEmit"
   },
   "license": "MIT",
+  "dependencies": {
+    "typebox": "catalog:"
+  },
   "devDependencies": {
     "@openmz/cli": "workspace:*",
     "@openmz/core": "workspace:*",

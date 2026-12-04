@@ -1,0 +1,81 @@
+import { Guard } from 'typebox/guard';
+import { Node } from './node';
+import type { NodeConstructor } from './node';
+import { Node2D } from './node-2d';
+import { bindNodeView, installNodeExtension } from './node-extension';
+import type { NodeExtension } from './node-extension';
+import { copyJson, readSceneData } from './scene-data';
+import type { JsonValue, SceneNodeData } from './scene-data';
+
+export class Game_SceneCore {
+  resourceDir: string;
+  readonly registry = new Map<string, NodeConstructor>();
+
+  constructor(resourceDir = '') {
+    this.resourceDir = resourceDir;
+    this.register(Node);
+    this.register(Node2D);
+  }
+
+  register(node: NodeConstructor): void {
+    this.registry.set(node.type, node);
+  }
+
+  extendNode<Host extends Node = Node, View extends object = object>(
+    type: string,
+    extension: NodeExtension<Host, View>,
+  ): void {
+    const target = this.registry.get(type);
+    if (!target) {
+      throw new TypeError(`Cannot extend unknown node type "${type}". Register it first.`);
+    }
+    installNodeExtension(target, extension);
+  }
+
+  bindNodeView<View extends object>(node: Node, view: View): () => void {
+    return bindNodeView(node, view);
+  }
+
+  #getType(type: string, id: string, path: string): NodeConstructor {
+    const ctor = this.registry.get(type);
+    if (!ctor) {
+      throw new TypeError(`${path}: unknown node type "${type}" for "${id}".`);
+    }
+    return ctor;
+  }
+
+  instantiate(data: unknown): Node {
+    return this.#restore(readSceneData(data), '$');
+  }
+
+  #restore(data: SceneNodeData, path: string): Node {
+    const ctor = this.#getType(data.type, data.id, path);
+    const node = new ctor(data.id);
+    for (const [key, value] of Object.entries(data.props)) {
+      if (!ctor.exports.includes(key)) {
+        throw new TypeError(`${path}.props.${key}: not exported by ${data.type} "${data.id}".`);
+      }
+      if (!Reflect.set(node, key, value)) {
+        throw new TypeError(`${path}.props.${key}: property is not writable.`);
+      }
+    }
+    for (const [i, child] of data.children.entries()) {
+      node.addChild(this.#restore(child, `${path}.children[${i}]`));
+    }
+    return node;
+  }
+
+  serialize(node: Node): SceneNodeData {
+    const { type, id } = node;
+    const ctor = this.#getType(type, id, id);
+    const props = Object.fromEntries<JsonValue>(
+      ctor.exports.map((key) => {
+        if (!Guard.HasPropertyKey(node, key)) {
+          throw new TypeError(`${id}.props.${key}: missing exported property.`);
+        }
+        return [key, copyJson(node[key], `${id}.props.${key}`)];
+      }),
+    );
+    return { type, id, props, children: node.children.map((child) => this.serialize(child)) };
+  }
+}
