@@ -2,6 +2,16 @@ import type { Game_SceneCore } from '../../src/core/scene';
 import type { Material2D } from '../../src/core/scene-data';
 import type { Surface } from './surface';
 
+export interface LitSpriteView {
+  normalTexture: string;
+}
+
+declare module '../../src/core/node-extension' {
+  interface SceneViewMap {
+    'lighting/2d': LitSpriteView;
+  }
+}
+
 const members = {
   get normalMap(): string {
     return this.material.textures.normal ?? '';
@@ -22,5 +32,15 @@ declare module './surface' {
 }
 
 export function installLighting(scene: Game_SceneCore): void {
-  scene.extendNode<Surface>('Surface', { members });
+  scene.extendNode<Surface>('Surface', {
+    members,
+    views: {
+      'lighting/2d'(node, view) {
+        view.normalTexture = node.normalMap;
+        return () => {
+          view.normalTexture = '';
+        };
+      },
+    },
+  });
 }

@@ -65,9 +65,11 @@ $gameScene.extendNode('Surface', {
       delete this.material.textures.normal;
     },
   },
-  bindView(node, view) {
-    litViews.set(view, node);
-    return () => litViews.delete(view);
+  views: {
+    'openmz-render/2d'(node, view) {
+      litViews.set(view, node);
+      return () => litViews.delete(view);
+    },
   },
 });
 
@@ -76,15 +78,21 @@ surface.normalMap = 'res://img/trees/oak.normal.png';
 
 1. **类型扩展**：`members` 接受 getter/setter 和方法。它们装在目标原型上，已有实例、新实例和子类都能使用；不会加入 `exports`。上例仍只保存 `material.textures.normal` 一份数据。不要用原型保存实例状态。
 2. **命名冲突**：不允许覆盖目标的原型成员（含继承成员）、静态 `exports` 声明的字段或 `Node` 的保留成员。注册时不执行 getter，也不构造探测实例；宿主未导出的实例自有字段会按 JavaScript 规则遮蔽同名原型成员。
-3. **视图绑定**：创建视图的插件调用 `const unbind = $gameScene.bindNodeView(node, view)`，在销毁该视图前调用 `unbind()`。每次绑定先调用基类钩子，再调用子类钩子；同一类型按注册顺序绑定，逆序清理。重建视图只需重新绑定，不必再次注册扩展。
+3. **多通道视图绑定**：视图绑定按非空字符串通道名（如 `'openmz-render/2d'`、`'openmz-debug/bounds'`）精确隔离。创建视图的插件调用 `const unbind = $gameScene.bindNodeView(node, channel, view)`，在销毁该视图前调用 `unbind()`。每次绑定只触发对应通道的钩子，先调用基类钩子，再调用子类钩子；同一类型按注册顺序绑定，逆序清理。重建视图只需重新绑定，不必再次注册扩展。
 
-`members` 和 `bindView` 都是可选项。核心不创建视图，也不会在节点进出树时隐式调用视图钩子。TypeScript 插件可用 `extendNode<Surface, ViewType>()` 标注成员中的 `this` 及绑定参数。
+`members` 和 `views` 都是可选项。核心不创建视图，也不会在节点进出树时隐式调用视图钩子。TypeScript 插件可通过增强 `SceneViewMap` 为通道声明视图类型，或用 `extendNode<Surface, { 'custom/view': ViewType }>()` 标注成员中的 `this` 及通道视图参数。
 
-### 让 TypeScript 识别扩展成员
+### 让 TypeScript 识别扩展成员与视图通道
 
-宿主只需从模块具名导出 [`Surface`](./tests/fixtures/surface.ts)，不用预先声明 `normalMap`。[`lighting.ts`](./tests/fixtures/lighting.ts) 用 `satisfies ThisType<{ material: Material2D }>` 描述实现所需的 `this`，再将推导出的成员合并到宿主。这里不依赖增强后的 `Surface`，避免循环推导：
+宿主只需从模块具名导出 [`Surface`](./tests/fixtures/surface.ts)，不用预先声明 `normalMap`。[`lighting.ts`](./tests/fixtures/lighting.ts) 用 `satisfies ThisType<{ material: Material2D }>` 描述实现所需的 `this`，再将推导出的成员合并到宿主；同时可通过增强 `SceneViewMap` 让 `views` 与 `bindNodeView()` 自动推导通道对应的视图类型。这里不依赖增强后的 `Surface`，避免循环推导：
 
 ```ts
+declare module './node-extension' {
+  interface SceneViewMap {
+    'lighting/2d': LitSpriteView;
+  }
+}
+
 type LightingMembers = typeof members;
 
 declare module './surface' {
@@ -92,7 +100,7 @@ declare module './surface' {
 }
 ```
 
-`declare module` 指向声明该类的模块。消费方的 TypeScript 工程纳入 Lighting 的类型后，原有和新建的 `Surface` 都有补全；这不会安装运行时成员，游戏里仍需按顺序加载插件并执行 `extendNode()`。
+`declare module` 指向声明对应类型或接口的模块。消费方的 TypeScript 工程纳入 Lighting 的类型后，原有和新建的 `Surface` 都有补全，`bindNodeView(surface, 'lighting/2d', view)` 也会校验 `view` 类型；这不会安装运行时成员，游戏里仍需按顺序加载插件并执行 `extendNode()`。
 
 ## 生命周期
 
