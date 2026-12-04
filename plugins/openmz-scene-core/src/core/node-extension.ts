@@ -33,6 +33,7 @@ export interface NodeExtension<Host extends Node = Node, Views = SceneViewMap> {
 type ViewHook = AnyNodeViewBinder<Node>;
 // Both members and hooks belong to the class, not a node or a particular view.
 const viewHooks = new WeakMap<object, Map<string, Array<ViewHook>>>();
+const extensionMembers = new WeakMap<object, Set<PropertyKey>>();
 const instanceMembers = new Set<string>(['id', 'type', 'onEnterTree', 'onReady', 'onExitTree'] satisfies Array<
   keyof Node
 >);
@@ -47,17 +48,72 @@ function isViewHook(value: unknown): value is ViewHook {
   return typeof value === 'function';
 }
 
+export function validateNodeRegistration(node: NodeConstructor): void {
+  const chain: Array<object> = [];
+  for (let proto: unknown = node.prototype; Guard.IsObject(proto); proto = Object.getPrototypeOf(proto)) {
+    chain.push(proto);
+  }
+
+  const installedOnChain = new Set<PropertyKey>();
+  for (const proto of chain) {
+    const installed = extensionMembers.get(proto);
+    if (installed) {
+      for (const key of installed) {
+        installedOnChain.add(key);
+      }
+    }
+  }
+
+  for (const key of node.exports) {
+    if (instanceMembers.has(key)) {
+      throw new TypeError(`Cannot register ${node.type}: exported field "${key}" conflicts with reserved Node member.`);
+    }
+    if (installedOnChain.has(key)) {
+      throw new TypeError(
+        `Cannot register ${node.type}: exported field "${key}" conflicts with an installed extension.`,
+      );
+    }
+  }
+
+  const ancestorExtensions = new Set<PropertyKey>();
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const proto = chain[i];
+    for (const key of ancestorExtensions) {
+      if (Object.hasOwn(proto, key)) {
+        throw new TypeError(
+          `Cannot register ${node.type}: member "${String(key)}" conflicts with an installed ancestor extension.`,
+        );
+      }
+    }
+    const installed = extensionMembers.get(proto);
+    if (installed) {
+      for (const key of installed) {
+        ancestorExtensions.add(key);
+      }
+    }
+  }
+}
+
 export function installNodeExtension<Host extends Node, Views = SceneViewMap>(
   target: NodeConstructor,
   { members, views }: NodeExtension<Host, Views>,
+  subclasses: ReadonlyArray<NodeConstructor> = [],
 ): void {
   const descriptors: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(members ?? {});
-  for (const key of Reflect.ownKeys(descriptors)) {
+  const memberKeys = Reflect.ownKeys(descriptors);
+  for (const key of memberKeys) {
     if (
       key in target.prototype ||
       (typeof key === 'string' && (instanceMembers.has(key) || target.exports.includes(key)))
     ) {
       throw new TypeError(`Cannot extend ${target.type}: member "${String(key)}" already exists.`);
+    }
+    for (const subclass of subclasses) {
+      if (key in subclass.prototype || (typeof key === 'string' && subclass.exports.includes(key))) {
+        throw new TypeError(
+          `Cannot extend ${target.type}: member "${String(key)}" conflicts with subclass ${subclass.type}.`,
+        );
+      }
     }
     const descriptor = descriptors[key];
     if ('value' in descriptor && typeof descriptor.value !== 'function') {
@@ -92,6 +148,16 @@ export function installNodeExtension<Host extends Node, Views = SceneViewMap>(
   }
 
   Object.defineProperties(target.prototype, descriptors);
+  if (memberKeys.length) {
+    let installed = extensionMembers.get(target.prototype);
+    if (!installed) {
+      installed = new Set();
+      extensionMembers.set(target.prototype, installed);
+    }
+    for (const key of memberKeys) {
+      installed.add(key);
+    }
+  }
   if (pendingViews.length) {
     let channels = viewHooks.get(target.prototype);
     if (!channels) {

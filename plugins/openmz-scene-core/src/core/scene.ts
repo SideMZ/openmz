@@ -2,10 +2,23 @@ import { Guard } from 'typebox/guard';
 import { Node } from './node';
 import type { NodeConstructor } from './node';
 import { Node2D } from './node-2d';
-import { bindNodeView, installNodeExtension } from './node-extension';
+import { bindNodeView, installNodeExtension, validateNodeRegistration } from './node-extension';
 import type { NodeExtension, SceneView, SceneViewMap } from './node-extension';
 import { copyJson, readSceneData } from './scene-data';
 import type { JsonValue, SceneNodeData } from './scene-data';
+
+function isSubclassOf(ctor: NodeConstructor, base: NodeConstructor): boolean {
+  for (
+    let proto: unknown = Object.getPrototypeOf(ctor.prototype);
+    Guard.IsObject(proto);
+    proto = Object.getPrototypeOf(proto)
+  ) {
+    if (Object.is(proto, base.prototype)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export class Game_SceneCore {
   resourceDir: string;
@@ -18,6 +31,7 @@ export class Game_SceneCore {
   }
 
   register(node: NodeConstructor): void {
+    validateNodeRegistration(node);
     this.registry.set(node.type, node);
   }
 
@@ -29,7 +43,8 @@ export class Game_SceneCore {
     if (!target) {
       throw new TypeError(`Cannot extend unknown node type "${type}". Register it first.`);
     }
-    installNodeExtension(target, extension);
+    const subclasses = [...this.registry.values()].filter((ctor) => isSubclassOf(ctor, target));
+    installNodeExtension(target, extension, subclasses);
   }
 
   bindNodeView<Channel extends string>(node: Node, channel: Channel, view: SceneView<Channel>): () => void {
