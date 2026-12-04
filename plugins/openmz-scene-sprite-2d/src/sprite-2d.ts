@@ -1,6 +1,6 @@
 import { createSignal, Node2D } from '@openmz/plugin-scene-core';
 
-export interface Sprite2DFrame {
+export interface Sprite2DRegion {
   readonly x: number;
   readonly y: number;
   readonly width: number;
@@ -9,12 +9,16 @@ export interface Sprite2DFrame {
 
 interface Appearance {
   picture: string;
+  atlas: string;
   visible: boolean;
   opacity: number;
   scaleX: number;
   scaleY: number;
   rotation: number;
-  frame: Sprite2DFrame | null;
+  columns: number;
+  rows: number;
+  frame: number | string;
+  region: Sprite2DRegion | null;
 }
 
 function finite(value: number, name: string): number {
@@ -24,27 +28,42 @@ function finite(value: number, name: string): number {
   return value;
 }
 
+function integer(value: number, name: string, minimum: number): number {
+  if (!Number.isSafeInteger(value) || value < minimum) {
+    throw new RangeError(`Sprite2D.${name} must be an integer of at least ${minimum}.`);
+  }
+  return value;
+}
+
 export class Sprite2D extends Node2D {
   static override readonly type = 'Sprite2D';
   static override readonly exports = [
     ...super.exports,
     'picture',
+    'atlas',
     'visible',
     'opacity',
     'scaleX',
     'scaleY',
     'rotation',
+    'columns',
+    'rows',
     'frame',
+    'region',
   ];
 
   readonly #appearance: Appearance = {
     picture: '',
+    atlas: '',
     visible: true,
     opacity: 255,
     scaleX: 1,
     scaleY: 1,
     rotation: 0,
-    frame: null,
+    columns: 1,
+    rows: 1,
+    frame: 0,
+    region: null,
   };
   readonly #changed = createSignal<[property: keyof Appearance]>();
   readonly appearanceChanged = Object.freeze({ connect: this.#changed.connect });
@@ -65,6 +84,17 @@ export class Sprite2D extends Node2D {
       throw new TypeError('Sprite2D.picture must be a string.');
     }
     this.#set('picture', value);
+  }
+
+  get atlas(): string {
+    return this.#appearance.atlas;
+  }
+
+  set atlas(value: string) {
+    if (typeof value !== 'string') {
+      throw new TypeError('Sprite2D.atlas must be a string.');
+    }
+    this.#set('atlas', value);
   }
 
   get visible(): boolean {
@@ -113,22 +143,50 @@ export class Sprite2D extends Node2D {
     this.#set('rotation', finite(value, 'rotation'));
   }
 
-  get frame(): Sprite2DFrame | null {
+  get columns(): number {
+    return this.#appearance.columns;
+  }
+
+  set columns(value: number) {
+    this.#set('columns', integer(value, 'columns', 1));
+  }
+
+  get rows(): number {
+    return this.#appearance.rows;
+  }
+
+  set rows(value: number) {
+    this.#set('rows', integer(value, 'rows', 1));
+  }
+
+  get frame(): number | string {
     return this.#appearance.frame;
   }
 
-  set frame(value: Sprite2DFrame | null) {
+  set frame(value: number | string) {
+    this.#set('frame', typeof value === 'string' ? value : integer(value, 'frame', 0));
+  }
+
+  get frameCount(): number {
+    return this.columns * this.rows;
+  }
+
+  get region(): Sprite2DRegion | null {
+    return this.#appearance.region;
+  }
+
+  set region(value: Sprite2DRegion | null) {
     if (value === null) {
-      this.#set('frame', null);
+      this.#set('region', null);
       return;
     }
     if (typeof value !== 'object') {
-      throw new TypeError('Sprite2D.frame must be a pixel rectangle or null.');
+      throw new TypeError('Sprite2D.region must be a pixel rectangle or null.');
     }
     const { x, y, width, height } = value;
-    if (![x, y, width, height].every(Number.isInteger) || x < 0 || y < 0 || width <= 0 || height <= 0) {
-      throw new RangeError('Sprite2D.frame requires non-negative integer x/y and positive integer width/height.');
+    if (![x, y, width, height].every(Number.isSafeInteger) || x < 0 || y < 0 || width <= 0 || height <= 0) {
+      throw new RangeError('Sprite2D.region requires non-negative integer x/y and positive integer width/height.');
     }
-    this.#set('frame', Object.freeze({ x, y, width, height }));
+    this.#set('region', Object.freeze({ x, y, width, height }));
   }
 }
