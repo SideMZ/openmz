@@ -8,18 +8,18 @@ definePlugin({
 
 const { resourceDir: _resourceDir } = defineParameters({
   resourceDir: MZAnnotationType.String({
-    default: "",
+    default: '',
     text: {
-      default: "Resource directory",
-      zh: "资源目录"
+      default: 'Resource directory',
+      zh: '资源目录',
     },
     desc: {
-      default: "The directory where the resources are located. Used for resolving res:// resource paths. Defaults to the project root directory.",
-      zh: "资源所在的目录。用于 res:// 资源路径的解析。默认为项目根目录。"
-    }
+      default:
+        'The directory where the resources are located. Used for resolving res:// resource paths. Defaults to the project root directory.',
+      zh: '资源所在的目录。用于 res:// 资源路径的解析。默认为项目根目录。',
+    },
   }),
-})
-
+});
 
 export class Game_SceneCore {
   resourceDir: string = _resourceDir;
@@ -31,7 +31,7 @@ export class Game_SceneCore {
 }
 
 export * from './core/node';
-export * from './core/singal';
+export * from './core/signal';
 
 globalThis.$gameScene = new Game_SceneCore();
 

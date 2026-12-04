@@ -80,7 +80,7 @@ See the [Development & Release Guide](./docs/development_en.md) for package-scop
 ├── plugins/              # Standalone plugin packages (built outputs published to the plugins branch)
 │   ├── openmz-updater/   # Updater plugin package (emits dist/OpenMzUpdater.js)
 │   ├── openmz-pixi-3d/   # PixiJS 3D global plugin package (emits dist/OpenMzPixi3D.js)
-│   └── openmz-scene-core/ # Scene core plugin scaffold (emits dist/OpenMzSceneCore.js)
+│   └── openmz-scene-core/ # Scene node tree and lifecycle (emits dist/OpenMzSceneCore.js)
 └── vendor/js/            # Vanilla RPG Maker MZ reference and default libs (read-only)
 ```
 
