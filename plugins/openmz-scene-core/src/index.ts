@@ -1,5 +1,7 @@
 import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
-import { Game_SceneCore } from './core/scene';
+import { Game_SceneCore } from './api';
+
+export * from './api';
 
 definePlugin({
   default: { plugindesc: 'Scene core for OpenMZ.', author: 'OpenMZ' },
@@ -21,16 +23,4 @@ const { resourceDir } = defineParameters({
   }),
 });
 
-export { Game_SceneCore };
-export * from './core/node';
-export { Node2D } from './core/node-2d';
-export type { NodeExtension, NodeViewBinder, NodeViewBindings, SceneView, SceneViewMap } from './core/node-extension';
-export { material2DSchema, sceneNodeDataSchema } from './core/scene-data';
-export type { JsonObject, JsonValue, Material2D, SceneNodeData } from './core/scene-data';
-export * from './core/signal';
-
 globalThis.$gameScene = new Game_SceneCore(resourceDir);
-
-declare global {
-  var $gameScene: Game_SceneCore;
-}

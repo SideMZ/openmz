@@ -172,12 +172,8 @@ export function installNodeExtension<Host extends Node, Views = SceneViewMap>(
   }
 }
 
-export function bindNodeView<Channel extends string>(node: Node, channel: Channel, view: SceneView<Channel>): Unbind {
+function collectViewHooks(node: Node, channel: string): Array<ViewHook> {
   assertChannel(channel, 'Cannot bind node view');
-  if (!Guard.IsObject(view)) {
-    throw new TypeError(`Cannot bind node view for channel "${channel}": expected a view object.`);
-  }
-
   const hooks: Array<ViewHook> = [];
   for (let proto: unknown = Object.getPrototypeOf(node); Guard.IsObject(proto); proto = Object.getPrototypeOf(proto)) {
     const own = viewHooks.get(proto)?.get(channel);
@@ -186,6 +182,26 @@ export function bindNodeView<Channel extends string>(node: Node, channel: Channe
     }
   }
 
+  return hooks;
+}
+
+/** Resolve installed hooks before allocating a view. Each binding owns its cleanup functions. */
+export function resolveNodeView<Channel extends string>(
+  node: Node,
+  channel: Channel,
+): ((view: SceneView<Channel>) => Unbind) | undefined {
+  const hooks = collectViewHooks(node, channel);
+  return hooks.length ? (view) => bindViewHooks(node, channel, view, hooks) : undefined;
+}
+
+export function bindNodeView<Channel extends string>(node: Node, channel: Channel, view: SceneView<Channel>): Unbind {
+  return bindViewHooks(node, channel, view, collectViewHooks(node, channel));
+}
+
+function bindViewHooks(node: Node, channel: string, view: unknown, hooks: ReadonlyArray<ViewHook>): Unbind {
+  if (!Guard.IsObject(view)) {
+    throw new TypeError(`Cannot bind node view for channel "${channel}": expected a view object.`);
+  }
   const cleanups: Array<Unbind> = [];
   function unbind(): void {
     const errors: Array<unknown> = [];

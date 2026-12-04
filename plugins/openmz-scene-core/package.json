@@ -4,6 +4,7 @@
   "description": "Scene core plugin for OpenMZ.",
   "private": true,
   "type": "module",
+  "exports": "./src/api.ts",
   "scripts": {
     "build": "openmz build",
     "test": "vitest run",
