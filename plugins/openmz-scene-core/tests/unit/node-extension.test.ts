@@ -213,4 +213,84 @@ describe('third-party node extensions', () => {
     expect(() => unbind()).toThrow(AggregateError);
     expect(cleaned).toHaveBeenCalledOnce();
   });
+
+  it('rejects conflicts between base extensions and registered subclasses in either order', () => {
+    class Surface extends Node2D {
+      static override readonly type: string = 'Surface';
+    }
+    class Tree extends Surface {
+      static override readonly type = 'Tree';
+      static override readonly exports = [...super.exports, 'foliage'];
+      foliage = 'dense';
+      sway() {}
+    }
+
+    const scene = new Game_SceneCore();
+    scene.register(Surface);
+    scene.register(Tree);
+    scene.extendNode('Tree', { members: { rustle() {} } });
+
+    const hook = vi.fn();
+    for (const key of ['foliage', 'sway', 'rustle']) {
+      expect(() =>
+        scene.extendNode('Surface', { members: { fresh() {}, [key]() {} }, views: { 'render/2d': hook } }),
+      ).toThrow(/conflicts with subclass Tree/);
+    }
+    expect('fresh' in new Surface('oak')).toBe(false);
+    scene.bindNodeView(new Surface('oak'), 'render/2d', {})();
+    expect(hook).not.toHaveBeenCalled();
+
+    scene.extendNode('Surface', {
+      members: {
+        get glow(): number {
+          return 1;
+        },
+        highlight() {},
+      },
+    });
+
+    class ConflictingExport extends Surface {
+      static override readonly type = 'ConflictingExport';
+      static override readonly exports = [...super.exports, 'glow'];
+      glow = 0;
+    }
+    class ConflictingMethod extends Surface {
+      static override readonly type = 'ConflictingMethod';
+      highlight() {}
+    }
+    class Intermediate extends Surface {
+      highlight() {}
+    }
+    class ConflictingGrandchild extends Intermediate {
+      static override readonly type = 'ConflictingGrandchild';
+    }
+    class ReservedExport extends Node2D {
+      static override readonly type = 'ReservedExport';
+      static override readonly exports = [...super.exports, 'id'];
+    }
+    class ValidTree extends Surface {
+      static override readonly type = 'ValidTree';
+      static override readonly exports = [...super.exports, 'canopy'];
+      #canopy = 2;
+      get canopy(): number {
+        return this.#canopy;
+      }
+      set canopy(value: number) {
+        this.#canopy = value;
+      }
+    }
+
+    expect(() => scene.register(ConflictingExport)).toThrow(/exported field "glow" conflicts/);
+    expect(() => scene.register(ConflictingMethod)).toThrow(/member "highlight" conflicts/);
+    expect(() => scene.register(ConflictingGrandchild)).toThrow(/member "highlight" conflicts/);
+    expect(() => scene.register(ReservedExport)).toThrow(/reserved Node member/);
+    expect(scene.registry.has('ConflictingExport')).toBe(false);
+    expect(scene.registry.has('ConflictingMethod')).toBe(false);
+    expect(scene.registry.has('ConflictingGrandchild')).toBe(false);
+    expect(scene.registry.has('ReservedExport')).toBe(false);
+
+    scene.register(ValidTree);
+    expect(scene.registry.get('ValidTree')).toBe(ValidTree);
+    expect(scene.serialize(new ValidTree('pine')).props).toEqual({ x: 0, y: 0, canopy: 2 });
+  });
 });
