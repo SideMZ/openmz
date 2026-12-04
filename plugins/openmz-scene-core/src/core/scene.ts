@@ -3,7 +3,7 @@ import { Node } from './node';
 import type { NodeConstructor } from './node';
 import { Node2D } from './node-2d';
 import { bindNodeView, installNodeExtension } from './node-extension';
-import type { NodeExtension } from './node-extension';
+import type { NodeExtension, SceneView, SceneViewMap } from './node-extension';
 import { copyJson, readSceneData } from './scene-data';
 import type { JsonValue, SceneNodeData } from './scene-data';
 
@@ -21,9 +21,9 @@ export class Game_SceneCore {
     this.registry.set(node.type, node);
   }
 
-  extendNode<Host extends Node = Node, View extends object = object>(
+  extendNode<Host extends Node = Node, Views = SceneViewMap>(
     type: string,
-    extension: NodeExtension<Host, View>,
+    extension: NodeExtension<Host, Views>,
   ): void {
     const target = this.registry.get(type);
     if (!target) {
@@ -32,8 +32,8 @@ export class Game_SceneCore {
     installNodeExtension(target, extension);
   }
 
-  bindNodeView<View extends object>(node: Node, view: View): () => void {
-    return bindNodeView(node, view);
+  bindNodeView<Channel extends string>(node: Node, channel: Channel, view: SceneView<Channel>): () => void {
+    return bindNodeView(node, channel, view);
   }
 
   #getType(type: string, id: string, path: string): NodeConstructor {

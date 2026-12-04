@@ -4,10 +4,11 @@ import { Node2D } from '../../src/core/node-2d';
 import { Game_SceneCore } from '../../src/core/scene';
 import type { Material2D } from '../../src/core/scene-data';
 import { installLighting } from '../fixtures/lighting';
+import type { LitSpriteView } from '../fixtures/lighting';
 import { Surface as PluginSurface } from '../fixtures/surface';
 
 describe('third-party node extensions', () => {
-  it('adds per-node accessors and methods without changing the type or JSON format', () => {
+  it('adds per-node accessors, methods and typed view channels without changing the type or JSON format', () => {
     const scene = new Game_SceneCore();
     scene.register(PluginSurface);
     const oak = new PluginSurface('oak');
@@ -19,6 +20,13 @@ describe('third-party node extensions', () => {
     oak.normalMap = 'res://oak.normal.png';
     expect(oak.material.textures.normal).toBe(oak.normalMap);
     expect(new PluginSurface('birch').normalMap).toBe('');
+    const view: LitSpriteView = { normalTexture: '' };
+    expectTypeOf<Parameters<typeof scene.bindNodeView<'lighting/2d'>>[2]>().toEqualTypeOf<LitSpriteView>();
+    const unbind = scene.bindNodeView(oak, 'lighting/2d', view);
+    expect(view.normalTexture).toBe('res://oak.normal.png');
+    unbind();
+    expect(view.normalTexture).toBe('');
+
     const data = scene.serialize(oak);
     expect(data.type).toBe('Surface');
     expect(data.props).toEqual({ x: 0, y: 0, material: { textures: { normal: oak.normalMap } } });
@@ -30,7 +38,7 @@ describe('third-party node extensions', () => {
     expect(oak.normalMap).toBe('res://oak.normal.png');
   });
 
-  it('binds each new view in base-to-derived order and releases it independently in reverse order', () => {
+  it('isolates view channels while keeping base-to-derived binding and reverse release order', () => {
     class Surface extends Node {
       static override readonly type: string = 'Surface';
     }
@@ -46,36 +54,59 @@ describe('third-party node extensions', () => {
       ['Surface', 'light'],
       ['Surface', 'outline'],
     ]) {
-      scene.extendNode<Surface, { id: string }>(type, {
-        bindView(node, view) {
-          const key = `${node.id}/${view.id}/${plugin}`;
-          log.push(`+${key}`);
-          return () => log.push(`-${key}`);
+      scene.extendNode<Surface, { 'render/2d': { id: string } }>(type, {
+        views: {
+          'render/2d'(node, view) {
+            expectTypeOf(view).toEqualTypeOf<{ id: string }>();
+            const key = `${node.id}/${view.id}/${plugin}`;
+            log.push(`+${key}`);
+            return () => log.push(`-${key}`);
+          },
         },
       });
     }
+    scene.extendNode<Surface>('Surface', {
+      views: {
+        'debug/bounds'(node, view: { tag: string }) {
+          log.push(`+debug:${node.id}/${view.tag}`);
+          return () => log.push(`-debug:${node.id}/${view.tag}`);
+        },
+      },
+    });
+
     const tree = new Tree('oak');
     tree.activateTree();
-    scene.bindNodeView(new Node('other'), {})();
+    scene.bindNodeView(new Node('other'), 'render/2d', {})();
+    scene.bindNodeView(tree, 'unknown/channel', {})();
     expect(log).toEqual([]);
-    const release = scene.bindNodeView(tree, { id: 'first' });
-    release();
-    release();
-    const releaseNext = scene.bindNodeView(tree, { id: 'next' });
+
+    const releaseRender = scene.bindNodeView(tree, 'render/2d', { id: 'first' });
+    const releaseDebug = scene.bindNodeView(tree, 'debug/bounds', { tag: 'box' });
+    releaseRender();
+    releaseRender();
+    releaseDebug();
+    const releaseNext = scene.bindNodeView(tree, 'render/2d', { id: 'next' });
     releaseNext();
-    expect(log).toEqual(
-      ['first', 'next'].flatMap((id) => [
-        `+oak/${id}/light`,
-        `+oak/${id}/outline`,
-        `+oak/${id}/wind`,
-        `-oak/${id}/wind`,
-        `-oak/${id}/outline`,
-        `-oak/${id}/light`,
-      ]),
-    );
+
+    expect(log).toEqual([
+      '+oak/first/light',
+      '+oak/first/outline',
+      '+oak/first/wind',
+      '+debug:oak/box',
+      '-oak/first/wind',
+      '-oak/first/outline',
+      '-oak/first/light',
+      '-debug:oak/box',
+      '+oak/next/light',
+      '+oak/next/outline',
+      '+oak/next/wind',
+      '-oak/next/wind',
+      '-oak/next/outline',
+      '-oak/next/light',
+    ]);
   });
 
-  it('rejects unknown targets, shared data fields and member conflicts without partial installation', () => {
+  it('rejects invalid channels, view binders and member conflicts without partial installation', () => {
     class Surface extends Node2D {
       static override readonly type = 'Surface';
       static override readonly exports = [...super.exports, 'material'];
@@ -87,31 +118,99 @@ describe('third-party node extensions', () => {
     scene.extendNode('Surface', { members: { drawNormal() {} } });
     const hook = vi.fn();
     for (const key of ['x', 'id', 'onReady', 'material', 'drawNormal']) {
-      expect(() => scene.extendNode('Surface', { members: { fresh() {}, [key]() {} }, bindView: hook })).toThrow(
-        /already exists/,
-      );
+      expect(() =>
+        scene.extendNode('Surface', { members: { fresh() {}, [key]() {} }, views: { 'render/2d': hook } }),
+      ).toThrow(/already exists/);
     }
     expect(() => scene.extendNode('Surface', { members: { config: {} } })).toThrow(/accessor or method/);
+
+    const getterCalled = vi.fn();
+    const getterViews = Object.defineProperty({}, 'render/2d', {
+      get() {
+        getterCalled();
+        return hook;
+      },
+      enumerable: true,
+    });
+    expect(() => scene.extendNode('Surface', { members: { fresh() {} }, views: getterViews })).toThrow(
+      /view binder function/,
+    );
+    expect(getterCalled).not.toHaveBeenCalled();
+
+    for (const invalidViews of [
+      { '': hook },
+      { '   ': hook },
+      { [Symbol('ch')]: hook },
+      { 'render/2d': hook, 'bad/view': 123 },
+      'not-an-object',
+      [],
+    ]) {
+      expect(() =>
+        // @ts-expect-error -- Verify runtime rejection for invalid JS plugin inputs.
+        scene.extendNode('Surface', { members: { fresh() {} }, views: invalidViews }),
+      ).toThrow(TypeError);
+    }
+
     const node = new Surface('oak');
     expect('fresh' in node).toBe(false);
-    scene.bindNodeView(node, {})();
+    scene.bindNodeView(node, 'render/2d', {})();
     expect(hook).not.toHaveBeenCalled();
+
+    expect(() => scene.bindNodeView(node, '', {})).toThrow(/non-empty string/);
+    expect(() => scene.bindNodeView(node, '   ', {})).toThrow(/non-empty string/);
+    // @ts-expect-error -- Verify runtime rejection when JS plugins pass a non-object view.
+    expect(() => scene.bindNodeView(node, 'render/2d', null)).toThrow(/view object/);
+    // @ts-expect-error -- Verify runtime rejection when JS plugins omit the view argument.
+    expect(() => scene.bindNodeView(node, 'render/2d', undefined)).toThrow(/view object/);
   });
 
-  it('releases earlier bindings when a later plugin fails to bind', () => {
+  it('releases earlier bindings on bind failure and aggregates cleanup errors on unbind', () => {
     class Surface extends Node {
       static override readonly type = 'Surface';
     }
     const scene = new Game_SceneCore();
     scene.register(Surface);
     const cleanup = vi.fn();
-    scene.extendNode('Surface', { bindView: () => cleanup });
+    const otherChannelHook = vi.fn();
     scene.extendNode('Surface', {
-      bindView() {
-        throw new Error('test bind failed');
+      views: {
+        'render/2d': () => cleanup,
+        'other/channel': otherChannelHook,
       },
     });
-    expect(() => scene.bindNodeView(new Surface('oak'), {})).toThrow('test bind failed');
+    scene.extendNode('Surface', {
+      views: {
+        'render/2d'() {
+          throw new Error('test bind failed');
+        },
+      },
+    });
+    expect(() => scene.bindNodeView(new Surface('oak'), 'render/2d', {})).toThrow('test bind failed');
     expect(cleanup).toHaveBeenCalledOnce();
+    expect(otherChannelHook).not.toHaveBeenCalled();
+
+    class Fragile extends Node {
+      static override readonly type = 'Fragile';
+    }
+    scene.register(Fragile);
+    const cleaned = vi.fn();
+    scene.extendNode('Fragile', {
+      views: {
+        'render/2d': () => () => {
+          cleaned();
+          throw new Error('first cleanup failed');
+        },
+      },
+    });
+    scene.extendNode('Fragile', {
+      views: {
+        'render/2d': () => () => {
+          throw new Error('second cleanup failed');
+        },
+      },
+    });
+    const unbind = scene.bindNodeView(new Fragile('f'), 'render/2d', {});
+    expect(() => unbind()).toThrow(AggregateError);
+    expect(cleaned).toHaveBeenCalledOnce();
   });
 });
