@@ -1,6 +1,6 @@
 # OpenMzSceneCore
 
-在插件管理器中，将 `OpenMzSceneCore` 排在依赖它的插件之前。通过 `OpenMz.SceneCore` 定义节点，通过 `$gameScene` 注册类型、导入导出场景数据、解析 `res://` 资源和绑定视图通道。
+在插件管理器中，将 `OpenMzSceneCore` 排在依赖它的插件之前。通过 `OpenMz.SceneCore` 定义节点，通过 `$gameScene` 注册类型、导入导出场景数据和绑定视图通道。全局 `ResourceManager` 负责解析和加载 `res://` 资源。
 
 ## 离线场景树
 
@@ -29,12 +29,14 @@ restored.deactivateTree();
 
 ## `res://` 资源路径与统一加载层
 
-插件参数 `resourceDir` 指定 `res://` 的基准目录（默认工程根目录）。资源通过 `ResourceManager` 加载。
+插件参数 `resourceDir` 指定 `res://` 的基准目录，默认是工程根目录。运行时可读写 `ResourceManager.resourceDir`。所有 `load` 方法都返回 Promise。
 
-- `ResourceManager.resolve('res://img/trees/oak.png')` 按 `resourceDir` 解析路径，拒绝 `..` 路径穿越。
-- `ResourceManager.loadText(uri)` 和 `ResourceManager.loadBinary(uri)` 使用 `fetch()`，分别返回 UTF-8 文本和 `ArrayBuffer`。
-- 收到 HTTP 404 或本地 `file:` 的 `fetch()` 请求被拒绝 时，`ResourceManager.loadJson(uri)` 抛出 `ResourceNotFoundError`，`ResourceManager.loadOptionalJson(uri)` 返回 `undefined`。本地运行需要宿主允许 `fetch()` 访问 `file:` 资源。文件缺失和访问受限都会导致请求被拒绝。
-- `ResourceManager.loadTexture(uri)` 和 `ResourceManager.loadAtlas(uri)` 默认使用 `PIXI.Assets.load()`。开启 MZ 图片加密后，插件读取并解密 `.png_`，构建并缓存 PixiJS 纹理和图集。
+- `ResourceManager.normalizeDir(dir)` 规范化基准目录。`ResourceManager.resolve(uri)` 按当前基准目录解析路径，拒绝 `..` 路径穿越。传入第二个参数可为本次解析指定目录。
+- `ResourceManager.loadText(uri)` 和 `ResourceManager.loadBinary(uri)` 使用 `fetch()`，分别读取 UTF-8 文本和 `ArrayBuffer`。
+- `ResourceManager.loadJson(uri)` 读取并解析 JSON。资源缺失时抛出 `ResourceNotFoundError`，可用 `ResourceManager.isNotFoundError(error)` 判断。`ResourceManager.loadOptionalJson(uri)` 在资源缺失时返回 `undefined`，其他错误（如 JSON 语法错误）仍会抛出。
+- `ResourceManager.loadTexture(uri)` 和 `ResourceManager.loadAtlas(uri)` 默认通过 `PIXI.Assets.load()` 加载，分别得到 `PIXI.Texture` 和 `PIXI.Spritesheet`。开启 MZ 图片加密后，图片路径仍写 `.png`，插件自动读取并解密 `.png_`。`ResourceManager.clear()` 清空插件缓存的加密纹理和图集。
+
+HTTP 404 和本地 `file:` 环境下被拒绝的 `fetch()` 请求都按资源缺失处理。本地宿主限制文件访问时，`loadOptionalJson()` 也会返回 `undefined`。
 
 ## 自定义节点和材质数据
 
