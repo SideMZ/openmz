@@ -1,3 +1,4 @@
+import { defineNode } from './define-node';
 import type { NodeExports } from './props';
 import { createSignal } from './signal';
 
@@ -63,6 +64,7 @@ function publishChange(change: TreeChange): void {
 }
 
 export class Node {
+  static readonly make = defineNode;
   static readonly type: string = 'Node';
   static readonly exports: Readonly<Record<never, never>> = Object.freeze({});
   readonly type: string;

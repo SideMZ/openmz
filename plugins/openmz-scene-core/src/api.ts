@@ -2,7 +2,6 @@ import { Type } from 'typebox';
 import type { ResourceManager as SceneResourceManager } from './resource/resource-manager';
 import { Game_SceneCore } from './scene/scene';
 
-export { defineNode } from './nodes/define-node';
 export type {
   DefinedNodeConstructor,
   DefinedNodeExports,

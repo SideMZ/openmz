@@ -1,4 +1,4 @@
-import { defineNode, Node2D, Prop, Type } from '@openmz/plugin-scene-core';
+import { Node, Node2D, Prop, Type } from '@openmz/plugin-scene-core';
 
 export interface Sprite2DRegion {
   readonly x: number;
@@ -19,7 +19,7 @@ export const sprite2DRegionSchema = Prop.object(
   },
 );
 
-export class Sprite2D extends defineNode({
+export class Sprite2D extends Node.make({
   type: 'Sprite2D',
   extends: Node2D,
   exports: {

@@ -1,9 +1,9 @@
-import { defineNode } from '../../src/nodes/define-node';
+import { Node } from '../../src/nodes/node';
 import { Node2D } from '../../src/nodes/node-2d';
 import { Prop } from '../../src/nodes/props';
 import { material2DSchema } from '../../src/scene/schema';
 
-export class Surface extends defineNode({
+export class Surface extends Node.make({
   type: 'Surface',
   extends: Node2D,
   exports: {

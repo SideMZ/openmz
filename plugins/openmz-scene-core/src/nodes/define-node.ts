@@ -57,7 +57,7 @@ export function defineNode<
 >(options: DefineNodeOptions<Base, Own>): DefinedNodeConstructor<Base, Own>;
 export function defineNode(options: DefineNodeOptions): NodeConstructor {
   if (!Guard.IsString(options.type) || options.type.trim().length === 0) {
-    throw new TypeError('defineNode requires a non-empty string type.');
+    throw new TypeError('Node.make requires a non-empty string type.');
   }
 
   const BaseClass: NodeConstructor = options.extends ?? Node;
