@@ -37,6 +37,12 @@ export function installSceneMap2D(scenePathTemplate = defaultScenePathTemplate):
     });
   };
 
+  Spriteset_Map.prototype.getSceneNodeSprite = function (node) {
+    return this._mapScene2D?.renderer.getNodeSprite(node);
+  };
+  Spriteset_Map.prototype.pickSceneNode = function (x, y) {
+    return this._mapScene2D?.renderer.pickNode(x, y);
+  };
   Spriteset_Map.prototype.attachMapScene = function (mapId) {
     this._mapScene2D?.renderer.unmount();
     const renderer = new MapRenderer($gameScene, this._tilemap, this._baseSprite, $gameMap);

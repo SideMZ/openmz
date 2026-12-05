@@ -16,8 +16,11 @@ declare module '@openmz/plugin-scene-core' {
 class Sprite_MapNode extends Sprite {
   #unbind?: () => void;
 
-  constructor() {
+  readonly node: Node2D;
+
+  constructor(node: Node2D) {
     super();
+    this.node = node;
     this.anchor.set(0.5, 1);
     this.z = 3;
   }
@@ -111,6 +114,27 @@ export class MapRenderer {
     }
   }
 
+  getNodeSprite(node: Node2D): Sprite | undefined {
+    return this.#bindings.get(node)?.sprite;
+  }
+
+  pickNode(x: number, y: number): Node2D | undefined {
+    const children = this.#tilemap.children;
+    for (let i = children.length - 1; i >= 0; i--) {
+      const sprite = children[i];
+      if (
+        // oxlint-disable-next-line @nkzw/no-instanceof -- Only renderer-owned sprites represent scene nodes.
+        sprite instanceof Sprite_MapNode &&
+        sprite.visible &&
+        sprite.alpha > 0 &&
+        sprite.getBounds().rectangle.contains(x, y)
+      ) {
+        return sprite.node;
+      }
+    }
+    return undefined;
+  }
+
   #invalidate = (): void => {
     this.#treeChanged = true;
   };
@@ -178,7 +202,7 @@ export class MapRenderer {
     if (!bindView) {
       return binding;
     }
-    const sprite = new Sprite_MapNode();
+    const sprite = new Sprite_MapNode(node);
     binding.sprite = sprite;
     this.#project(node.worldX, node.worldY, sprite, this.#map.tileWidth(), this.#map.tileHeight());
     sprite.visible = node.worldVisible;
