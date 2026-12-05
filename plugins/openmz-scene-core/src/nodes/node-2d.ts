@@ -2,12 +2,6 @@ import { defineNode } from './define-node';
 import { Node } from './node';
 import { Prop } from './props';
 
-const node2DInstances = new WeakSet<Node>();
-
-function isNode2D(node: Node): node is Node2D {
-  return node2DInstances.has(node);
-}
-
 export class Node2D extends defineNode({
   type: 'Node2D',
   extends: Node,
@@ -17,11 +11,6 @@ export class Node2D extends defineNode({
     visible: Prop.bool({ default: true, group: 'Transform' }),
   },
 }) {
-  constructor(id: string) {
-    super(id);
-    node2DInstances.add(this);
-  }
-
   get worldX(): number {
     return this.#worldCoordinate('x');
   }
@@ -35,7 +24,8 @@ export class Node2D extends defineNode({
       return false;
     }
     for (let ancestor = this.parent; ancestor; ancestor = ancestor.parent) {
-      if (isNode2D(ancestor) && !ancestor.visible) {
+      // oxlint-disable-next-line @nkzw/no-instanceof -- Only spatial ancestors affect visibility.
+      if (ancestor instanceof Node2D && !ancestor.visible) {
         return false;
       }
     }
@@ -45,7 +35,8 @@ export class Node2D extends defineNode({
   #worldCoordinate(axis: 'x' | 'y'): number {
     let position = this[axis];
     for (let ancestor = this.parent; ancestor; ancestor = ancestor.parent) {
-      if (isNode2D(ancestor)) {
+      // oxlint-disable-next-line @nkzw/no-instanceof -- Only spatial ancestors contribute coordinates.
+      if (ancestor instanceof Node2D) {
         position += ancestor[axis];
       }
     }
