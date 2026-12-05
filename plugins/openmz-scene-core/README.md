@@ -29,11 +29,12 @@ restored.deactivateTree();
 
 ## `res://` 资源路径与统一加载层
 
-插件参数 `resourceDir` 指定 `res://` 的基准目录（默认工程根目录）。`$gameScene` 提供统一的资源解析与加载接口：
+插件参数 `resourceDir` 指定 `res://` 的基准目录（默认工程根目录）。资源通过 `ResourceManager` 加载。
 
-- `$gameScene.resolveResource('res://img/trees/oak.png')`：结合 `resourceDir` 解析并规范化路径，拒绝 `..` 路径穿越。
-- `$gameScene.loadJson(uri)` / `$gameScene.loadOptionalJson(uri)`：兼容浏览器 `fetch` 与 NW.js 本地文件读取；缺失文件时前者抛出 `ResourceNotFoundError`，后者返回 `undefined`。
-- `$gameScene.loadTexture(uri)` / `$gameScene.loadAtlas(uri)`：未加密工程直接委托 `PIXI.Assets.load()`；开启 MZ 图片加密（`Utils.hasEncryptedImages()`）时自动读取并解密 `.png_` 后构建并缓存 PixiJS `Texture` / `Spritesheet`。
+- `ResourceManager.resolve('res://img/trees/oak.png')` 按 `resourceDir` 解析路径，拒绝 `..` 路径穿越。
+- `ResourceManager.loadText(uri)` 和 `ResourceManager.loadBinary(uri)` 使用 `fetch()`，分别返回 UTF-8 文本和 `ArrayBuffer`。
+- 收到 HTTP 404 或本地 `file:` 的 `fetch()` 请求被拒绝 时，`ResourceManager.loadJson(uri)` 抛出 `ResourceNotFoundError`，`ResourceManager.loadOptionalJson(uri)` 返回 `undefined`。本地运行需要宿主允许 `fetch()` 访问 `file:` 资源。文件缺失和访问受限都会导致请求被拒绝。
+- `ResourceManager.loadTexture(uri)` 和 `ResourceManager.loadAtlas(uri)` 默认使用 `PIXI.Assets.load()`。开启 MZ 图片加密后，插件读取并解密 `.png_`，构建并缓存 PixiJS 纹理和图集。
 
 ## 自定义节点和材质数据
 
