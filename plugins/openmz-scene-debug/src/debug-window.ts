@@ -16,6 +16,7 @@ interface DebugWindowOptions {
 
 export class DebugWindow extends Window_Base {
   readonly #title: string;
+  readonly #drawing = new Bitmap(1, 1);
   #content?: string;
 
   constructor(title: string) {
@@ -64,19 +65,26 @@ export class DebugWindow extends Window_Base {
     if (this.height !== height) {
       this.height = height;
       this.createContents();
-    } else {
-      this.contents.clear();
     }
-    this.contents.fontSize = fontSize;
-    this.changeTextColor(ColorManager.systemColor());
-    this.contents.drawText(this.#title, 0, 0, summaryWidth, lineHeight, 'left');
-    this.resetTextColor();
+    const contents = this.contents;
+    const { width, height: contentsHeight } = contents;
+    contents.fontSize = fontSize;
+    // Only the displayed bitmap is bound to the renderer.
+    const drawing = this.#drawing;
+    drawing.resize(width, contentsHeight);
+    drawing.context.clearRect(0, 0, width, contentsHeight);
+    drawing.fontFace = contents.fontFace;
+    drawing.fontSize = fontSize;
+    drawing.outlineColor = ColorManager.outlineColor();
+    drawing.textColor = ColorManager.systemColor();
+    drawing.drawText(this.#title, 0, 0, summaryWidth, lineHeight, 'left');
+    drawing.textColor = ColorManager.normalColor();
     const iconOffset = (lineHeight - iconSize) / 2;
     if (icon) {
-      drawStatusIcon(this.contents, icon, 0, summaryY + iconOffset);
+      drawStatusIcon(drawing, icon, 0, summaryY + iconOffset);
     }
     summaryLines.forEach((line, index) =>
-      this.contents.drawText(
+      drawing.drawText(
         line,
         summaryIndent,
         summaryY + index * lineHeight,
@@ -86,11 +94,11 @@ export class DebugWindow extends Window_Base {
       ),
     );
     for (const badge of badgeLayout) {
-      this.contents.fillRect(badge.x, badge.y + 1, badge.width, lineHeight - 2, 'rgba(14, 24, 34, 0.68)');
+      drawing.fillRect(badge.x, badge.y + 1, badge.width, lineHeight - 2, 'rgba(14, 24, 34, 0.68)');
       if (badge.icon) {
-        drawStatusIcon(this.contents, badge.icon, badge.x + badgePadding, badge.y + iconOffset);
+        drawStatusIcon(drawing, badge.icon, badge.x + badgePadding, badge.y + iconOffset);
       }
-      this.contents.drawText(
+      drawing.drawText(
         badge.text,
         badge.x + badgePadding + badge.indent,
         badge.y,
@@ -100,17 +108,19 @@ export class DebugWindow extends Window_Base {
       );
     }
     detailLines.forEach((line, index) =>
-      this.contents.drawText(line, 0, headerHeight + index * lineHeight, this.innerWidth, lineHeight, 'left'),
+      drawing.drawText(line, 0, headerHeight + index * lineHeight, this.innerWidth, lineHeight, 'left'),
     );
     if (blockedSides !== undefined) {
-      drawPassage(
-        this.contents,
-        this.innerWidth - diagramSize,
-        (headerHeight - diagramSize) / 2,
-        diagramSize,
-        blockedSides,
-      );
+      drawPassage(drawing, this.innerWidth - diagramSize, (headerHeight - diagramSize) / 2, diagramSize, blockedSides);
     }
+    contents.context.clearRect(0, 0, width, contentsHeight);
+    contents.context.drawImage(drawing.canvas, 0, 0);
+    contents.textureSource.update();
+  }
+
+  destroy(options?: PIXI.DestroyOptions): void {
+    this.#drawing.destroy();
+    super.destroy(options);
   }
 
   #wrapText(text: string, width: number): Array<string> {
