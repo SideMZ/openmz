@@ -15,7 +15,7 @@ afterEach(() => vi.unstubAllGlobals());
 const xWithDirection = (x: number, d: number) => x + (d === 6 ? 1 : d === 4 ? -1 : 0);
 const yWithDirection = (y: number, d: number) => y + (d === 2 ? 1 : d === 8 ? -1 : 0);
 
-function createParty(loop = false) {
+function createParty(loop = false, pixelInput = true) {
   const roundX = (x: number) => (loop ? ((x % 10) + 10) % 10 : x);
   const vehicle = { isThrough: () => true, pos: () => false };
   const events: Array<
@@ -36,6 +36,9 @@ function createParty(loop = false) {
   const globals = {
     Input: { dir8: 0, isPressed: () => false, isTriggered: () => false },
     TouchInput: { isLongPressed: () => false, isTriggered: () => false },
+    $dataMap: { events: [null, { x: 1, y: 2, pages: [] }] },
+    Graphics: { width: 816, height: 624 },
+    ImageManager: { isObjectCharacter: () => false },
     $dataSystem: { optFollowers: true, optTransparent: false },
     $gameMessage: { isBusy: () => false },
     $gameTemp: {
@@ -110,8 +113,9 @@ function createParty(loop = false) {
   ]) {
     vi.stubGlobal(key, context[key]);
   }
-  installPlayerPixelMovement();
-  installEventCollisionAndTriggers(defaultPixelMovementOptions);
+  const options = { ...defaultPixelMovementOptions, enabled: pixelInput };
+  installPlayerPixelMovement(options);
+  installEventCollisionAndTriggers(options);
   installPixelMoveTasks();
 
   const player = new Game_Player();
@@ -130,6 +134,40 @@ function createParty(loop = false) {
   }
   return { player, followers, first, second, walk, world, events, temp: globals.$gameTemp };
 }
+
+it('runs event pixel tasks and preserves grid movement with player pixel input disabled', () => {
+  const { player } = createParty(false, false);
+  player.setThrough(false);
+  player.setPosition(2, 2);
+  const event = new Game_Event(1, 1);
+  event.setThrough(false);
+  event.setPriorityType(1);
+  event._trigger = 2;
+  const start = vi.spyOn(event, 'start').mockImplementation(() => {});
+  event.startPixelMoveBy(48, 0);
+  for (let frame = 0; frame < 32 && event.hasActivePixelMoveTask(); frame++) {
+    event.update();
+  }
+  expect(event.hasActivePixelMoveTask()).toBe(false);
+  expect(event._realX).toBeCloseTo(1.5);
+  expect(start).toHaveBeenCalled();
+
+  start.mockClear();
+  const options = { extraObstacles: [player.getCollisionShape()] };
+  event.setPriorityType(0);
+  expect(event.moveTowardPixel(120, 144, options).collided).toBe(true);
+  event.setPriorityType(1);
+  event._jumpCount = 1;
+  expect(event.moveTowardPixel(120, 144, options).collided).toBe(true);
+  expect(start).not.toHaveBeenCalled();
+
+  player.setPixelPosition(120, 144);
+  player.setThrough(true);
+  player.executeMove(6);
+  expect(player.isMoving()).toBe(true);
+  player.updateMove();
+  expect(player._realX).toBeGreaterThan(2);
+});
 
 it('follows the player through a turn one tile apart and stops with the player', () => {
   const { player, first, second, walk } = createParty();

@@ -22,6 +22,7 @@ export type {
   PropResourceOptions,
   PropStringOptions,
 } from './nodes/props';
+export { SceneTree2D } from './nodes/scene-tree-2d';
 export * from './nodes/signal';
 export { ResourceManager } from './resource/resource-manager';
 export { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from './resource/uri';

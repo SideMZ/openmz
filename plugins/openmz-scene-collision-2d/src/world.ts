@@ -1,4 +1,4 @@
-import { Node2D } from '@openmz/plugin-scene-core';
+import { SceneTree2D } from '@openmz/plugin-scene-core';
 import type { Node } from '@openmz/plugin-scene-core';
 import { Collider2D } from './collider-2d.ts';
 import { aabbIntersects, computeOverlap, expandAabb, shapeBounds, translateShape } from './shapes.ts';
@@ -15,9 +15,6 @@ const DEFAULT_SOLVER_ITERATIONS = 4;
 const EPSILON = 1e-6;
 
 const COLLIDER_PROPS = new Set([
-  'x',
-  'y',
-  'visible',
   'shape',
   'width',
   'height',
@@ -56,30 +53,11 @@ export interface MoveResult {
   readonly triggers: ReadonlyArray<Collider2D>;
 }
 
-interface NodeBinding {
-  readonly disconnectAdded: () => void;
-  readonly disconnectRemoved: () => void;
-  transform?: SpatialTransform;
-}
-
 interface ColliderEntry {
   readonly node: Collider2D;
   shape: CollisionShape;
   bounds: AABB;
   indexed: boolean;
-}
-
-interface SpatialTransform {
-  readonly node: Node2D;
-  readonly collider?: ColliderEntry;
-  parent?: SpatialTransform;
-  index: number;
-  subtreeEnd: number;
-  worldX: number;
-  worldY: number;
-  worldVisible: boolean;
-  dirty: boolean;
-  disconnect?: () => void;
 }
 
 interface ResolvedObstacle {
@@ -99,8 +77,32 @@ export interface MapCollisionWorldOptions {
 export class MapCollisionWorld {
   readonly #spatialHash: SpatialHash<ColliderEntry>;
   readonly #triggers = new TriggerTracker();
-  readonly #bindings = new Map<Node, NodeBinding>();
-  readonly #transforms: Array<SpatialTransform> = [];
+  readonly #tree = new SceneTree2D<ColliderEntry>({
+    properties: COLLIDER_PROPS,
+    bind(node) {
+      // oxlint-disable-next-line @nkzw/no-instanceof -- Only Collider2D nodes enter the spatial hash.
+      if (!(node instanceof Collider2D)) {
+        return undefined;
+      }
+      const shape = node.getWorldShape(0, 0);
+      return { node, shape, bounds: shapeBounds(shape), indexed: false };
+    },
+    update: (entry, { worldX, worldY, worldVisible }) => {
+      if (!worldVisible || entry.node.disabled) {
+        this.#removeCollider(entry);
+        return;
+      }
+      entry.shape = entry.node.getWorldShape(worldX, worldY);
+      entry.bounds = shapeBounds(entry.shape);
+      if (entry.indexed) {
+        this.#spatialHash.update(entry, entry.bounds);
+      } else {
+        this.#spatialHash.insert(entry, entry.bounds);
+        entry.indexed = true;
+      }
+    },
+    release: (entry) => this.#removeCollider(entry),
+  });
   readonly #rootProvider?: () => Node | undefined;
   readonly #tileMapProvider?: () => TilePassabilityMap | undefined;
 
@@ -110,10 +112,6 @@ export class MapCollisionWorld {
 
   #root?: Node;
   #tileMap?: TilePassabilityMap;
-  #treeChanged = false;
-  #firstDirty = Infinity;
-  #dirtyEnd = 0;
-
   constructor(options: MapCollisionWorldOptions = {}) {
     this.#spatialHash = new SpatialHash<ColliderEntry>(options.cellSize ?? 96);
     this.actionReach = options.actionReach ?? 16;
@@ -128,12 +126,11 @@ export class MapCollisionWorld {
 
   forEachActiveCollider(visitor: (node: Collider2D, shape: CollisionShape) => void): void {
     this.sync();
-    for (const transform of this.#transforms) {
-      const collider = transform.collider;
-      if (collider?.indexed) {
+    this.#tree.forEach((collider) => {
+      if (collider.indexed) {
         visitor(collider.node, collider.shape);
       }
-    }
+    });
   }
 
   setRoot(root: Node | undefined): void {
@@ -142,9 +139,6 @@ export class MapCollisionWorld {
     }
     this.#unmount();
     this.#root = root;
-    if (root) {
-      this.#treeChanged = true;
-    }
   }
 
   setTileMap(tileMap: TilePassabilityMap | undefined): void {
@@ -158,19 +152,9 @@ export class MapCollisionWorld {
         this.setRoot(provided);
       }
     }
-    if (!this.#root) {
-      return;
+    if (this.#root) {
+      this.#tree.sync(this.#root);
     }
-    if (this.#treeChanged) {
-      this.#treeChanged = false;
-      const removed = new Map(this.#bindings);
-      this.#transforms.length = 0;
-      this.#visit(this.#root, removed);
-      this.#release(removed);
-      this.#firstDirty = 0;
-      this.#dirtyEnd = this.#transforms.length;
-    }
-    this.#syncTransforms();
   }
 
   queryColliders(shape: CollisionShape, options: CollisionQueryOptions = {}): Array<Collider2D> {
@@ -203,7 +187,10 @@ export class MapCollisionWorld {
     return hits;
   }
 
-  queryTriggers(shape: CollisionShape, options: Omit<CollisionQueryOptions, 'includeTriggers'> = {}): Array<Collider2D> {
+  queryTriggers(
+    shape: CollisionShape,
+    options: Omit<CollisionQueryOptions, 'includeTriggers'> = {},
+  ): Array<Collider2D> {
     this.sync();
     const mask = options.mask ?? ALL_LAYERS;
     const exclude = options.exclude;
@@ -416,12 +403,8 @@ export class MapCollisionWorld {
     const stepMag = moveAlongX ? Math.abs(stepX) : Math.abs(stepY);
 
     for (let offset = 1; offset <= maxNudge; offset++) {
-      const posTest = moveAlongX
-        ? translateShape(current, stepX, offset)
-        : translateShape(current, offset, stepY);
-      const negTest = moveAlongX
-        ? translateShape(current, stepX, -offset)
-        : translateShape(current, -offset, stepY);
+      const posTest = moveAlongX ? translateShape(current, stepX, offset) : translateShape(current, offset, stepY);
+      const negTest = moveAlongX ? translateShape(current, stepX, -offset) : translateShape(current, -offset, stepY);
 
       const posClear = !this.testOverlap(posTest, options);
       const negClear = !this.testOverlap(negTest, options);
@@ -482,151 +465,15 @@ export class MapCollisionWorld {
     return obstacles;
   }
 
-  #invalidateTree = (): void => {
-    this.#treeChanged = true;
-  };
-
-  #visit(node: Node, removed: Map<Node, NodeBinding>, parent?: SpatialTransform): void {
-    removed.delete(node);
-    const binding = this.#bindings.get(node) ?? this.#bind(node);
-    // oxlint-disable-next-line @nkzw/no-instanceof -- Logical Node groups pass through the nearest spatial ancestor.
-    if (!(node instanceof Node2D)) {
-      for (const child of node.children) {
-        this.#visit(child, removed, parent);
-      }
-      return;
-    }
-
-    // oxlint-disable-next-line @nkzw/no-instanceof -- Only Collider2D nodes are indexed into the spatial hash.
-    const isCollider = node instanceof Collider2D;
-    const existingTransform = binding.transform;
-    const colliderEntry: ColliderEntry | undefined =
-      existingTransform?.collider ??
-      (isCollider
-        ? {
-            node,
-            shape: node.getWorldShape(0, 0),
-            bounds: node.getWorldBounds(0, 0),
-            indexed: false,
-          }
-        : undefined);
-
-    const transform: SpatialTransform = existingTransform ?? {
-      node,
-      collider: colliderEntry,
-      index: 0,
-      subtreeEnd: 0,
-      worldX: 0,
-      worldY: 0,
-      worldVisible: true,
-      dirty: true,
-    };
-
-    transform.parent = parent;
-    transform.index = this.#transforms.length;
-    transform.dirty = true;
-    this.#transforms.push(transform);
-
-    for (const child of node.children) {
-      this.#visit(child, removed, transform);
-    }
-
-    transform.subtreeEnd = this.#transforms.length;
-    if (!transform.collider && transform.subtreeEnd === transform.index + 1) {
-      this.#transforms.pop();
-      transform.disconnect?.();
-      binding.transform = undefined;
-      return;
-    }
-
-    binding.transform = transform;
-    transform.disconnect ??= node.propertyChanged.connect((property) => {
-      if (COLLIDER_PROPS.has(property)) {
-        transform.dirty = true;
-        this.#firstDirty = Math.min(this.#firstDirty, transform.index);
-        this.#dirtyEnd = Math.max(this.#dirtyEnd, transform.subtreeEnd);
-      }
-    });
-  }
-
-  #bind(node: Node): NodeBinding {
-    const binding: NodeBinding = {
-      disconnectAdded: node.childAdded.connect(this.#invalidateTree),
-      disconnectRemoved: node.childRemoved.connect(this.#invalidateTree),
-    };
-    this.#bindings.set(node, binding);
-    return binding;
-  }
-
-  #syncTransforms(): void {
-    const start = this.#firstDirty;
-    const end = this.#dirtyEnd;
-    if (start >= end) {
-      return;
-    }
-    this.#firstDirty = Infinity;
-    this.#dirtyEnd = 0;
-
-    let changedEnd = 0;
-    for (let i = start; i < end; i++) {
-      const transform = this.#transforms[i];
-      if (transform.dirty) {
-        changedEnd = Math.max(changedEnd, transform.subtreeEnd);
-        transform.dirty = false;
-      }
-      if (i >= changedEnd) {
-        continue;
-      }
-      const { node, parent, collider } = transform;
-      transform.worldX = (parent?.worldX ?? 0) + node.x;
-      transform.worldY = (parent?.worldY ?? 0) + node.y;
-      transform.worldVisible = (parent?.worldVisible ?? true) && node.visible;
-
-      if (!collider) {
-        continue;
-      }
-      if (!transform.worldVisible || collider.node.disabled) {
-        if (collider.indexed) {
-          this.#spatialHash.remove(collider);
-          collider.indexed = false;
-        }
-        continue;
-      }
-
-      const nextShape = collider.node.getWorldShape(transform.worldX, transform.worldY);
-      const nextBounds = shapeBounds(nextShape);
-      collider.shape = nextShape;
-      collider.bounds = nextBounds;
-      if (collider.indexed) {
-        this.#spatialHash.update(collider, nextBounds);
-      } else {
-        this.#spatialHash.insert(collider, nextBounds);
-        collider.indexed = true;
-      }
-    }
-  }
-
-  #release(nodes: Map<Node, NodeBinding>): void {
-    for (const [node, binding] of nodes) {
-      this.#bindings.delete(node);
-      binding.disconnectAdded();
-      binding.disconnectRemoved();
-      binding.transform?.disconnect?.();
-      const collider = binding.transform?.collider;
-      if (collider?.indexed) {
-        this.#spatialHash.remove(collider);
-        collider.indexed = false;
-      }
+  #removeCollider(entry: ColliderEntry): void {
+    if (entry.indexed) {
+      this.#spatialHash.remove(entry);
+      entry.indexed = false;
     }
   }
 
   #unmount(): void {
-    this.#release(this.#bindings);
-    this.#transforms.length = 0;
-    this.#spatialHash.clear();
+    this.#tree.clear();
     this.#triggers.clear();
-    this.#firstDirty = Infinity;
-    this.#dirtyEnd = 0;
-    this.#treeChanged = false;
   }
 }

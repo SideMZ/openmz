@@ -164,11 +164,17 @@ export function stepCharacterPixelMove(
 }
 
 declare global {
+  interface Game_Player {
+    nextPixelRouteStep(goal: Vec2, speedPx: number, moveOptions: MoveOptions): Vec2 | undefined;
+    executePixelMove(dx: number, dy: number, moveOptions: MoveOptions): MoveResult;
+  }
+
   interface Game_CharacterBase {
     _pixelMoving?: boolean;
     _pixelMoveActive?: boolean;
     _pixelStepAccum?: number;
     _pixelHitbox?: CharacterHitboxConfig;
+    pixelHitbox(): CharacterHitboxConfig;
     getCollisionShape(): CollisionShape;
     setPixelHitbox(config: CharacterHitboxConfig | undefined): void;
     moveByPixelVector(dxPx: number, dyPx: number, options?: MoveOptions): MoveResult;
@@ -198,13 +204,20 @@ function collectPlayerDynamicObstacles(eventHitbox: CharacterHitboxConfig): Arra
   return obstacles;
 }
 
-export function installPlayerPixelMovement(options: PixelMovementOptions = defaultPixelMovementOptions): void {
-  if (!options.enabled) {
-    return;
-  }
+function installCharacterPixelMovement(options: PixelMovementOptions): void {
+  // oxlint-disable-next-line typescript/unbound-method -- Preserve the engine's grid movement methods.
+  const { initMembers, isMoving, updateMove, setPosition, moveStraight, moveDiagonally } = Game_CharacterBase.prototype;
 
-  // oxlint-disable-next-line typescript/unbound-method -- Preserve Game_CharacterBase prototype methods.
-  const { initMembers, isMoving, updateMove, setPosition } = Game_CharacterBase.prototype;
+  Game_CharacterBase.prototype.moveStraight = function (direction) {
+    this._pixelMoveActive = false;
+    this._pixelMoving = false;
+    moveStraight.call(this, direction);
+  };
+  Game_CharacterBase.prototype.moveDiagonally = function (horizontal, vertical) {
+    this._pixelMoveActive = false;
+    this._pixelMoving = false;
+    moveDiagonally.call(this, horizontal, vertical);
+  };
 
   Game_CharacterBase.prototype.initMembers = function () {
     initMembers.call(this);
@@ -237,14 +250,21 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
     this._pixelHitbox = config;
   };
 
+  Game_CharacterBase.prototype.pixelHitbox = function () {
+    return this._pixelHitbox ?? options.eventHitbox;
+  };
+  Game_Player.prototype.pixelHitbox = function () {
+    return this._pixelHitbox ?? options.playerHitbox;
+  };
+
   Game_CharacterBase.prototype.getCollisionShape = function () {
-    const config = this._pixelHitbox ?? (this === $gamePlayer ? options.playerHitbox : options.eventHitbox);
+    const config = this.pixelHitbox();
     return getCharacterCollisionShape(this._realX, this._realY, $gameMap.tileWidth(), $gameMap.tileHeight(), config);
   };
 
   Game_CharacterBase.prototype.moveByPixelVector = function (dxPx, dyPx, moveOptions) {
     this._pixelMoveActive = true;
-    const hitbox = this._pixelHitbox ?? (this === $gamePlayer ? options.playerHitbox : options.eventHitbox);
+    const hitbox = this.pixelHitbox();
     return stepCharacterPixelMove(this, dxPx, dyPx, {
       world: $gameMapCollision,
       map: $gameMap,
@@ -255,7 +275,13 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
       },
     });
   };
+}
 
+export function installPlayerPixelMovement(options: PixelMovementOptions = defaultPixelMovementOptions): void {
+  installCharacterPixelMovement(options);
+  if (!options.enabled) {
+    return;
+  }
   const clickRoutes = new WeakMap<Game_Player, ClickRoute>();
 
   // oxlint-disable-next-line typescript/unbound-method -- Preserve Game_Player prototype methods.
@@ -304,66 +330,87 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
       return;
     }
 
-    const tw = $gameMap.tileWidth();
-    const th = $gameMap.tileHeight();
-    const speedPx = this.distancePerFrame() * tw;
-    const hitbox = this._pixelHitbox ?? options.playerHitbox;
+    const speedPx = this.distancePerFrame() * $gameMap.tileWidth();
     const moveOptions: MoveOptions = {
       cornerNudge: dir8 > 0 ? options.cornerNudge : 0,
       extraObstacles: collectPlayerDynamicObstacles(options.eventHitbox),
     };
-
-    let dx: number;
-    let dy: number;
-    let route: ClickRoute | undefined;
+    let step: Vec2 | undefined;
     if (goal) {
-      const sameGoal = cached?.goal.x === goal.x && cached.goal.y === goal.y;
-      const reuse = sameGoal && (cached.next < cached.points.length || TouchInput.isLongPressed());
-      if (this._pixelMoveActive && reuse && !cached.needsReplan) {
-        route = cached;
-      } else {
-        const start = { x: this._realX, y: this._realY };
-        const path =
-          this.isThrough() || this.isDebugThrough()
-            ? { points: [goal], continueSearch: false }
-            : findClickPath(start, goal, { map: $gameMap, world: $gameMapCollision, hitbox, moveOptions });
-        route = { ...path, goal, next: 0, retried: Boolean(sameGoal && cached.needsReplan), needsReplan: false };
-        clickRoutes.set(this, route);
-      }
-
-      this._pixelMoveActive = true;
-      let point = route.points[route.next];
-      while (point) {
-        const offsetX = $gameMap.deltaX(point.x, this._realX) * tw;
-        const offsetY = $gameMap.deltaY(point.y, this._realY) * th;
-        if (Math.hypot(offsetX, offsetY) > CLICK_EPSILON) {
-          break;
-        }
-        point = route.points[++route.next];
-      }
-      const target = point ?? goal;
-      dx = $gameMap.deltaX(target.x, this._realX) * tw;
-      dy = $gameMap.deltaY(target.y, this._realY) * th;
-      const distance = Math.hypot(dx, dy);
-      if (!point) {
-        if (distance > CLICK_EPSILON) {
-          this.setDirection(vectorToFacingDirection(dx, dy, this._direction));
-        }
-        this._pixelMoving = false;
-        route.needsReplan = route.continueSearch;
+      step = this.nextPixelRouteStep(goal, speedPx, moveOptions);
+      if (!step) {
         return;
       }
-      const scale = Math.min(1, speedPx / distance);
-      dx *= scale;
-      dy *= scale;
     } else {
       $gameTemp.clearDestination();
       clickRoutes.delete(this);
       const vector = direction8ToVector(dir8, options.normalizeDiagonal);
-      dx = vector.x * speedPx;
-      dy = vector.y * speedPx;
+      step = { x: vector.x * speedPx, y: vector.y * speedPx };
+    }
+    const { x: dx, y: dy } = step;
+    const route = clickRoutes.get(this);
+    const result = this.executePixelMove(dx, dy, moveOptions);
+    if (route && Math.hypot(result.x - dx, result.y - dy) > CLICK_EPSILON) {
+      if (route.retried && !this._pixelMoving) {
+        route.next = route.points.length;
+      } else {
+        route.needsReplan = true;
+      }
+    }
+  };
+
+  Game_Player.prototype.nextPixelRouteStep = function (goal, speedPx, moveOptions) {
+    const tw = $gameMap.tileWidth();
+    const th = $gameMap.tileHeight();
+    const cached = clickRoutes.get(this);
+    let route: ClickRoute;
+    const sameGoal = cached?.goal.x === goal.x && cached.goal.y === goal.y;
+    const reuse = sameGoal && (cached.next < cached.points.length || TouchInput.isLongPressed());
+    if (this._pixelMoveActive && reuse && !cached.needsReplan) {
+      route = cached;
+    } else {
+      const start = { x: this._realX, y: this._realY };
+      const path =
+        this.isThrough() || this.isDebugThrough()
+          ? { points: [goal], continueSearch: false }
+          : findClickPath(start, goal, {
+              map: $gameMap,
+              world: $gameMapCollision,
+              hitbox: this.pixelHitbox(),
+              moveOptions,
+            });
+      route = { ...path, goal, next: 0, retried: Boolean(sameGoal && cached.needsReplan), needsReplan: false };
+      clickRoutes.set(this, route);
     }
 
+    this._pixelMoveActive = true;
+    let point = route.points[route.next];
+    while (point) {
+      const offsetX = $gameMap.deltaX(point.x, this._realX) * tw;
+      const offsetY = $gameMap.deltaY(point.y, this._realY) * th;
+      if (Math.hypot(offsetX, offsetY) > CLICK_EPSILON) {
+        break;
+      }
+      point = route.points[++route.next];
+    }
+    const target = point ?? goal;
+    const dx = $gameMap.deltaX(target.x, this._realX) * tw;
+    const dy = $gameMap.deltaY(target.y, this._realY) * th;
+    const distance = Math.hypot(dx, dy);
+    if (!point) {
+      if (distance > CLICK_EPSILON) {
+        this.setDirection(vectorToFacingDirection(dx, dy, this._direction));
+      }
+      this._pixelMoving = false;
+      route.needsReplan = route.continueSearch;
+      return undefined;
+    }
+    const scale = Math.min(1, speedPx / distance);
+    return { x: dx * scale, y: dy * scale };
+  };
+
+  Game_Player.prototype.executePixelMove = function (dx, dy, moveOptions) {
+    const hitbox = this.pixelHitbox();
     this._pixelMoveActive = true;
     const result = stepCharacterPixelMove(this, dx, dy, {
       world: $gameMapCollision,
@@ -376,13 +423,6 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
         this.updateEncounterCount();
       },
     });
-    if (route && Math.hypot(result.x - dx, result.y - dy) > CLICK_EPSILON) {
-      if (route.retried && !this._pixelMoving) {
-        route.next = route.points.length;
-      } else {
-        route.needsReplan = true;
-      }
-    }
     $gameMapCollision.updateBodyTriggers(this, result.shape, { mask: hitbox.mask });
     if (!$gameMap.isEventRunning()) {
       if (Math.hypot(result.x, result.y) > EPSILON) {
@@ -392,6 +432,7 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
         this.checkEventTriggerTouch(this.x, this.y);
       }
     }
+    return result;
   };
 
   Game_Player.prototype.update = function (sceneActive) {
