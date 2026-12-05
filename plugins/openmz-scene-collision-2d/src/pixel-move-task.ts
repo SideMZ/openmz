@@ -214,6 +214,14 @@ export function installPixelMoveTasks(): void {
     this._x = $gameMap.roundX(Math.floor(this._realX + 0.5));
     this._y = $gameMap.roundY(Math.floor(this._realY + 0.5));
     this.refreshBushDepth();
+
+    if (this === $gamePlayer) {
+      const followers = $gamePlayer.followers();
+      followers.synchronize(this._x, this._y, this.direction());
+      for (const follower of followers.data()) {
+        follower.setPixelPosition(footX, footY);
+      }
+    }
   };
 
   Game_CharacterBase.prototype.setPosition = function (x, y) {
