@@ -13,8 +13,25 @@ declare module '@openmz/plugin-scene-core' {
   }
 }
 
-type SpriteBinding = { node: Node2D; sprite: Sprite; unbind?: () => void };
-type NodeBinding = { disconnectAdded: () => void; disconnectRemoved: () => void; view?: SpriteBinding };
+type SpriteBinding = { sprite: Sprite; unbind?: () => void };
+type NodeBinding = {
+  disconnectAdded: () => void;
+  disconnectRemoved: () => void;
+  view?: SpriteBinding;
+  transform?: MapTransform;
+};
+type MapTransform = {
+  node: Node2D;
+  sprite?: Sprite;
+  parent?: MapTransform;
+  index: number;
+  subtreeEnd: number;
+  worldX: number;
+  worldY: number;
+  worldVisible: boolean;
+  dirty: boolean;
+  disconnect?: () => void;
+};
 type MountedTree = { root: Node; promptLayer: MapSpriteView['promptLayer'] };
 
 export class MapRenderer {
@@ -23,7 +40,10 @@ export class MapRenderer {
   readonly #base: PIXI.Container;
   readonly #map: Game_Map;
   readonly #bindings = new Map<Node, NodeBinding>();
-  readonly #sprites = new Set<SpriteBinding>();
+  readonly #transforms: Array<MapTransform> = [];
+  #firstDirty = Infinity;
+  #dirtyEnd = 0;
+  #camera?: { x: number; y: number; width: number; height: number; screenWidth: number; screenHeight: number };
   #tree?: MountedTree;
   #treeChanged = false;
 
@@ -52,14 +72,13 @@ export class MapRenderer {
         // Signal handlers can reparent nodes. Reconcile the final tree before drawing the frame.
         this.#treeChanged = false;
         const removed = new Map(this.#bindings);
+        this.#transforms.length = 0;
         this.#visit(this.#tree.root, this.#tree.promptLayer, removed);
         this.#release(removed);
+        this.#firstDirty = 0;
+        this.#dirtyEnd = this.#transforms.length;
       }
-      const width = this.#map.tileWidth();
-      const height = this.#map.tileHeight();
-      for (const { node, sprite } of this.#sprites) {
-        this.#syncNode(node, sprite, width, height);
-      }
+      this.#syncTransforms();
     } catch (error) {
       this.unmount();
       throw error;
@@ -70,17 +89,56 @@ export class MapRenderer {
     this.#treeChanged = true;
   };
 
-  #visit(node: Node, promptLayer: MapSpriteView['promptLayer'], removed: Map<Node, NodeBinding>): void {
+  #visit(
+    node: Node,
+    promptLayer: MapSpriteView['promptLayer'],
+    removed: Map<Node, NodeBinding>,
+    parent?: MapTransform,
+  ): void {
     removed.delete(node);
-    if (!this.#bindings.has(node)) {
-      this.#bind(node, promptLayer);
+    const binding = this.#bindings.get(node) ?? this.#bind(node, promptLayer);
+    // oxlint-disable-next-line @nkzw/no-instanceof -- Logical groups pass through the nearest spatial ancestor.
+    if (!(node instanceof Node2D)) {
+      for (const child of node.children) {
+        this.#visit(child, promptLayer, removed, parent);
+      }
+      return;
     }
+    const transform: MapTransform = binding.transform ?? {
+      node,
+      sprite: binding.view?.sprite,
+      index: 0,
+      subtreeEnd: 0,
+      worldX: 0,
+      worldY: 0,
+      worldVisible: true,
+      dirty: true,
+    };
+    transform.parent = parent;
+    transform.index = this.#transforms.length;
+    transform.dirty = true;
+    this.#transforms.push(transform);
     for (const child of node.children) {
-      this.#visit(child, promptLayer, removed);
+      this.#visit(child, promptLayer, removed, transform);
     }
+    transform.subtreeEnd = this.#transforms.length;
+    if (!transform.sprite && transform.subtreeEnd === transform.index + 1) {
+      this.#transforms.pop();
+      transform.disconnect?.();
+      binding.transform = undefined;
+      return;
+    }
+    binding.transform = transform;
+    transform.disconnect ??= node.propertyChanged.connect((property) => {
+      if (property === 'x' || property === 'y' || property === 'visible') {
+        transform.dirty = true;
+        this.#firstDirty = Math.min(this.#firstDirty, transform.index);
+        this.#dirtyEnd = Math.max(this.#dirtyEnd, transform.subtreeEnd);
+      }
+    });
   }
 
-  #bind(node: Node, promptLayer: MapSpriteView['promptLayer']): void {
+  #bind(node: Node, promptLayer: MapSpriteView['promptLayer']): NodeBinding {
     const binding: NodeBinding = {
       disconnectAdded: node.childAdded.connect(this.#invalidate),
       disconnectRemoved: node.childRemoved.connect(this.#invalidate),
@@ -88,28 +146,73 @@ export class MapRenderer {
     this.#bindings.set(node, binding);
     // oxlint-disable-next-line @nkzw/no-instanceof -- Only spatial nodes have map coordinates.
     if (!(node instanceof Node2D)) {
-      return;
+      return binding;
     }
     const bindView = this.#scene.resolveNodeView(node, channel);
     if (!bindView) {
-      return;
+      return binding;
     }
     const sprite = new Sprite();
-    const view: SpriteBinding = { node, sprite };
+    const view: SpriteBinding = { sprite };
     binding.view = view;
-    this.#sprites.add(view);
     sprite.anchor.set(0.5, 1);
     sprite.z = 3;
-    this.#syncNode(node, sprite, this.#map.tileWidth(), this.#map.tileHeight());
+    this.#project(node.worldX, node.worldY, sprite, this.#map.tileWidth(), this.#map.tileHeight());
+    sprite.visible = node.worldVisible;
     this.#tilemap.addChild(sprite);
     view.unbind = bindView({ sprite, promptLayer });
+    return binding;
   }
 
-  #syncNode(node: Node2D, sprite: Sprite, width: number, height: number): void {
+  #syncTransforms(): void {
+    const width = this.#map.tileWidth();
+    const height = this.#map.tileHeight();
+    const x = this.#map.displayX();
+    const y = this.#map.displayY();
+    const { width: screenWidth, height: screenHeight } = Graphics;
+    const camera = this.#camera;
+    const reproject =
+      !camera ||
+      camera.x !== x ||
+      camera.y !== y ||
+      camera.width !== width ||
+      camera.height !== height ||
+      camera.screenWidth !== screenWidth ||
+      camera.screenHeight !== screenHeight;
+    if (reproject) {
+      this.#camera = { x, y, width, height, screenWidth, screenHeight };
+    }
+    const start = reproject ? 0 : this.#firstDirty;
+    const end = reproject ? this.#transforms.length : this.#dirtyEnd;
+    this.#firstDirty = Infinity;
+    this.#dirtyEnd = 0;
+    // In preorder each subtree occupies a contiguous range. Overlapping changes are applied once.
+    let changedEnd = 0;
+    for (let i = start; i < end; i++) {
+      const transform = this.#transforms[i];
+      if (transform.dirty) {
+        changedEnd = Math.max(changedEnd, transform.subtreeEnd);
+        transform.dirty = false;
+      }
+      const { node, parent, sprite } = transform;
+      if (i < changedEnd) {
+        transform.worldX = (parent?.worldX ?? 0) + node.x;
+        transform.worldY = (parent?.worldY ?? 0) + node.y;
+        transform.worldVisible = (parent?.worldVisible ?? true) && node.visible;
+        if (sprite) {
+          sprite.visible = transform.worldVisible;
+        }
+      }
+      if (sprite && (reproject || i < changedEnd)) {
+        this.#project(transform.worldX, transform.worldY, sprite, width, height);
+      }
+    }
+  }
+
+  #project(x: number, y: number, sprite: Sprite, width: number, height: number): void {
     // Match Game_CharacterBase.screenX/screenY when the camera is between pixels.
-    sprite.x = Math.floor(this.#map.adjustX(node.worldX / width) * width);
-    sprite.y = Math.floor(this.#map.adjustY(node.worldY / height) * height);
-    sprite.visible = node.worldVisible;
+    sprite.x = Math.floor(this.#map.adjustX(x / width) * width);
+    sprite.y = Math.floor(this.#map.adjustY(y / height) * height);
   }
 
   #release(nodes: Map<Node, NodeBinding>): void {
@@ -119,6 +222,7 @@ export class MapRenderer {
       try {
         binding.disconnectAdded();
         binding.disconnectRemoved();
+        binding.transform?.disconnect?.();
         if (binding.view) {
           this.#releaseSprite(binding.view);
         }
@@ -132,7 +236,6 @@ export class MapRenderer {
   }
 
   #releaseSprite(view: SpriteBinding): void {
-    this.#sprites.delete(view);
     try {
       view.unbind?.();
     } finally {
@@ -148,6 +251,7 @@ export class MapRenderer {
   unmount(): void {
     const tree = this.#tree;
     this.#tree = undefined;
+    this.#transforms.length = 0;
     try {
       this.#release(this.#bindings);
     } finally {

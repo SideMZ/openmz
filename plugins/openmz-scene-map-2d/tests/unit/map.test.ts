@@ -47,6 +47,12 @@ function setup(scenePathTemplate = '') {
     tileHeight() {
       return 32;
     }
+    displayX() {
+      return camera.x;
+    }
+    displayY() {
+      return camera.y;
+    }
     adjustX(x: number) {
       return x - camera.x;
     }
@@ -92,6 +98,7 @@ function setup(scenePathTemplate = '') {
   }
 
   vi.stubGlobal('PIXI', { RenderLayer });
+  vi.stubGlobal('Graphics', { width: 816, height: 624 });
   vi.stubGlobal('Sprite', MapSprite);
   vi.stubGlobal('Game_Map', FakeGameMap);
   vi.stubGlobal('DataManager', dataManager);
@@ -207,6 +214,54 @@ it('binds registered subtypes, projects foot positions and worldVisible, and reb
   expect(views[3].promptLayer).not.toBe(promptLayer);
   returned.destroy();
   expect(release).toHaveBeenCalledTimes(5);
+});
+
+it('reuses world positions on camera moves and updates only affected subtrees after reparenting', () => {
+  const { Oak, scene, MapScene, camera, getGameMap } = setup();
+  scene.extendNode('Oak', { views: { 'openmz-scene-map/2d': vi.fn() } });
+  const root = new Node('map');
+  const grove = root.addChild(new Node2D('grove'));
+  const first = grove.addChild(new Oak('first'));
+  const second = grove.addChild(new Oak('second'));
+  const hill = root.addChild(new Node2D('hill'));
+  hill.x = 96;
+  setMapRoot(1, root);
+  const map = new MapScene();
+  map.createSpriteset();
+  const [a, b] = map._spriteset._tilemap.children;
+  const project = vi.spyOn(getGameMap(), 'adjustX');
+  const readParent = vi.spyOn(grove, 'x', 'get');
+
+  map.update();
+  expect(project).not.toHaveBeenCalled();
+  first.x = 12;
+  map.update();
+  expect(project).toHaveBeenCalledOnce();
+  expect([a.x, b.x]).toEqual([12, 0]);
+
+  camera.x = 0.5;
+  map.update();
+  expect([a.x, b.x]).toEqual([-12, -24]);
+  expect(readParent).not.toHaveBeenCalled();
+
+  project.mockClear();
+  second.x = 24;
+  grove.x = 48;
+  map.update();
+  expect(readParent).toHaveBeenCalledOnce();
+  expect(project).toHaveBeenCalledTimes(2);
+  expect([a.x, b.x]).toEqual([36, 48]);
+
+  grove.removeChild(first);
+  hill.addChild(first);
+  map.update();
+  expect(a.x).toBe(84);
+  project.mockClear();
+  hill.visible = false;
+  map.update();
+  expect(project).toHaveBeenCalledOnce();
+  expect([a.visible, b.visible]).toEqual([false, true]);
+  map.destroy();
 });
 
 it('auto-loads static map JSON on map switch, drives activate/deactivate without deactivating on menu push, and persists across saves', async () => {
