@@ -1,13 +1,13 @@
 import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
-import { defaultCharacterHitbox } from './character-hitbox.ts';
-import type { CharacterHitboxConfig, CharacterHitboxShape } from './character-hitbox.ts';
-import { Collider2D } from './collider-2d.ts';
+import { Collider2D } from './collision/collider-2d.ts';
 import { registerCollisionPluginCommands } from './commands.ts';
-import { installEventCollisionAndTriggers } from './event-movement.ts';
-import { installSceneCollision2D } from './hooks.ts';
-import { installPixelMoveTasks } from './pixel-move-task.ts';
-import { installPlayerPixelMovement } from './pixel-movement.ts';
-import type { PixelMovementOptions } from './pixel-movement.ts';
+import { installSceneCollision2D } from './install-map-collision.ts';
+import { defaultCharacterHitbox } from './movement/character-hitbox.ts';
+import type { CharacterHitboxConfig, CharacterHitboxShape } from './movement/character-hitbox.ts';
+import { installEventCollisionAndTriggers } from './movement/event-movement.ts';
+import { installPixelMoveTasks } from './movement/pixel-move-task.ts';
+import type { PixelMovementOptions } from './movement/pixel-movement-options.ts';
+import { installPlayerPixelMovement } from './movement/player-movement.ts';
 
 export * from './api.ts';
 

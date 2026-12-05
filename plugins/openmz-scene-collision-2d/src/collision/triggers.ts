@@ -22,11 +22,7 @@ export interface TriggerUpdateResult {
  * Build a pixel-space probe rectangle extending `reachPx` in front of `actorShape`
  * along the character's 4-way facing direction (`2 | 4 | 6 | 8`).
  */
-export function buildActionProbeShape(
-  actorShape: CollisionShape,
-  direction: RMMZ.Direction,
-  reachPx = 16,
-): RectShape {
+export function buildActionProbeShape(actorShape: CollisionShape, direction: RMMZ.Direction, reachPx = 16): RectShape {
   const bounds = shapeBounds(actorShape);
   const reach = Math.max(1, reachPx);
   if (direction === 8) {

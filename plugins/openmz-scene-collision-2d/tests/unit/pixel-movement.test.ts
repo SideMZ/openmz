@@ -7,15 +7,19 @@ import {
   footPositionToRealTile,
   getCharacterCollisionShape,
   vectorToFacingDirection,
-} from '../../src/character-hitbox.ts';
-import { Collider2D } from '../../src/collider-2d.ts';
-import { stepCharacterPixelMove } from '../../src/pixel-movement.ts';
-import type { PixelMapMetrics, PixelMovableCharacter } from '../../src/pixel-movement.ts';
-import { createRectShape } from '../../src/shapes.ts';
-import type { TilePassabilityMap } from '../../src/tile-collider.ts';
-import { MapCollisionWorld } from '../../src/world.ts';
+} from '../../src/movement/character-hitbox.ts';
+import { Collider2D } from '../../src/collision/collider-2d.ts';
+import { stepCharacterPixelMove } from '../../src/movement/pixel-step.ts';
+import type { PixelMapMetrics, PixelMovableCharacter } from '../../src/movement/pixel-step.ts';
+import { createRectShape } from '../../src/collision/shapes.ts';
+import type { TilePassabilityMap } from '../../src/collision/tile-collider.ts';
+import { MapCollisionWorld } from '../../src/collision/world.ts';
 
-function createMockCharacter(x = 2, y = 2, direction: RMMZ.Direction = 2): PixelMovableCharacter & {
+function createMockCharacter(
+  x = 2,
+  y = 2,
+  direction: RMMZ.Direction = 2,
+): PixelMovableCharacter & {
   through: boolean;
   debugThrough: boolean;
   movementSuccess: boolean;

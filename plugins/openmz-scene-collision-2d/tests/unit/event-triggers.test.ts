@@ -1,16 +1,16 @@
 import { Node2D } from '@openmz/plugin-scene-core';
 import { describe, expect, it, vi } from 'vitest';
-import { Collider2D } from '../../src/collider-2d.ts';
-import { extractPageComments, parseHitboxNote, resolveEventHitbox } from '../../src/event-hitbox.ts';
-import { createCircleShape, createRectShape } from '../../src/shapes.ts';
+import { Collider2D } from '../../src/collision/collider-2d.ts';
+import { createCircleShape, createRectShape } from '../../src/collision/shapes.ts';
 import {
   buildActionProbeShape,
   buildTouchProbeShape,
   findOverlappingEvents,
   TriggerTracker,
-} from '../../src/triggers.ts';
-import type { TriggerEventCandidate } from '../../src/triggers.ts';
-import { MapCollisionWorld } from '../../src/world.ts';
+} from '../../src/collision/triggers.ts';
+import type { TriggerEventCandidate } from '../../src/collision/triggers.ts';
+import { MapCollisionWorld } from '../../src/collision/world.ts';
+import { extractPageComments, parseHitboxNote, resolveEventHitbox } from '../../src/movement/event-hitbox.ts';
 
 describe('event-hitbox parser', () => {
   it('parses circle, rect, and none hitbox tags from notes', () => {
@@ -83,7 +83,12 @@ describe('pixel event triggers', () => {
       { event: 'far', shape: createRectShape(128, 92, 148, 108), normalPriority: true, matchesTrigger: true },
       { event: 'near', shape: createRectShape(114, 92, 134, 108), normalPriority: true, matchesTrigger: true },
       { event: 'floor', shape: createRectShape(114, 92, 134, 108), normalPriority: false, matchesTrigger: true },
-      { event: 'wrong-trigger', shape: createRectShape(114, 92, 134, 108), normalPriority: true, matchesTrigger: false },
+      {
+        event: 'wrong-trigger',
+        shape: createRectShape(114, 92, 134, 108),
+        normalPriority: true,
+        matchesTrigger: false,
+      },
     ];
 
     expect(findOverlappingEvents(probe, player, candidates, true)).toEqual(['near', 'far']);

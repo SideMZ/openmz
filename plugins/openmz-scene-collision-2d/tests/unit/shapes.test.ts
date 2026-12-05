@@ -6,7 +6,7 @@ import {
   createRectShape,
   shapeBounds,
   translateShape,
-} from '../../src/shapes.ts';
+} from '../../src/collision/shapes.ts';
 
 describe('shapes', () => {
   it('computes AABB bounds and translates rect and circle shapes', () => {

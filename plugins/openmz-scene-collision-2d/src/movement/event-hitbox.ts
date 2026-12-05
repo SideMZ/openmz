@@ -42,11 +42,7 @@ export function parseHitboxNote(
   }
 
   let shape: CharacterHitboxShape =
-    match[1]?.toLowerCase() === 'rect'
-      ? 'rect'
-      : match[1]?.toLowerCase() === 'circle'
-        ? 'circle'
-        : base.shape;
+    match[1]?.toLowerCase() === 'rect' ? 'rect' : match[1]?.toLowerCase() === 'circle' ? 'circle' : base.shape;
   let radius = base.radius;
   let width = base.width;
   let height = base.height;
@@ -92,7 +88,9 @@ export function parseHitboxNote(
 /**
  * Extract comment text from an RMMZ event command list (codes 108 and 408).
  */
-export function extractPageComments(list: ReadonlyArray<{ readonly code: number; readonly parameters: ReadonlyArray<unknown> }>): string {
+export function extractPageComments(
+  list: ReadonlyArray<{ readonly code: number; readonly parameters: ReadonlyArray<unknown> }>,
+): string {
   const lines: Array<string> = [];
   for (const command of list) {
     if ((command.code === 108 || command.code === 408) && typeof command.parameters[0] === 'string') {

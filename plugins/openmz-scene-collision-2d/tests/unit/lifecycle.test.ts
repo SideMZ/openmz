@@ -1,9 +1,9 @@
 import { Game_SceneCore, Node2D } from '@openmz/plugin-scene-core';
 import type { Node } from '@openmz/plugin-scene-core';
 import { describe, expect, it, vi } from 'vitest';
-import { Collider2D } from '../../src/collider-2d.ts';
-import { createCircleShape } from '../../src/shapes.ts';
-import { MapCollisionWorld } from '../../src/world.ts';
+import { Collider2D } from '../../src/collision/collider-2d.ts';
+import { createCircleShape } from '../../src/collision/shapes.ts';
+import { MapCollisionWorld } from '../../src/collision/world.ts';
 
 describe('collision lifecycle and save/load persistence', () => {
   it('preserves runtime Collider2D mutations across JSON serialize/instantiate round-trips', () => {

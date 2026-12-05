@@ -1,13 +1,13 @@
+import { computeOverlap } from '../collision/shapes.ts';
+import type { CollisionShape } from '../collision/shapes.ts';
+import { buildActionProbeShape, buildTouchProbeShape, findOverlappingEvents } from '../collision/triggers.ts';
+import type { TriggerEventCandidate } from '../collision/triggers.ts';
+import type { MoveOptions, MoveResult } from '../collision/world.ts';
 import { characterFootPosition, defaultCharacterHitbox, getCharacterCollisionShape } from './character-hitbox.ts';
 import type { CharacterHitboxConfig } from './character-hitbox.ts';
 import { extractPageComments, resolveEventHitbox } from './event-hitbox.ts';
-import { stepCharacterPixelMove } from './pixel-movement.ts';
-import type { PixelMovementOptions } from './pixel-movement.ts';
-import { computeOverlap } from './shapes.ts';
-import type { CollisionShape } from './shapes.ts';
-import { buildActionProbeShape, buildTouchProbeShape, findOverlappingEvents } from './triggers.ts';
-import type { TriggerEventCandidate } from './triggers.ts';
-import type { MoveOptions, MoveResult } from './world.ts';
+import type { PixelMovementOptions } from './pixel-movement-options.ts';
+import { stepCharacterPixelMove } from './pixel-step.ts';
 
 export interface EventIntegrationOptions {
   readonly enabled: boolean;

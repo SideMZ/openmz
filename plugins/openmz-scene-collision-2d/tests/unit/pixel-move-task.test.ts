@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { createCircleShape } from '../../src/collision/shapes.ts';
 import {
   createMoveToPixelTask,
   createMoveTowardCharacterTask,
   stepPixelMoveTask,
-} from '../../src/pixel-move-task.ts';
-import type { PixelMoveTask, PixelTaskActor } from '../../src/pixel-move-task.ts';
-import { createCircleShape } from '../../src/shapes.ts';
+} from '../../src/movement/pixel-move-task.ts';
+import type { PixelMoveTask, PixelTaskActor } from '../../src/movement/pixel-move-task.ts';
 
 function createMockTaskActor(options: {
   x?: number;

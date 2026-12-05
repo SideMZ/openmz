@@ -1,6 +1,6 @@
 import { Game_SceneCore, Node, Node2D } from '@openmz/plugin-scene-core';
 import { describe, expect, it } from 'vitest';
-import { Collider2D } from '../../src/collider-2d.ts';
+import { Collider2D } from '../../src/collision/collider-2d.ts';
 
 describe('Collider2D', () => {
   it('registers on Game_SceneCore and round-trips through serialize/instantiate', () => {
