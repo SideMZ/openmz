@@ -4,7 +4,7 @@
   "description": "Serializable Sprite2D node for OpenMZ maps.",
   "private": true,
   "type": "module",
-  "exports": "./src/sprite-2d.ts",
+  "exports": "./src/api.ts",
   "scripts": {
     "build": "openmz build",
     "test": "vitest run",

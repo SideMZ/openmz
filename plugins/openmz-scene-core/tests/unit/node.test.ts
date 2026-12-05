@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { Node } from '../../src/core/node';
-import type { NodeConstructor } from '../../src/core/node';
+import { Node } from '../../src/nodes/node';
+import type { NodeConstructor } from '../../src/nodes/node';
 
 class TestNode extends Node {
   static readonly type = 'TestNode';

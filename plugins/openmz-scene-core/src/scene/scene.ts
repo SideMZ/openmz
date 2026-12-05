@@ -1,11 +1,11 @@
 import { Guard } from 'typebox/guard';
-import { Node } from './node';
-import type { NodeConstructor } from './node';
-import { Node2D } from './node-2d';
-import { installNodeExtension, NodeViewRegistry, validateNodeRegistration } from './node-extension';
-import type { NodeExtension, SceneView } from './node-extension';
-import { copyJson, readSceneData } from './scene-data';
-import type { JsonValue, SceneNodeData } from './scene-data';
+import { Node } from '../nodes/node';
+import type { NodeConstructor } from '../nodes/node';
+import { Node2D } from '../nodes/node-2d';
+import { installNodeExtension, NodeViewRegistry, validateNodeRegistration } from './extension';
+import type { NodeExtension, SceneView } from './extension';
+import { copyJson, readSceneData } from './schema';
+import type { JsonValue, SceneNodeData } from './schema';
 
 function isSubclassOf(ctor: NodeConstructor, base: NodeConstructor): boolean {
   for (

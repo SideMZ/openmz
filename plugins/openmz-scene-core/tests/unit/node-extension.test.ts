@@ -1,8 +1,8 @@
 import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { Node } from '../../src/core/node';
-import { Node2D } from '../../src/core/node-2d';
-import { Game_SceneCore } from '../../src/core/scene';
-import type { Material2D } from '../../src/core/scene-data';
+import { Node } from '../../src/nodes/node';
+import { Node2D } from '../../src/nodes/node-2d';
+import { Game_SceneCore } from '../../src/scene/scene';
+import type { Material2D } from '../../src/scene/schema';
 import { installLighting } from '../fixtures/lighting';
 import type { LitSpriteView } from '../fixtures/lighting';
 import { Surface as PluginSurface } from '../fixtures/surface';

@@ -2,9 +2,9 @@ import { Container, Point, RenderLayer } from 'pixi.js';
 import { afterEach, assert, expect, expectTypeOf, it, vi } from 'vitest';
 import { Game_SceneCore, Node, Node2D, ResourceManager } from '@openmz/plugin-scene-core';
 import type { JsonValue } from '@openmz/plugin-scene-core';
-import type { MapSceneSaveData } from '../../src/map-manager';
-import { getMapRoot, installSceneMap2D, setMapRoot } from '../../src/scene-map';
-import type { MapSpriteView } from '../../src/map';
+import type { MapSceneSaveData } from '../../src/manager';
+import { getMapRoot, installSceneMap2D, setMapRoot } from '../../src/hooks';
+import type { MapSpriteView } from '../../src/renderer';
 
 function setup(scenePathTemplate = '') {
   class Oak extends Node2D {
