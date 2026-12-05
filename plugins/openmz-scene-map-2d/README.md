@@ -4,7 +4,7 @@
 
 ## 自动加载、生命周期与存档
 
-- **静态场景 JSON**：插件参数 `scenePathTemplate` 默认为 `res://data/scenes/Map%1.json`（`%1` 替换为三位补零地图编号，留空可禁用自动加载）。切入尚未装载的地图时自动通过 `$gameScene.loadOptionalJson()` 读取并实例化；不存在对应文件时静默跳过。
+- **静态场景 JSON** 的路径由插件参数 `scenePathTemplate` 指定，默认为 `res://data/scenes/Map%1.json`（`%1` 替换为三位补零地图编号，留空可禁用自动加载）。首次进入地图时，管理器通过 `ResourceManager.loadOptionalJson(uri)` 读取场景数据，再调用 `$gameScene.instantiate(data)` 创建节点树。文件缺失时跳过。
 - **生命周期驱动**：`MapSceneManager` 跟随 `Game_Map.setup` 在换图时自动反激活旧地图根节点（`deactivateTree()`）并激活新地图根节点（`activateTree()`）；进入菜单或战斗仅销毁/重建视图，不会反激活地图逻辑树。
 - **存档持久化**：通过 `DataManager.makeSaveContents` / `extractSaveContents` 自动随 MZ 存档序列化与恢复所有已装载或修改过的地图场景树；新游戏或读档前通过 `DataManager.createGameObjects` 重置状态。
 

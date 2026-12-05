@@ -35,7 +35,9 @@ oak.frame = 1; // Show the second frame.
 | `frame`            | `0`    | 从 0 开始的帧编号，或图集中的帧名称                             |
 | `region`           | `null` | 单图模式下指定像素矩形 `{ x, y, width, height }` 内划分网格帧   |
 
-单图模式下，`gridFrameCount` 返回 `columns * rows`。网格帧从左到右、从上到下排列，每帧尺寸向下取整到像素；帧编号超出网格时显示最后一帧。单图与图集均通过 `$gameScene.loadTexture()` / `$gameScene.loadAtlas()` 加载，自动兼容 `resourceDir` 与 MZ 图片加密（`.png_`）。
+单图模式下，插件通过 `ResourceManager.loadTexture(uri)` 加载图片。`gridFrameCount` 返回 `columns * rows`。网格帧从左到右、从上到下排列，每帧尺寸向下取整到像素。帧编号超出网格时显示最后一帧。
+
+单图和图集的 `res://` 路径都相对于 `resourceDir`。开启 MZ 图片加密后，`texture` 和图集的 `meta.image` 仍填写 `.png` 路径，插件自动读取对应的 `.png_` 文件。
 
 ## 不等尺寸图集
 
@@ -45,6 +47,6 @@ oak.frame = 1; // Show the second frame.
 { "x": 168, "y": 144, "atlas": "res://img/pictures/characters.json", "frame": "walk_01.png" }
 ```
 
-插件通过 `$gameScene.loadAtlas()` 加载图集，使用 PixiJS 解析的裁切偏移、原始尺寸和旋转信息。帧有 `anchor` 时使用该锚点，否则默认对齐底部中央。运行时给 `frame` 赋帧名称即可切换；数字按图集帧的枚举顺序选择，超出时显示最后一帧，名称找不到时画面为空。把 `atlas` 设为空字符串会切回 `texture`。
+插件通过 `ResourceManager.loadAtlas(uri)` 加载图集，使用 PixiJS 解析的裁切偏移、原始尺寸和旋转信息。帧有 `anchor` 时使用该锚点，否则默认对齐底部中央。运行时给 `frame` 赋帧名称即可切换。数字按图集帧的枚举顺序选择，超出时显示最后一帧，名称找不到时画面为空。把 `atlas` 设为空字符串会切回 `texture`。
 
 表中的属性会随 `$gameScene.serialize(root)` 保存。JavaScript 可通过 `OpenMz.SceneSprite2D.Sprite2D` 创建节点，TypeScript 可从 `@openmz/plugin-scene-sprite-2d` 导入同名类。
