@@ -24,6 +24,7 @@ it('installs the standalone map hooks only in playtest', async () => {
         PluginManager: { parameters: () => ({}) },
         Utils: { isOptionValid: (flag: string) => playtest && flag === 'test' },
         Scene_Map: { prototype },
+        Window_Base: Object,
       });
       expect(prototype.isMapTouchOk === original).toBe(!playtest);
       expect(prototype.isMapTouchOk()).toBe(true);

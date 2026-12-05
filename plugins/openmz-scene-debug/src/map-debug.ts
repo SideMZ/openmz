@@ -2,15 +2,144 @@ import type { Node2D } from '@openmz/plugin-scene-core';
 // Load the optional map plugin's Spriteset_Map declarations at type-check time.
 import type {} from '@openmz/plugin-scene-map-2d';
 import { createNodeOutline } from './node-outline';
-import { drawBoundaries, inspectCell, inspectNode } from './inspection';
+import { drawBoundaries, drawPassage, inspectCell, inspectNode } from './inspection';
+import { drawStatusIcon } from './status-icon';
+import type { StatusIcon } from './status-icon';
+
+const windowMargin = 8;
+const iconSize = 16;
+const iconGap = 4;
+const badgePadding = 6;
+
+interface DebugWindowOptions {
+  icon?: StatusIcon;
+  badges?: Array<{ text: string; icon?: StatusIcon }>;
+  details?: string;
+  blockedSides?: number;
+}
+
+class DebugWindow extends Window_Base {
+  readonly #title: string;
+  #content?: string;
+
+  constructor(title: string) {
+    super(new Rectangle(windowMargin, windowMargin, Math.min(354, Graphics.boxWidth - windowMargin * 2), 72));
+    this.#title = title;
+  }
+
+  containsTouch(): boolean {
+    if (!this.visible) {
+      return false;
+    }
+    const { x, y } = this.toLocal({ x: TouchInput.x, y: TouchInput.y });
+    return x >= 0 && y >= 0 && x < this.width && y < this.height;
+  }
+
+  refresh(summary: string, { icon, badges = [], details = '', blockedSides }: DebugWindowOptions = {}): void {
+    const content = JSON.stringify([summary, icon, badges, details, blockedSides]);
+    if (this.#content === content) {
+      return;
+    }
+    this.#content = content;
+    const fontSize = Math.round($gameSystem.mainFontSize() * 0.75);
+    const lineHeight = fontSize + 7;
+    this.contents.fontSize = fontSize;
+    const diagramSize = blockedSides === undefined ? 0 : Math.min(52, Math.floor(this.innerWidth / 3));
+    const summaryWidth = diagramSize ? this.innerWidth - diagramSize - windowMargin : this.innerWidth;
+    const summaryIndent = icon ? iconSize + iconGap : 0;
+    const summaryLines = this.#wrapText(summary, summaryWidth - summaryIndent);
+    const detailLines = details ? this.#wrapText(details, this.innerWidth) : [];
+    const summaryY = lineHeight + 4;
+    let badgeX = 0;
+    let badgeY = summaryY + lineHeight * summaryLines.length;
+    const badgeLayout = badges.map((badge) => {
+      const indent = badge.icon ? iconSize + iconGap : 0;
+      const width = Math.min(summaryWidth, Math.ceil(this.textWidth(badge.text)) + 2 * badgePadding + indent);
+      if (badgeX > 0 && badgeX + width > summaryWidth) {
+        badgeX = 0;
+        badgeY += lineHeight + iconGap;
+      }
+      const position = { ...badge, x: badgeX, y: badgeY, width, indent };
+      badgeX += width + iconGap;
+      return position;
+    });
+    const headerHeight = Math.max(diagramSize, badgeY + (badges.length ? lineHeight : 0));
+    const height = this.padding * 2 + headerHeight + lineHeight * detailLines.length;
+    if (this.height !== height) {
+      this.height = height;
+      this.createContents();
+    } else {
+      this.contents.clear();
+    }
+    this.contents.fontSize = fontSize;
+    this.changeTextColor(ColorManager.systemColor());
+    this.contents.drawText(this.#title, 0, 0, summaryWidth, lineHeight, 'left');
+    this.resetTextColor();
+    const iconOffset = (lineHeight - iconSize) / 2;
+    if (icon) {
+      drawStatusIcon(this.contents, icon, 0, summaryY + iconOffset);
+    }
+    summaryLines.forEach((line, index) =>
+      this.contents.drawText(
+        line,
+        summaryIndent,
+        summaryY + index * lineHeight,
+        summaryWidth - summaryIndent,
+        lineHeight,
+        'left',
+      ),
+    );
+    for (const badge of badgeLayout) {
+      this.contents.fillRect(badge.x, badge.y + 1, badge.width, lineHeight - 2, 'rgba(14, 24, 34, 0.68)');
+      if (badge.icon) {
+        drawStatusIcon(this.contents, badge.icon, badge.x + badgePadding, badge.y + iconOffset);
+      }
+      this.contents.drawText(
+        badge.text,
+        badge.x + badgePadding + badge.indent,
+        badge.y,
+        badge.width - 2 * badgePadding - badge.indent,
+        lineHeight,
+        'left',
+      );
+    }
+    detailLines.forEach((line, index) =>
+      this.contents.drawText(line, 0, headerHeight + index * lineHeight, this.innerWidth, lineHeight, 'left'),
+    );
+    if (blockedSides !== undefined) {
+      drawPassage(
+        this.contents,
+        this.innerWidth - diagramSize,
+        (headerHeight - diagramSize) / 2,
+        diagramSize,
+        blockedSides,
+      );
+    }
+  }
+
+  #wrapText(text: string, width: number): Array<string> {
+    const lines: Array<string> = [];
+    for (const paragraph of text.split('\n')) {
+      let line = '';
+      for (const char of paragraph) {
+        if (line && this.textWidth(line + char) > width) {
+          lines.push(line);
+          line = '';
+        }
+        line += char;
+      }
+      lines.push(line);
+    }
+    return lines;
+  }
+}
 
 class MapDebugView {
   readonly #scene: Scene_Map;
   readonly #boundaries = new PIXI.Graphics();
   readonly #cursor = new PIXI.Graphics();
-  readonly #panel = new Window_Base(new Rectangle(8, 8, Math.min(354, Graphics.boxWidth - 16), 72));
-  readonly #key: string;
-  #content?: string;
+  readonly #mapWindow: DebugWindow;
+  #nodeWindow?: DebugWindow;
   #outline?: ReturnType<typeof createNodeOutline>;
   #outlinedSprite?: Sprite;
   #hoveredCell?: { x: number; y: number };
@@ -25,8 +154,8 @@ class MapDebugView {
     document.addEventListener('pointerleave', this.#leave);
     const base = scene._spriteset._baseSprite;
     base.addChild(this.#boundaries, this.#cursor);
-    this.#key = key;
-    scene.addWindow(this.#panel);
+    this.#mapWindow = new DebugWindow(`地图调试  ·  ${key}`);
+    scene.addWindow(this.#mapWindow);
   }
 
   #cellAt(canvasX: number, canvasY: number) {
@@ -73,22 +202,23 @@ class MapDebugView {
     if (
       TouchInput.isTriggered() &&
       !this.#scene.isAnyButtonPressed() &&
-      !this.#panel.getBounds().rectangle.contains(TouchInput.x, TouchInput.y)
+      !this.#mapWindow.containsTouch() &&
+      !this.#nodeWindow?.containsTouch()
     ) {
       const cell = this.#cellAt(TouchInput.x, TouchInput.y);
       this.#hoveredCell = cell;
       this.#selected = spriteset.pickSceneNode?.(TouchInput.x, TouchInput.y);
-      const alreadyPinned = this.#pinnedCell?.x === cell.x && this.#pinnedCell.y === cell.y;
-      this.#pinnedCell = this.#selected || alreadyPinned || !$gameMap.isValid(cell.x, cell.y) ? undefined : cell;
+      if (!this.#selected) {
+        const alreadyPinned = this.#pinnedCell?.x === cell.x && this.#pinnedCell.y === cell.y;
+        this.#pinnedCell = alreadyPinned || !$gameMap.isValid(cell.x, cell.y) ? undefined : cell;
+      }
     }
     const sprite = this.#selected && spriteset.getSceneNodeSprite?.(this.#selected);
     this.#setOutline(sprite);
-    this.#cursor.clear();
-    if (sprite && this.#selected) {
-      this.#refreshWindow(inspectNode(this.#selected));
-      return;
+    if (!sprite) {
+      this.#selected = undefined;
     }
-    this.#selected = undefined;
+    this.#cursor.clear();
     const { x, y } = this.#pinnedCell ?? this.#hoveredCell ?? $gamePlayer;
     const valid = $gameMap.isValid(x, y);
     if (valid) {
@@ -98,14 +228,46 @@ class MapDebugView {
         .rect(px + 2, py + 2, w - 4, h - 4)
         .fill('rgba(99, 229, 237, 0.16)')
         .stroke({ color: 0x84_f4_ff, width: 2 });
+      const { regionId, terrainTag, details, blockedSides } = inspectCell(x, y);
+      this.#mapWindow.refresh(`(${x}, ${y})`, {
+        icon: this.#pinnedCell ? 'locked' : 'tile',
+        badges: [{ text: `区域 ${regionId}` }, { text: `地形 ${terrainTag}` }],
+        details,
+        blockedSides,
+      });
+    } else {
+      this.#mapWindow.refresh('地图范围外');
+    }
+    this.#updateNodeWindow();
+  }
+
+  #updateNodeWindow(): void {
+    if (this.#selected) {
+      if (!this.#nodeWindow) {
+        this.#nodeWindow = new DebugWindow('节点属性');
+        this.#scene.addWindow(this.#nodeWindow);
+      }
+      this.#nodeWindow.refresh(inspectNode(this.#selected), {
+        badges: [
+          { text: '自身', icon: this.#selected.visible ? 'visible' : 'hidden' },
+          { text: '继承', icon: this.#selected.worldVisible ? 'visible' : 'hidden' },
+        ],
+      });
+      this.#nodeWindow.show();
+    } else {
+      this.#nodeWindow?.hide();
     }
 
-    const cellInfo = valid ? inspectCell(x, y) : '地图范围外';
-    const lines = [this.#pinnedCell ? `已锁定 · ${cellInfo}` : cellInfo, '红线 阻断边界   /   斜纹 四面封闭'];
-    if (spriteset.pickSceneNode) {
-      lines.push('点击地图上的节点查看属性');
+    const nodeWindow = this.#nodeWindow?.visible ? this.#nodeWindow : undefined;
+    const mapHeight = this.#mapWindow.height;
+    const gap = nodeWindow ? windowMargin : 0;
+    const height = mapHeight + (nodeWindow?.height ?? 0);
+    const scale = Math.min(1, (Graphics.boxHeight - windowMargin * 2 - gap) / height);
+    this.#mapWindow.scale.set(scale);
+    if (nodeWindow) {
+      nodeWindow.y = this.#mapWindow.y + mapHeight * scale + gap;
+      nodeWindow.scale.set(scale);
     }
-    this.#refreshWindow(lines.join('\n'));
   }
 
   #setOutline(sprite: Sprite | undefined): void {
@@ -123,44 +285,6 @@ class MapDebugView {
     }
   }
 
-  #refreshWindow(content: string): void {
-    if (this.#content === content) {
-      return;
-    }
-    this.#content = content;
-    const panel = this.#panel;
-    const fontSize = Math.round($gameSystem.mainFontSize() * 0.75);
-    const lineHeight = fontSize + 7;
-    panel.contents.fontSize = fontSize;
-    const lines: Array<string> = [];
-    for (const paragraph of content.split('\n')) {
-      let line = '';
-      for (const char of paragraph) {
-        if (line && panel.textWidth(line + char) > panel.innerWidth) {
-          lines.push(line);
-          line = '';
-        }
-        line += char;
-      }
-      lines.push(line);
-    }
-    const height = panel.padding * 2 + lineHeight * (1 + lines.length) + 4;
-    if (panel.height !== height) {
-      panel.height = height;
-      panel.createContents();
-      panel.scale.set(Math.min(1, (Graphics.boxHeight - 16) / height));
-    } else {
-      panel.contents.clear();
-    }
-    panel.contents.fontSize = fontSize;
-    panel.changeTextColor(ColorManager.systemColor());
-    panel.contents.drawText(`地图调试  ·  ${this.#key}`, 0, 0, panel.innerWidth, lineHeight, 'left');
-    panel.resetTextColor();
-    lines.forEach((line, index) =>
-      panel.contents.drawText(line, 0, (index + 1) * lineHeight + 4, panel.innerWidth, lineHeight, 'left'),
-    );
-  }
-
   destroy(): void {
     document.removeEventListener('pointermove', this.#track);
     document.removeEventListener('pointerleave', this.#leave);
@@ -168,7 +292,8 @@ class MapDebugView {
     this.#cursor.destroy();
     this.#setOutline(undefined);
     this.#outline?.destroy();
-    this.#panel.destroy({ children: true });
+    this.#mapWindow.destroy({ children: true });
+    this.#nodeWindow?.destroy({ children: true });
   }
 }
 
