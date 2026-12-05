@@ -1,0 +1,218 @@
+import { Type } from 'typebox';
+import { Check } from 'typebox/value';
+import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { Node } from '../../src/nodes/node';
+import { Node2D } from '../../src/nodes/node-2d';
+import { getEditorMeta, Prop } from '../../src/nodes/props';
+import type { ExportedProps } from '../../src/nodes/props';
+import { Game_SceneCore } from '../../src/scene/scene';
+import { material2DSchema } from '../../src/scene/schema';
+import type { Material2D } from '../../src/scene/schema';
+
+describe('offline scene data', () => {
+  it('derives world pixels and visibility through logical groups, including after moving and reparenting', () => {
+    const tree = new Node2D('tree');
+    const group = tree.addChild(new Node('parts'));
+    const sign = group.addChild(new Node2D('sign'));
+    tree.x = 137;
+    tree.y = 92;
+    sign.x = -4;
+    sign.y = 2;
+    expect([sign.worldX, sign.worldY, sign.worldVisible]).toEqual([133, 94, true]);
+    tree.x += 10;
+    tree.visible = false;
+    expect([sign.worldX, sign.visible, sign.worldVisible]).toEqual([143, true, false]);
+    tree.removeChild(group);
+    const other = new Node2D('other');
+    other.y = -20;
+    other.addChild(group);
+    expect([sign.worldX, sign.worldY, sign.worldVisible]).toEqual([-4, -18, true]);
+    expect([sign.x, sign.y]).toEqual([-4, 2]);
+    sign.visible = false;
+    expect(sign.worldVisible).toBe(false);
+    expect(() => {
+      sign.y = 0.5;
+    }).toThrow(/integer/);
+    expect(() => {
+      // @ts-expect-error -- Verify runtime rejection for non-boolean visible values.
+      sign.visible = 0;
+    }).toThrow(/boolean/);
+    expect(sign.y).toBe(2);
+  });
+
+  it('restores registered subclasses in order without entering or readying them', () => {
+    const entered = vi.fn();
+    const ready = vi.fn();
+    class Sign extends Node2D {
+      static override readonly type = 'Sign';
+      onEnterTree = entered;
+      onReady = ready;
+    }
+    const scene = new Game_SceneCore();
+    scene.register(Sign);
+    const root = scene.instantiate({
+      type: 'Node',
+      id: 'root',
+      props: {},
+      children: [
+        { type: 'Sign', id: 'a', props: { x: -3, visible: false }, children: [] },
+        { type: 'Sign', id: 'b', props: {}, children: [] },
+      ],
+    });
+    expect(root.children.map((node) => node.id)).toEqual(['a', 'b']);
+    const first = root.children[0];
+    assert.instanceOf(first, Sign);
+    expect(first.parent).toBe(root);
+    expect([first.x, first.y, first.visible]).toEqual([-3, 0, false]);
+    expect(entered).not.toHaveBeenCalled();
+    expect(ready).not.toHaveBeenCalled();
+    root.activateTree();
+    expect(entered).toHaveBeenCalledTimes(2);
+    expect(ready).toHaveBeenCalledTimes(2);
+  });
+
+  it('round-trips declared fields and unknown material models by value, without any renderer', () => {
+    class Surface extends Node.make({
+      type: 'Surface',
+      extends: Node2D,
+      exports: {
+        material: Prop.meta(material2DSchema, { default: { textures: {} }, group: 'Rendering' }),
+      },
+    }) {
+      temporary = 'runtime only';
+    }
+    const scene = new Game_SceneCore();
+    scene.register(Surface);
+    const data = {
+      type: 'Surface',
+      id: 'oak',
+      props: {
+        x: 137,
+        y: 92,
+        visible: true,
+        material: {
+          model: 'unknown/lit',
+          textures: { baseColor: 'res://oak.png', normal: 'res://oak.normal.png' },
+          params: { strength: 0.8, flags: [true, null] },
+        },
+      },
+      children: [{ type: 'Node2D', id: 'sign', props: { x: 12, y: 3, visible: false }, children: [] }],
+    };
+    expect(Check(material2DSchema, data.props.material)).toBe(true);
+    expect(Check(material2DSchema, { textures: { normal: 123 } })).toBe(false);
+    const first = scene.instantiate(data);
+    const second = scene.instantiate(data);
+    assert.instanceOf(first, Surface);
+    expectTypeOf(first.material).toEqualTypeOf<Material2D>();
+    expect(scene.serialize(first)).toEqual(data);
+    first.x++;
+    first.material.textures.normal = 'res://other.png';
+    const saved = scene.serialize(first);
+    first.material.textures.normal = 'res://latest.png';
+    expect(scene.serialize(second)).toEqual(data);
+    expect(data.props.material.textures.normal).toBe('res://oak.normal.png');
+    const json = JSON.stringify(saved);
+    const restored = scene.instantiate(JSON.parse(json));
+    assert.instanceOf(restored, Surface);
+    expect(restored.x).toBe(138);
+    expect(restored.material.textures.normal).toBe('res://other.png');
+    expect(scene.serialize(restored)).toEqual(saved);
+  });
+
+  it('rejects malformed nodes, duplicate sibling ids, unknown types, undeclared fields and invalid setter values', () => {
+    const scene = new Game_SceneCore();
+    const root = { type: 'Node2D', id: 'root', props: {}, children: [] };
+    expect(() => scene.instantiate({ ...root, children: {} })).toThrow(/expected a scene node/i);
+    expect(() => scene.instantiate({ ...root, children: [{ ...root, type: 'Missing', id: 'leaf' }] })).toThrow(
+      '$.children[0]: unknown node type "Missing" for "leaf"',
+    );
+    expect(() =>
+      scene.instantiate({
+        ...root,
+        children: [
+          { type: 'Node', id: 'dup', props: {}, children: [] },
+          { type: 'Node', id: 'dup', props: {}, children: [] },
+        ],
+      }),
+    ).toThrow(/Duplicate sibling node id "dup"/);
+    expect(() => scene.instantiate({ ...root, props: { worldX: 1 } })).toThrow(/worldX: not exported/);
+    expect(() => scene.instantiate({ ...root, props: { x: 0.5 } })).toThrow(/integer/);
+  });
+
+  it('does not silently drop or coerce non-JSON exports', () => {
+    class Custom extends Node {
+      static override readonly type = 'Custom';
+      static override readonly exports = { value: Type.Any() };
+      value: unknown;
+    }
+    const scene = new Game_SceneCore();
+    scene.register(Custom);
+    const node = new Custom('node');
+    for (const invalid of [undefined, Infinity, new Map()]) {
+      node.value = invalid;
+      expect(() => scene.serialize(node)).toThrow(/node.props.value/);
+    }
+    const cyclic: Array<unknown> = [];
+    cyclic.push(cyclic);
+    node.value = cyclic;
+    expect(() => scene.serialize(node)).toThrow(/circular JSON/);
+  });
+
+  it('auto-generates typed accessors, isolated defaults, editor metadata and propertyChanged signals via Node.make', () => {
+    const PropNode = Node.make({
+      type: 'PropNode',
+      extends: Node2D,
+      exports: {
+        tint: Prop.color({ default: '#ffffff', group: 'Visual', title: 'Tint Color' }),
+        blend: Prop.enum(['normal', 'add', 'multiply'], { default: 'normal', group: 'Visual' }),
+        intensity: Prop.number({ min: 0, max: 1, default: 0.5, widget: 'slider', step: 0.05 }),
+        icon: Prop.resource({ default: '', kind: 'texture', accept: ['.png'] }),
+        tags: Prop.array(Prop.string(), { default: ['default'] }),
+      },
+    });
+
+    type PropNodeProps = ExportedProps<typeof PropNode.exports>;
+    expectTypeOf<PropNodeProps['blend']>().toEqualTypeOf<'normal' | 'add' | 'multiply'>();
+    expectTypeOf<PropNodeProps['x']>().toEqualTypeOf<number>();
+
+    const scene = new Game_SceneCore();
+    scene.register(PropNode);
+    const schema = scene.getNodeSchema('PropNode');
+    assert.isDefined(schema);
+    expect(
+      Check(schema, { x: 0, y: 0, visible: true, tint: '#fff', blend: 'add', intensity: 0.8, icon: '', tags: [] }),
+    ).toBe(true);
+    expect(getEditorMeta(PropNode.exports.intensity)).toEqual({ widget: 'slider', step: 0.05 });
+    expect(getEditorMeta(PropNode.exports.icon)).toEqual({
+      widget: 'resource',
+      resource: { kind: 'texture', accept: ['.png'] },
+    });
+
+    const a = new PropNode('a');
+    const b = new PropNode('b');
+    // Defaults are deep-cloned per instance.
+    a.tags.push('hero');
+    expect(b.tags).toEqual(['default']);
+
+    const changed: Array<string> = [];
+    const disconnect = a.propertyChanged.connect((prop) => changed.push(prop));
+    a.x = 10;
+    a.x = 10;
+    a.blend = 'add';
+    a.intensity = 1;
+    disconnect();
+    a.y = 20;
+    expect(changed).toEqual(['x', 'blend', 'intensity']);
+
+    expect(() => {
+      a.intensity = 1.5;
+    }).toThrow(RangeError);
+    expect(() => {
+      // @ts-expect-error -- Verify runtime rejection for invalid enum value.
+      a.blend = 'screen';
+    }).toThrow(TypeError);
+    expect(() => {
+      a.icon = 'not-res.png';
+    }).toThrow(/res:\/\//);
+  });
+});

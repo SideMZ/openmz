@@ -79,9 +79,7 @@ pnpm build
 │   ├── cli/              # 插件命令行、配置与 Node 构建 API
 │   ├── build-utils/      # 内部工具：AST 原型转换、插件宏编译、Rolldown 打包与格式化
 │   └── release-spec/     # 内部协议：发布清单、版本比较与 tar 归档
-├── plugins/              # 独立插件子包（构建产物持续发布至 plugins 分支）
-│   ├── openmz-updater/   # 更新器插件子包（输出 dist/OpenMzUpdater.js）
-│   └── openmz-pixi-3d/   # PixiJS 3D 暴露插件子包（输出 dist/OpenMzPixi3D.js）
+├── plugins/              # 独立插件子包
 └── vendor/js/            # 原版 RPG Maker MZ 参考与默认运行库（只读）
 ```
 
@@ -89,7 +87,7 @@ pnpm build
 
 - [插件兼容性与 PixiJS 迁移](./docs/plugin-compatibility.md)
 - [构建原理与转换规则](./docs/architecture.md)
-- [OpenMzUpdater 更新器插件](./plugins/openmz-updater/README.md)
+- [插件目录](./plugins/README.md)
 - [开发、测试与发布指南](./docs/development.md)
 
 ## 许可证

@@ -1,0 +1,22 @@
+{
+  "name": "@openmz/plugin-scene-map-2d",
+  "version": "2.0.0-beta.6",
+  "description": "SceneCore 2D extension for RPG Maker MZ Scene_Map.",
+  "private": true,
+  "type": "module",
+  "exports": "./src/api.ts",
+  "scripts": {
+    "build": "openmz build",
+    "test": "vitest run",
+    "test:unit": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@openmz/cli": "workspace:*",
+    "@openmz/core": "workspace:*",
+    "@openmz/plugin": "workspace:*",
+    "@openmz/plugin-scene-core": "workspace:*",
+    "pixi.js": "catalog:"
+  }
+}

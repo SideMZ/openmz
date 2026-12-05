@@ -207,6 +207,9 @@ catalogs:
     citty:
       specifier: ^0.2.2
       version: 0.2.2
+    core-js-pure:
+      specifier: ^3.51.0
+      version: 3.51.0
     oxfmt:
       specifier: ^0.80.0
       version: 0.80.0
@@ -374,6 +377,100 @@ importers:
       '@openmz/plugin':
         specifier: workspace:*
         version: link:../../packages/plugin
+
+  plugins/openmz-scene-collision-2d:
+    devDependencies:
+      '@openmz/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@openmz/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@openmz/plugin':
+        specifier: workspace:*
+        version: link:../../packages/plugin
+      '@openmz/plugin-scene-core':
+        specifier: workspace:*
+        version: link:../openmz-scene-core
+      '@openmz/plugin-scene-map-2d':
+        specifier: workspace:*
+        version: link:../openmz-scene-map-2d
+
+  plugins/openmz-scene-core:
+    dependencies:
+      typebox:
+        specifier: 'catalog:'
+        version: 1.4.7
+    devDependencies:
+      '@openmz/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@openmz/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@openmz/plugin':
+        specifier: workspace:*
+        version: link:../../packages/plugin
+      core-js-pure:
+        specifier: 'catalog:'
+        version: 3.51.0
+
+  plugins/openmz-scene-debug:
+    devDependencies:
+      '@openmz/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@openmz/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@openmz/plugin':
+        specifier: workspace:*
+        version: link:../../packages/plugin
+      '@openmz/plugin-scene-collision-2d':
+        specifier: workspace:*
+        version: link:../openmz-scene-collision-2d
+      '@openmz/plugin-scene-core':
+        specifier: workspace:*
+        version: link:../openmz-scene-core
+      '@openmz/plugin-scene-map-2d':
+        specifier: workspace:*
+        version: link:../openmz-scene-map-2d
+
+  plugins/openmz-scene-map-2d:
+    devDependencies:
+      '@openmz/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@openmz/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@openmz/plugin':
+        specifier: workspace:*
+        version: link:../../packages/plugin
+      '@openmz/plugin-scene-core':
+        specifier: workspace:*
+        version: link:../openmz-scene-core
+      pixi.js:
+        specifier: 'catalog:'
+        version: 8.23.0
+
+  plugins/openmz-scene-sprite-2d:
+    devDependencies:
+      '@openmz/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@openmz/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@openmz/plugin':
+        specifier: workspace:*
+        version: link:../../packages/plugin
+      '@openmz/plugin-scene-core':
+        specifier: workspace:*
+        version: link:../openmz-scene-core
+      '@openmz/plugin-scene-map-2d':
+        specifier: workspace:*
+        version: link:../openmz-scene-map-2d
 
   plugins/openmz-updater:
     dependencies:
@@ -1289,6 +1386,9 @@ packages:
 
   convert-source-map@2.0.0:
     resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
+
+  core-js-pure@3.51.0:
+    resolution: {integrity: sha512-NE4SFDJ+qzQeqHG2vVSNwopzS6zZNPYJ5kinIqs+OofTqGzOmICgT89E/yvS9XY7rwb3eU1utWXTJ9nVFqv74A==}
 
   defu@6.1.7:
     resolution: {integrity: sha512-7z22QmUWiQ/2d0KkdYmANbRUVABpZ9SNYyH5vx6PZ+nE5bcC0l7uFvEfHlyld/HcGBFTL536ClDt3DEcSlEJAQ==}
@@ -2397,6 +2497,8 @@ snapshots:
   confbox@0.3.2: {}
 
   convert-source-map@2.0.0: {}
+
+  core-js-pure@3.51.0: {}
 
   defu@6.1.7: {}
 

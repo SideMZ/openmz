@@ -1,0 +1,668 @@
+import { Container, Point, RenderLayer } from 'pixi.js';
+import { afterEach, assert, expect, expectTypeOf, it, vi } from 'vitest';
+import { Game_SceneCore, Node, Node2D, ResourceManager } from '@openmz/plugin-scene-core';
+import type { JsonValue } from '@openmz/plugin-scene-core';
+import type { MapSceneSaveData } from '../../src/manager';
+import type { MapSpriteView } from '../../src/renderer';
+
+// RMMZ loads Sprite before evaluating plugins that subclass it.
+class MapSprite extends Container {
+  anchor = new Point();
+  z = 0;
+}
+vi.stubGlobal('Sprite', MapSprite);
+const { installSceneMap2D } = await import('../../src/hooks');
+
+function setup(scenePathTemplate = '') {
+  class Oak extends Node2D {
+    static override readonly type: string = 'Oak';
+  }
+  const scene = new Game_SceneCore();
+  scene.register(Oak);
+  const camera = { x: 0, y: 0 };
+  const destroyed = vi.fn();
+  const catchException = vi.fn();
+
+  class MapSpriteset {
+    declare getSceneNodeSprite: Spriteset_Map['getSceneNodeSprite'];
+    _baseSprite = new Container();
+    _tilemap = new Container();
+    initialize() {
+      this._baseSprite.addChild(this._tilemap);
+    }
+    update() {}
+    destroy() {
+      destroyed();
+      this._baseSprite.destroy({ children: true });
+    }
+  }
+
+  let currentMapId = 1;
+  class FakeGameMap {
+    setup(mapId: number) {
+      currentMapId = mapId;
+    }
+    mapId() {
+      return currentMapId;
+    }
+    tileWidth() {
+      return 48;
+    }
+    tileHeight() {
+      return 32;
+    }
+    displayX() {
+      return camera.x;
+    }
+    displayY() {
+      return camera.y;
+    }
+    adjustX(x: number) {
+      return x - camera.x;
+    }
+    adjustY(y: number) {
+      return y - camera.y;
+    }
+  }
+
+  interface FakeSaveContents {
+    mapId: number;
+    openmzSceneMap2d?: MapSceneSaveData;
+  }
+
+  let gameMap = new FakeGameMap();
+  const dataManager = {
+    createGameObjects() {
+      gameMap = new FakeGameMap();
+      vi.stubGlobal('$gameMap', gameMap);
+    },
+    makeSaveContents(): FakeSaveContents {
+      return { mapId: gameMap.mapId() };
+    },
+    extractSaveContents(contents: FakeSaveContents) {
+      currentMapId = contents.mapId;
+    },
+  };
+
+  class MapScene {
+    _spriteset = new MapSpriteset();
+    createSpriteset() {
+      this._spriteset.initialize();
+      this._spriteset.update();
+    }
+    isReady() {
+      return true;
+    }
+    update() {
+      this._spriteset.update();
+    }
+    destroy() {
+      this._spriteset.destroy();
+    }
+  }
+
+  vi.stubGlobal('PIXI', { RenderLayer });
+  vi.stubGlobal('Graphics', { width: 816, height: 624 });
+  vi.stubGlobal('Spriteset_Map', MapSpriteset);
+  vi.stubGlobal('Game_Map', FakeGameMap);
+  vi.stubGlobal('DataManager', dataManager);
+  vi.stubGlobal('SceneManager', { catchException });
+  vi.stubGlobal('Scene_Map', MapScene);
+  vi.stubGlobal('$gameScene', scene);
+  vi.stubGlobal('$gameMap', gameMap);
+
+  vi.stubGlobal('$gameMapScenes', undefined);
+  installSceneMap2D(scenePathTemplate);
+  dataManager.createGameObjects();
+
+  function restoreRoot(type: string, id = 'map') {
+    dataManager.extractSaveContents({
+      mapId: 1,
+      openmzSceneMap2d: { 1: { type, id, props: {}, children: [] } },
+    });
+    const root = $gameMapScenes.currentRoot();
+    assert.isDefined(root);
+    return root;
+  }
+
+  return {
+    Oak,
+    scene,
+    camera,
+    MapScene,
+    MapSpriteset,
+    destroyed,
+    restoreRoot,
+    dataManager,
+    getGameMap: () => gameMap,
+    catchException,
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it('binds registered subtypes, projects foot positions and worldVisible, and rebinds after returning to the map', () => {
+  const { Oak, scene, MapScene, camera, restoreRoot } = setup();
+  class Pine extends Oak {}
+  const views: Array<MapSpriteView> = [];
+  const release = vi.fn();
+  const overlays: Array<MapSpriteView> = [];
+  scene.extendNode<InstanceType<typeof Oak>>('Oak', {
+    views: {
+      'openmz-scene-map/2d'(node, view) {
+        expectTypeOf(node).toEqualTypeOf<InstanceType<typeof Oak>>();
+        expectTypeOf(view).toEqualTypeOf<MapSpriteView>();
+        views.push(view);
+        return release;
+      },
+    },
+  });
+  scene.extendNode('Oak', {
+    views: {
+      'openmz-scene-map/2d'(_node, view) {
+        overlays.push(view);
+      },
+    },
+  });
+  const root = restoreRoot('Node2D', 'area');
+  assert.instanceOf(root, Node2D);
+  const group = root.addChild(new Node('trees'));
+  const pine = group.addChild(new Pine('pine'));
+  root.x = 100;
+  pine.x = 20;
+  pine.y = 83;
+  expect($gameMapScenes.root(1)).toBe(root);
+
+  const map = new MapScene();
+  map.createSpriteset();
+  const [{ sprite, promptLayer }] = views;
+  expect(overlays[0]).toBe(views[0]);
+  expect(map._spriteset._tilemap.children).toEqual([sprite]);
+  expect([sprite.parent, sprite.anchor.x, sprite.anchor.y, sprite.z, sprite.visible]).toEqual([
+    map._spriteset._tilemap,
+    0.5,
+    1,
+    3,
+    true,
+  ]);
+  expect(map._spriteset._baseSprite.children).toEqual([map._spriteset._tilemap, promptLayer]);
+  expect([sprite.x, sprite.y]).toEqual([120, 83]);
+
+  // Parent Node2D visibility propagates through logical Node groups.
+  root.visible = false;
+  // Scene_Map.terminate updates the spriteset directly before taking the menu snapshot.
+  map._spriteset.update();
+  expect(sprite.visible).toBe(false);
+  root.visible = true;
+  map.update();
+  expect(sprite.visible).toBe(true);
+
+  camera.x = 0.5;
+  camera.y = 1;
+  root.y = 4;
+  map.update();
+  expect([sprite.x, sprite.y]).toEqual([96, 55]);
+  camera.x += 0.25 / 48;
+  camera.y += 0.25 / 32;
+  map.update();
+  expect([sprite.x, sprite.y]).toEqual([95, 54]);
+  root.removeChild(group);
+  root.addChild(group);
+  map.update();
+  expect(views).toHaveLength(1);
+  root.removeChild(group);
+  map.update();
+  expect(sprite.destroyed).toBe(true);
+  expect(release).toHaveBeenCalledOnce();
+  group.addChild(new Oak('detached'));
+  map.update();
+  expect(views).toHaveLength(1);
+  root.addChild(group);
+  map.update();
+  expect(views).toHaveLength(3);
+  expect(views[2].promptLayer).toBe(promptLayer);
+  map.destroy();
+  expect(promptLayer.destroyed).toBe(true);
+  const returned = new MapScene();
+  returned.createSpriteset();
+  expect(returned._spriteset._tilemap.children).toHaveLength(2);
+  expect(views[3].promptLayer).not.toBe(promptLayer);
+  returned.destroy();
+  expect(release).toHaveBeenCalledTimes(5);
+});
+
+it('exposes the sprite to plugins during binding and removes it before unbinding', () => {
+  const { Oak, scene, MapScene, restoreRoot } = setup();
+  const map = new MapScene();
+  scene.extendNode<InstanceType<typeof Oak>>('Oak', {
+    views: {
+      'openmz-scene-map/2d'(node, { sprite }) {
+        expect(map._spriteset.getSceneNodeSprite?.(node)).toBe(sprite);
+        return () => expect(map._spriteset.getSceneNodeSprite?.(node)).toBeUndefined();
+      },
+    },
+  });
+  restoreRoot('Oak');
+  map.createSpriteset();
+  map.destroy();
+});
+
+it('reuses world positions on camera moves and updates only affected subtrees after reparenting', () => {
+  const { Oak, scene, MapScene, camera, getGameMap, restoreRoot } = setup();
+  scene.extendNode('Oak', { views: { 'openmz-scene-map/2d': vi.fn() } });
+  const root = restoreRoot('Node');
+  const grove = root.addChild(new Node2D('grove'));
+  const first = grove.addChild(new Oak('first'));
+  const second = grove.addChild(new Oak('second'));
+  const hill = root.addChild(new Node2D('hill'));
+  hill.x = 96;
+  const map = new MapScene();
+  map.createSpriteset();
+  const [a, b] = map._spriteset._tilemap.children;
+  const project = vi.spyOn(getGameMap(), 'adjustX');
+  const readParent = vi.spyOn(grove, 'x', 'get');
+
+  map.update();
+  expect(project).not.toHaveBeenCalled();
+  first.x = 12;
+  map.update();
+  expect(project).toHaveBeenCalledOnce();
+  expect([a.x, b.x]).toEqual([12, 0]);
+
+  camera.x = 0.5;
+  map.update();
+  expect([a.x, b.x]).toEqual([-12, -24]);
+  expect(readParent).not.toHaveBeenCalled();
+
+  project.mockClear();
+  second.x = 24;
+  grove.x = 48;
+  map.update();
+  expect(readParent).toHaveBeenCalledOnce();
+  expect(project).toHaveBeenCalledTimes(2);
+  expect([a.x, b.x]).toEqual([36, 48]);
+
+  grove.removeChild(first);
+  hill.addChild(first);
+  map.update();
+  expect(a.x).toBe(84);
+  project.mockClear();
+  hill.visible = false;
+  map.update();
+  expect(project).toHaveBeenCalledOnce();
+  expect([a.visible, b.visible]).toEqual([false, true]);
+  map.destroy();
+});
+
+it('auto-loads static map JSON on map switch, drives activate/deactivate without deactivating on menu push, and persists across saves', async () => {
+  const { Oak, scene, MapScene, dataManager, getGameMap } = setup('res://data/scenes/Map%1.json');
+  const events: Array<string> = [];
+  class TracedOak extends Oak {
+    static override readonly type = 'TracedOak';
+    override onEnterTree(): void {
+      events.push(`enter:${this.id}`);
+    }
+    override onReady(): void {
+      events.push(`ready:${this.id}`);
+    }
+    override onExitTree(): void {
+      events.push(`exit:${this.id}`);
+    }
+  }
+  scene.register(TracedOak);
+  const bound = vi.fn();
+  scene.extendNode('TracedOak', { views: { 'openmz-scene-map/2d': bound } });
+
+  const files = new Map<string, JsonValue>([
+    [
+      'res://data/scenes/Map001.json',
+      {
+        type: 'Node',
+        id: 'map1',
+        props: {},
+        children: [{ type: 'TracedOak', id: 'oak1', props: { x: 48, y: 64, visible: true }, children: [] }],
+      },
+    ],
+    [
+      'res://data/scenes/Map002.json',
+      {
+        type: 'Node',
+        id: 'map2',
+        props: {},
+        children: [{ type: 'TracedOak', id: 'oak2', props: { x: 96, y: 32, visible: true }, children: [] }],
+      },
+    ],
+  ]);
+
+  let releaseMap1: (() => void) | undefined;
+  const loadSpy = vi.spyOn(ResourceManager, 'loadOptionalJson').mockImplementation((uri: string) => {
+    if (uri === 'res://data/scenes/Map001.json') {
+      return new Promise((resolve) => {
+        releaseMap1 = () => resolve(files.get(uri));
+      });
+    }
+    return Promise.resolve(files.get(uri));
+  });
+
+  // Entering Map 1 triggers async static load and blocks Scene_Map.isReady until loaded.
+  expect($gameMapScenes.currentRoot()).toBeUndefined();
+  expect($gameMapScenes.root(2)).toBeUndefined();
+  expect(loadSpy).not.toHaveBeenCalled();
+  getGameMap().setup(1);
+  const mapScene = new MapScene();
+  mapScene.createSpriteset();
+  expect(mapScene.isReady()).toBe(false);
+  expect($gameMapScenes.currentRoot()).toBeUndefined();
+  expect($gameMapScenes.root(1)).toBeUndefined();
+
+  releaseMap1?.();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(mapScene.isReady()).toBe(true);
+  expect(events).toEqual(['enter:oak1', 'ready:oak1']);
+
+  mapScene.update();
+  expect(bound).toHaveBeenCalledTimes(1);
+
+  // Pushing a menu destroys the spriteset view, then returning recreates it without deactivating the tree.
+  mapScene.destroy();
+  expect(events).toEqual(['enter:oak1', 'ready:oak1']);
+  const returned = new MapScene();
+  returned.createSpriteset();
+  expect(bound).toHaveBeenCalledTimes(2);
+  expect(events).toEqual(['enter:oak1', 'ready:oak1']);
+
+  // Mutate Map 1 state at runtime, then transfer to Map 2.
+  const firstRoot = $gameMapScenes.currentRoot();
+  const oak1 = firstRoot?.getNode('oak1');
+  assert.instanceOf(oak1, TracedOak);
+  oak1.x = 120;
+  oak1.visible = false;
+
+  getGameMap().setup(2);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(events).toEqual(['enter:oak1', 'ready:oak1', 'exit:oak1', 'enter:oak2', 'ready:oak2']);
+
+  expect($gameMapScenes.currentRoot()?.id).toBe('map2');
+  expect($gameMapScenes.root(1)).toBe(firstRoot);
+
+  // Missing static JSON (Map 3) does not fail and is not fetched repeatedly.
+  getGameMap().setup(3);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect($gameMapScenes.root(3)).toBeUndefined();
+  expect(events).toEqual(['enter:oak1', 'ready:oak1', 'exit:oak1', 'enter:oak2', 'ready:oak2', 'exit:oak2']);
+  getGameMap().setup(3);
+  await Promise.resolve();
+  expect(loadSpy.mock.calls.filter(([uri]) => uri === 'res://data/scenes/Map003.json')).toHaveLength(1);
+
+  // Switch back to Map 1 (already instantiated: re-enters without re-readying or re-fetching).
+  getGameMap().setup(1);
+  expect(events).toEqual([
+    'enter:oak1',
+    'ready:oak1',
+    'exit:oak1',
+    'enter:oak2',
+    'ready:oak2',
+    'exit:oak2',
+    'enter:oak1',
+  ]);
+  expect(loadSpy.mock.calls.filter(([uri]) => uri === 'res://data/scenes/Map001.json')).toHaveLength(1);
+
+  // Save game, reset via createGameObjects, then restore via extractSaveContents.
+  const previousGame = $gameMapScenes;
+  const saved = dataManager.makeSaveContents();
+  events.length = 0;
+  dataManager.createGameObjects();
+  expect($gameMapScenes).not.toBe(previousGame);
+  expect(previousGame.currentRoot()).toBeUndefined();
+  expect(events).toEqual(['exit:oak1']);
+  expect($gameMapScenes.root(1)).toBeUndefined();
+
+  dataManager.extractSaveContents(saved);
+  expect(events).toEqual(['exit:oak1', 'enter:oak1', 'ready:oak1']);
+  expect($gameMapScenes.currentRoot()).toBe($gameMapScenes.root(1));
+  const restoredOak1 = $gameMapScenes.currentRoot()?.getNode('oak1');
+  assert.instanceOf(restoredOak1, TracedOak);
+  expect([restoredOak1.x, restoredOak1.y, restoredOak1.visible]).toEqual([120, 64, false]);
+  expect($gameMapScenes.root(2)?.getNode('oak2')).toBeInstanceOf(TracedOak);
+  returned.destroy();
+});
+
+it.each(['resolve', 'reject'] as const)('ignores an old game load when it finishes with %s', async (result) => {
+  const { dataManager, getGameMap, catchException, scene } = setup('res://data/scenes/Map%1.json');
+  let resolveOld!: (value: JsonValue) => void;
+  let rejectOld!: (error: Error) => void;
+  const oldLoad = new Promise<JsonValue>((resolve, reject) => {
+    resolveOld = resolve;
+    rejectOld = reject;
+  });
+  const data = { type: 'Oak', id: 'oak', props: {}, children: [] };
+  vi.spyOn(ResourceManager, 'loadOptionalJson').mockReturnValueOnce(oldLoad).mockResolvedValueOnce(data);
+  const instantiate = vi.spyOn(scene, 'instantiate');
+  getGameMap().setup(1);
+  const previous = $gameMapScenes;
+  dataManager.createGameObjects();
+  getGameMap().setup(1);
+  if (result === 'resolve') {
+    resolveOld(data);
+  } else {
+    rejectOld(new Error('obsolete load'));
+  }
+  await vi.waitFor(() => expect($gameMapScenes.currentRoot()?.id).toBe('oak'));
+  expect(previous.root(1)).toBeUndefined();
+  expect(instantiate).toHaveBeenCalledTimes(1);
+  expect(catchException).not.toHaveBeenCalled();
+});
+
+it('reports a failed map load once even when the scene mounts its spriteset', async () => {
+  const { MapScene, getGameMap, catchException } = setup('res://data/scenes/Map%1.json');
+  const error = new Error('Invalid map JSON');
+  vi.spyOn(ResourceManager, 'loadOptionalJson').mockRejectedValue(error);
+  getGameMap().setup(1);
+  const map = new MapScene();
+  map.createSpriteset();
+  await vi.waitFor(() => expect(catchException).toHaveBeenCalledExactlyOnceWith(error));
+  map.destroy();
+});
+
+it('stores loaded scene roots by map ID', () => {
+  const { dataManager, restoreRoot } = setup();
+  restoreRoot('Node', 'forest');
+  expect(dataManager.makeSaveContents().openmzSceneMap2d).toEqual({
+    1: { type: 'Node', id: 'forest', props: {}, children: [] },
+  });
+});
+
+it('loads the current static scene on restore and retries a missing file after loading a save', async () => {
+  const { dataManager, MapScene } = setup('res://data/scenes/Map%1.json');
+  const load = vi.spyOn(ResourceManager, 'loadOptionalJson').mockResolvedValueOnce(undefined);
+  dataManager.extractSaveContents({ mapId: 1 });
+  const map = new MapScene();
+  expect(map.isReady()).toBe(false);
+  await vi.waitFor(() => expect(map.isReady()).toBe(true));
+  const saved = dataManager.makeSaveContents();
+  load.mockResolvedValueOnce({ type: 'Oak', id: 'oak', props: {}, children: [] });
+  dataManager.extractSaveContents(saved);
+  await vi.waitFor(() => expect(map.isReady()).toBe(true));
+  expect($gameMapScenes.root(1)?.id).toBe('oak');
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+it('mounts only the spriteset created by Scene_Map', () => {
+  const { scene, MapScene, MapSpriteset, restoreRoot } = setup();
+  const bind = vi.fn();
+  scene.extendNode('Oak', { views: { 'openmz-scene-map/2d': bind } });
+  restoreRoot('Oak', 'oak');
+  const other = new MapSpriteset();
+  other.initialize();
+  other.update();
+  expect(bind).not.toHaveBeenCalled();
+  const map = new MapScene();
+  map.createSpriteset();
+  expect(bind).toHaveBeenCalledOnce();
+  expect(other._tilemap.children).toHaveLength(0);
+  other.destroy();
+  map.destroy();
+});
+
+it('keeps nodes with only unrelated channel hooks in the logical tree', () => {
+  const { scene, MapScene, restoreRoot } = setup();
+  const debug = vi.fn();
+  scene.extendNode('Oak', { views: { 'debug/bounds': debug } });
+  const root = restoreRoot('Oak', 'logical');
+  const map = new MapScene();
+  map.createSpriteset();
+  expect(map._spriteset._tilemap.children).toHaveLength(0);
+  expect(debug).not.toHaveBeenCalled();
+  expect(scene.serialize(root).type).toBe('Oak');
+  map.destroy();
+});
+
+it('rebinds a mounted spriteset when the game objects are recreated', () => {
+  const { dataManager, scene, MapScene, restoreRoot } = setup();
+  const clean = vi.fn();
+  scene.extendNode('Oak', { views: { 'openmz-scene-map/2d': () => clean } });
+  const map = new MapScene();
+  map.createSpriteset();
+  expect(map._spriteset._baseSprite.children).toEqual([map._spriteset._tilemap]);
+  restoreRoot('Oak', 'a');
+  map.update();
+  const first = map._spriteset._tilemap.children[0];
+  dataManager.createGameObjects();
+  restoreRoot('Oak', 'b');
+  map.update();
+  expect(first.destroyed).toBe(true);
+  expect(map._spriteset._tilemap.children).toHaveLength(1);
+  dataManager.createGameObjects();
+  map.update();
+  expect(map._spriteset._tilemap.children).toEqual([]);
+  expect(map._spriteset._baseSprite.children).toEqual([map._spriteset._tilemap]);
+  expect(clean).toHaveBeenCalledTimes(2);
+  map.destroy();
+});
+
+it('detaches a pending bitmap before its node sprite is destroyed', () => {
+  const { scene, MapScene, restoreRoot } = setup();
+  const pending = { isReady: () => false };
+  const blank = { isReady: () => true };
+  const loadPicture = vi.fn(() => blank);
+  vi.stubGlobal('ImageManager', { loadPicture });
+  scene.extendNode('Oak', {
+    views: {
+      'openmz-scene-map/2d'(_node, { sprite }) {
+        Object.assign(sprite, { bitmap: pending });
+      },
+    },
+  });
+  const map = new MapScene();
+  restoreRoot('Oak', 'loading');
+  map.createSpriteset();
+  const [sprite] = map._spriteset._tilemap.children;
+  map.destroy();
+  expect(loadPicture).toHaveBeenCalledWith('');
+  expect(sprite).toHaveProperty('bitmap', blank);
+  expect(sprite.destroyed).toBe(true);
+});
+
+it('releases partially bound views on failure and still runs engine destruction after a failing cleanup', () => {
+  const { Oak, scene, MapScene, destroyed, restoreRoot } = setup();
+  const root = restoreRoot('Node', 'grove');
+  root.addChild(new Oak('a'));
+  root.addChild(new Oak('b'));
+  let fail = true;
+  const released: Array<string> = [];
+  scene.extendNode('Oak', {
+    views: {
+      'openmz-scene-map/2d'(node) {
+        if (node.id === 'b' && fail) {
+          throw new Error('bind failed');
+        }
+        return () => {
+          released.push(node.id);
+          if (!fail) {
+            throw new Error('cleanup failed');
+          }
+        };
+      },
+    },
+  });
+  const map = new MapScene();
+  expect(() => map.createSpriteset()).toThrow('bind failed');
+  expect(map._spriteset._baseSprite.children).toEqual([map._spriteset._tilemap]);
+  expect(map._spriteset._tilemap.children).toHaveLength(0);
+  expect(released).toEqual(['a']);
+  fail = false;
+  map.update();
+  expect(() => map.destroy()).toThrow(AggregateError);
+  expect(released).toEqual(['a', 'a', 'b']);
+  expect(destroyed).toHaveBeenCalledOnce();
+});
+
+it('preloads referenced prefabs when loading a static map scene and saves expanded state', async () => {
+  const { Oak, scene, MapScene, dataManager, getGameMap } = setup('res://data/scenes/Map%1.json');
+  const bound = vi.fn();
+  scene.extendNode('Oak', { views: { 'openmz-scene-map/2d': bound } });
+
+  const files = new Map<string, JsonValue>([
+    [
+      'res://data/prefabs/oak.json',
+      {
+        type: 'Node2D',
+        id: 'oak_prefab',
+        props: { x: 0, y: 0, visible: true },
+        children: [{ type: 'Oak', id: 'trunk', props: { x: 4, y: 8, visible: true }, children: [] }],
+      },
+    ],
+    [
+      'res://data/scenes/Map001.json',
+      {
+        type: 'Node',
+        id: 'map1',
+        props: {},
+        children: [
+          {
+            id: 'oak_01',
+            scene: 'res://data/prefabs/oak.json',
+            props: { x: 100, y: 50 },
+            overrides: { trunk: { visible: false } },
+          },
+        ],
+      },
+    ],
+  ]);
+
+  vi.spyOn(ResourceManager, 'loadOptionalJson').mockImplementation((uri: string) =>
+    Promise.resolve(files.has(uri) ? structuredClone(files.get(uri)) : undefined),
+  );
+  vi.spyOn(ResourceManager, 'loadJson').mockImplementation((uri: string) => {
+    const value = files.get(uri);
+    return value ? Promise.resolve(structuredClone(value)) : Promise.reject(new Error(`Missing ${uri}`));
+  });
+
+  getGameMap().setup(1);
+  const mapScene = new MapScene();
+  mapScene.createSpriteset();
+  await vi.waitFor(() => expect(mapScene.isReady()).toBe(true));
+
+  mapScene.update();
+  expect(bound).toHaveBeenCalledTimes(1);
+
+  const trunk = $gameMapScenes.currentRoot()?.getNode('oak_01/trunk');
+  assert.instanceOf(trunk, Oak);
+  expect([trunk.worldX, trunk.worldY, trunk.visible]).toEqual([104, 58, false]);
+
+  // Saved map data is expanded and restores synchronously without re-fetching prefabs.
+  const saved = dataManager.makeSaveContents();
+  scene.clearScenes();
+  dataManager.createGameObjects();
+  dataManager.extractSaveContents(saved);
+  const restoredTrunk = $gameMapScenes.currentRoot()?.getNode('oak_01/trunk');
+  assert.instanceOf(restoredTrunk, Oak);
+  expect([restoredTrunk.worldX, restoredTrunk.worldY, restoredTrunk.visible]).toEqual([104, 58, false]);
+  mapScene.destroy();
+});

@@ -1,0 +1,147 @@
+# OpenMzSceneCore
+
+在插件管理器中，将 `OpenMzSceneCore` 排在依赖它的插件之前。通过 `OpenMz.SceneCore` 定义节点，通过 `$gameScene` 注册类型、导入导出场景数据和绑定视图通道。全局 `ResourceManager` 负责解析和加载 `res://` 资源。
+
+## 离线场景树
+
+`Node` 和 `Node2D` 已注册。同级节点的 `id` 必须唯一且非空（不含 `/`、`.`、`..`），支持通过 `getNode('group/oak')` 按相对路径查询。
+
+`Node2D.x/y` 是相对父节点的整数像素，`visible` 控制可见性；只读的 `worldX/worldY/worldVisible` 累加或级联祖先状态，跳过纯逻辑分组的 `Node`。
+
+```js
+const root = $gameScene.instantiate({
+  type: 'Node2D',
+  id: 'tree',
+  props: { x: 137, y: 92, visible: true },
+  children: [{ type: 'Node2D', id: 'sign', props: { x: -4, y: 2, visible: true }, children: [] }],
+});
+const sign = root.getNode('sign');
+root.x += 10;
+root.visible = false;
+// sign.x === -4; sign.worldX === 143; sign.worldY === 94; sign.worldVisible === false.
+const json = JSON.stringify($gameScene.serialize(root));
+const restored = $gameScene.instantiate(JSON.parse(json));
+restored.activateTree();
+restored.deactivateTree();
+```
+
+`instantiate()` 接受解析后的 JSON 数据，不读取文件、不加载贴图、不激活根节点。`serialize()` 默认返回完全展开的独立数据对象（适合存档），仅保存 `type`、`id`、导出属性 `props` 和有序 `children`；传入 `{ preserveInstances: true }` 可保留 Prefab 引用与差异覆盖（适合编辑器回写）。缺省属性使用构造器默认值，导出时会包含其当前值。
+
+## 可复用场景（Prefab）
+
+任何合法的 `SceneNodeData` JSON 都可以作为 Prefab 被其他场景通过 `scene` 字段引用，支持根节点 `props` 覆盖、按相对路径的 `overrides` 子节点属性覆盖、以及额外挂载的 `children`：
+
+```js
+// 异步加载并预加载所有嵌套引用的 Prefab（带循环引用检测）
+const oakPrefab = await $gameScene.loadScene('res://data/prefabs/oak.json');
+
+// 同步实例化，可直接覆盖根节点属性、子节点属性或附加额外子节点
+const oak = oakPrefab.instantiate('oak_01', {
+  props: { x: 144, y: 96 },
+  overrides: { collider: { disabled: true } },
+});
+
+// 默认 serialize() 输出全展开树（用于游戏存档）；preserveInstances 保留引用与 diff
+const expanded = $gameScene.serialize(oak);
+const preserved = $gameScene.serialize(oak, { preserveInstances: true });
+
+// 也可手动注册内存模板、查询实例来源或解包为普通节点
+$gameScene.registerScene('res://data/prefabs/custom.json', templateData);
+$gameScene.getInstanceScene(oak); // 'res://data/prefabs/oak.json'
+$gameScene.detachInstance(oak);
+```
+
+## `res://` 资源路径与统一加载层
+
+插件参数 `resourceDir` 指定 `res://` 的基准目录，默认是工程根目录。运行时可读写 `ResourceManager.resourceDir`。所有 `load` 方法都返回 Promise。
+
+- `ResourceManager.normalizeDir(dir)` 规范化基准目录。`ResourceManager.resolve(uri)` 按当前基准目录解析路径，拒绝 `..` 路径穿越。传入第二个参数可为本次解析指定目录。
+- `ResourceManager.loadText(uri)` 和 `ResourceManager.loadBinary(uri)` 使用 `fetch()`，分别读取 UTF-8 文本和 `ArrayBuffer`。
+- `ResourceManager.loadJson(uri)` 读取并解析 JSON。资源缺失时抛出 `ResourceNotFoundError`，可用 `ResourceManager.isNotFoundError(error)` 判断。`ResourceManager.loadOptionalJson(uri)` 在资源缺失时返回 `undefined`，其他错误（如 JSON 语法错误）仍会抛出。
+- `ResourceManager.loadTexture(uri)` 和 `ResourceManager.loadAtlas(uri)` 默认通过 `PIXI.Assets.load()` 加载，分别得到 `PIXI.Texture` 和 `PIXI.Spritesheet`。开启 MZ 图片加密后，图片路径仍写 `.png`，插件自动读取并解密 `.png_`。`ResourceManager.clear()` 清空插件缓存的加密纹理和图集。
+
+HTTP 404 和本地 `file:` 环境下被拒绝的 `fetch()` 请求都按资源缺失处理。本地宿主限制文件访问时，`loadOptionalJson()` 也会返回 `undefined`。
+
+## 自定义节点和材质数据
+
+使用 `Node.make` 与 `Prop` 声明节点类型和可序列化字段的 TypeBox schema。`extends` 指定基类，默认为 `Node`。`Node.make` 会自动合并基类 `exports`、按默认值深拷贝初始化实例、在原型上生成带校验和 `propertyChanged` 通知的 getter/setter，并为 TypeScript 自动推导出完整的实例属性类型。
+
+```js
+const { Node, Node2D, Prop, material2DSchema } = OpenMz.SceneCore;
+
+class Surface extends Node.make({
+  type: 'Surface',
+  extends: Node2D,
+  exports: {
+    material: Prop.meta(material2DSchema, { default: { textures: {} }, group: 'Rendering' }),
+  },
+}) {}
+
+$gameScene.register(Surface);
+const surface = new Surface('oak');
+surface.material = {
+  model: 'openmz-lighting/lit',
+  textures: { baseColor: 'res://img/trees/oak.png', normal: 'res://img/trees/oak.normal.png' },
+  params: { normalStrength: 0.8 },
+};
+const data = $gameScene.serialize(surface);
+```
+
+`Prop` 提供常用字段原语（`int`、`number`、`bool`、`string`、`resource`、`angle`、`color`、`enum`、`nullable`、`array`、`object`）和通用包装器 `Prop.meta(schema, opts)`，底层均返回标准 TypeBox schema，并支持通过 `'x-editor'` 附加编辑器元信息（可用 `getEditorMeta(schema)` 读取，或用 `$gameScene.getNodeSchema(type)` 获取完整节点对象 schema）。`OpenMz.SceneCore.sceneNodeDataSchema` 和 `OpenMz.SceneCore.material2DSchema` 是可复用的 TypeBox schema；`SceneNodeData` 与 `Material2D` 从它们推导。未声明的 `props`、不满足 schema 约束的值以及无法表示为 JSON 的导出值都会报错。
+
+## 扩展已注册的节点
+
+节点插件先注册类型，扩展插件再调用 `$gameScene.extendNode(type, extension)`。下面的扩展针对上例的 `Surface`，不创建子类，也不要求节点插件依赖扩展插件：
+
+```js
+const litViews = new Map();
+$gameScene.extendNode('Surface', {
+  members: {
+    get normalMap() {
+      return this.material.textures.normal ?? '';
+    },
+    set normalMap(path) {
+      this.material.textures.normal = path;
+    },
+    clearNormalMap() {
+      delete this.material.textures.normal;
+    },
+  },
+  views: {
+    'openmz-scene-map/2d'(node, view) {
+      litViews.set(view, node);
+      return () => litViews.delete(view);
+    },
+  },
+});
+
+surface.normalMap = 'res://img/trees/oak.normal.png';
+```
+
+1. **类型扩展**：`members` 接受 getter/setter 和方法。它们装在目标原型上，已有实例、新实例和子类都能使用；不会加入 `exports`。上例仍只保存 `material.textures.normal` 一份数据。不要用原型保存实例状态。
+2. **命名冲突**：扩展基类或子类时，不允许与目标原型成员（含继承成员）、已注册子类的原型成员、目标及已注册子类的静态 `exports` 字段或 `Node` 的保留成员冲突；后调用 `register()` 的节点类型同样会校验其 `exports` 及原型成员不与已安装的祖先扩展或 `Node` 保留成员冲突。
+3. **多通道视图绑定（实例级隔离）**：视图钩子按 `Game_SceneCore` 实例和通道名精确隔离。创建视图的插件调用 `const bind = $gameScene.resolveNodeView(node, channel)` 先探知是否有匹配钩子，再按需分配视图并调用 `const unbind = bind(view)`（或直接调用 `$gameScene.bindNodeView(node, channel, view)`）。每次绑定先调用基类钩子、再调用子类钩子；同一类型按注册顺序绑定，逆序清理。
+
+### 让 TypeScript 识别扩展成员与视图通道
+
+宿主只需从模块具名导出 [`Surface`](./tests/fixtures/surface.ts)，不用预先声明 `normalMap`。[`lighting.ts`](./tests/fixtures/lighting.ts) 用 `satisfies ThisType<{ material: Material2D }>` 描述实现所需的 `this`，再将推导出的成员合并到宿主；同时可通过增强 `SceneViewMap` 让 `views` 与 `bindNodeView()` 自动推导通道对应的视图类型：
+
+```ts
+declare module './node-extension' {
+  interface SceneViewMap {
+    'lighting/2d': LitSpriteView;
+  }
+}
+
+type LightingMembers = typeof members;
+
+declare module './surface' {
+  interface Surface extends LightingMembers {}
+}
+```
+
+## 生命周期
+
+1. 离线组树只改变父子关系。激活后父节点先进入、子节点先就绪；退出时子节点先退出。重新激活会再次进入，但每个节点的 `onReady` 只调用一次。
+2. `childAdded` 和 `childRemoved` 报告结构变化，不代表节点已激活。先通知订阅者，再按回调结束后的挂载位置处理生命周期。用 `connect(listener)` 订阅，调用其返回值取消订阅。
+3. `parent` 和 `children` 只读；保留的 `children` 引用会随增删更新。通过 `addChild`、`addSibling`、`removeChild` 修改结构；将活动根作为子节点挂载前，先调用 `deactivateTree()`。

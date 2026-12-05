@@ -1,0 +1,431 @@
+import { Type } from 'typebox';
+import type { TObject } from 'typebox';
+import { Guard } from 'typebox/guard';
+import { Node } from '../nodes/node';
+import type { NodeConstructor } from '../nodes/node';
+import { Node2D } from '../nodes/node-2d';
+import { validateExportedValue } from '../nodes/props';
+import { ResourceManager } from '../resource/resource-manager';
+import { resolveResourceUri } from '../resource/uri';
+import { installNodeExtension, NodeViewRegistry, validateNodeRegistration } from './extension';
+import type { NodeExtension, SceneView } from './extension';
+import {
+  collectSceneRefs,
+  copyJson,
+  isSceneInstanceData,
+  jsonEqual,
+  readSceneData,
+  validateOverridePath,
+} from './schema';
+import type { ExpandedSceneNodeData, JsonObject, JsonValue, SceneInstanceData, SceneNodeData } from './schema';
+
+export type MissingOverrideHandler = 'throw' | 'ignore' | ((path: string, sceneUri: string) => void);
+
+export interface InstantiateOptions {
+  resolveScene?: (uri: string) => SceneNodeData | undefined;
+  onMissingOverride?: MissingOverrideHandler;
+}
+
+export interface LoadSceneOptions {
+  reload?: boolean;
+}
+
+export interface PackedInstantiateOptions {
+  props?: JsonObject;
+  overrides?: Record<string, JsonObject>;
+  children?: Array<SceneNodeData>;
+  onMissingOverride?: MissingOverrideHandler;
+}
+
+export interface SerializeOptions {
+  preserveInstances?: boolean;
+}
+
+interface OwnedNodeSnapshot {
+  readonly path: string;
+  readonly baseProps: JsonObject;
+}
+
+interface SceneInstanceRecord {
+  readonly scene: string;
+  readonly baseProps: JsonObject;
+  readonly ownedNodes: Map<Node, OwnedNodeSnapshot>;
+}
+
+function isSubclassOf(ctor: NodeConstructor, base: NodeConstructor): boolean {
+  for (
+    let proto: unknown = Object.getPrototypeOf(ctor.prototype);
+    Guard.IsObject(proto);
+    proto = Object.getPrototypeOf(proto)
+  ) {
+    if (Object.is(proto, base.prototype)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function diffProps(current: JsonObject, base: JsonObject): JsonObject {
+  const diff: JsonObject = {};
+  for (const [key, value] of Object.entries(current)) {
+    if (!globalThis.Object.hasOwn(base, key) || !jsonEqual(value, base[key])) {
+      diff[key] = value;
+    }
+  }
+  return diff;
+}
+
+export class PackedScene {
+  readonly #scene: Game_SceneCore;
+  readonly #data: SceneNodeData;
+  readonly uri: string;
+
+  constructor(scene: Game_SceneCore, uri: string, data: SceneNodeData) {
+    this.#scene = scene;
+    this.uri = uri;
+    this.#data = data;
+  }
+
+  get data(): SceneNodeData {
+    return structuredClone(this.#data);
+  }
+
+  instantiate(id?: string, options?: PackedInstantiateOptions): Node {
+    const instanceData: SceneInstanceData = {
+      id: id ?? this.#data.id,
+      scene: this.uri,
+    };
+    if (options?.props) {
+      instanceData.props = options.props;
+    }
+    if (options?.overrides) {
+      instanceData.overrides = options.overrides;
+    }
+    if (options?.children) {
+      instanceData.children = options.children;
+    }
+    return this.#scene.instantiate(instanceData, {
+      onMissingOverride: options?.onMissingOverride,
+    });
+  }
+}
+
+export class Game_SceneCore {
+  readonly registry = new Map<string, NodeConstructor>();
+  readonly #schemas = new Map<string, TObject>();
+  readonly #views = new NodeViewRegistry();
+  readonly #scenes = new Map<string, SceneNodeData>();
+  readonly #instances = new WeakMap<Node, SceneInstanceRecord>();
+
+  constructor() {
+    this.register(Node);
+    this.register(Node2D);
+  }
+
+  register(node: NodeConstructor): void {
+    validateNodeRegistration(node);
+    this.registry.set(node.type, node);
+    this.#schemas.set(node.type, Type.Object({ ...node.exports }, { additionalProperties: false }));
+  }
+
+  getNodeSchema(type: string): TObject | undefined {
+    return this.#schemas.get(type);
+  }
+
+  registerScene(uri: string, data: unknown): SceneNodeData {
+    resolveResourceUri(uri, '');
+    const parsed = readSceneData(data);
+    this.#scenes.set(uri, parsed);
+    return structuredClone(parsed);
+  }
+
+  getScene(uri: string): SceneNodeData | undefined {
+    const data = this.#scenes.get(uri);
+    return data ? structuredClone(data) : undefined;
+  }
+
+  clearScenes(): void {
+    this.#scenes.clear();
+  }
+
+  async loadScene(uri: string, options?: LoadSceneOptions): Promise<PackedScene> {
+    resolveResourceUri(uri, '');
+    const cached = options?.reload ? undefined : this.#scenes.get(uri);
+    const data = cached ?? readSceneData(await ResourceManager.loadJson(uri));
+    await this.preloadSceneRefs(data, uri, options);
+    if (!cached) {
+      this.#scenes.set(uri, data);
+    }
+    return new PackedScene(this, uri, data);
+  }
+
+  async loadOptionalScene(uri: string, options?: LoadSceneOptions): Promise<PackedScene | undefined> {
+    resolveResourceUri(uri, '');
+    const raw = await ResourceManager.loadOptionalJson(uri);
+    if (raw === undefined) {
+      return undefined;
+    }
+    const data = readSceneData(raw);
+    await this.preloadSceneRefs(data, uri, options);
+    return new PackedScene(this, uri, data);
+  }
+
+  async preloadSceneRefs(data: SceneNodeData, rootUri?: string, options?: LoadSceneOptions): Promise<void> {
+    const pending = new Map<string, Promise<SceneNodeData>>();
+    const loadRef = (uri: string): Promise<SceneNodeData> => {
+      resolveResourceUri(uri, '');
+      if (!options?.reload) {
+        const cached = this.#scenes.get(uri);
+        if (cached) {
+          return Promise.resolve(cached);
+        }
+      }
+      const existing = pending.get(uri);
+      if (existing) {
+        return existing;
+      }
+      const task = ResourceManager.loadJson(uri).then((raw) => {
+        const parsed = readSceneData(raw);
+        this.#scenes.set(uri, parsed);
+        return parsed;
+      });
+      pending.set(uri, task);
+      return task;
+    };
+
+    const visit = async (nodeData: SceneNodeData, ancestors: ReadonlyArray<string>): Promise<void> => {
+      const refs = collectSceneRefs(nodeData);
+      if (refs.length === 0) {
+        return;
+      }
+      await Promise.all(
+        refs.map(async (ref) => {
+          if (ancestors.includes(ref)) {
+            throw new RangeError(`Circular scene reference detected: ${[...ancestors, ref].join(' -> ')}.`);
+          }
+          const childData = await loadRef(ref);
+          await visit(childData, [...ancestors, ref]);
+        }),
+      );
+    };
+
+    await visit(data, rootUri ? [rootUri] : []);
+  }
+
+  getInstanceScene(node: Node): string | undefined {
+    return this.#instances.get(node)?.scene;
+  }
+
+  detachInstance(node: Node): boolean {
+    return this.#instances.delete(node);
+  }
+
+  extendNode<Host extends Node = Node>(type: string, extension: NodeExtension<Host>): void;
+  extendNode<Host extends Node, Views>(type: string, extension: NodeExtension<Host, Views>): void;
+  extendNode<Host extends Node, Views>(type: string, extension: NodeExtension<Host, Views>): void {
+    const target = this.registry.get(type);
+    if (!target) {
+      throw new TypeError(`Cannot extend unknown node type "${type}". Register it first.`);
+    }
+    const subclasses = [...this.registry.values()].filter((ctor) => isSubclassOf(ctor, target));
+    installNodeExtension(target, extension, this.#views, subclasses);
+  }
+
+  resolveNodeView<Channel extends string>(
+    node: Node,
+    channel: Channel,
+  ): ((view: SceneView<Channel>) => () => void) | undefined {
+    return this.#views.resolve(node, channel);
+  }
+
+  bindNodeView<Channel extends string>(node: Node, channel: Channel, view: SceneView<Channel>): () => void {
+    return this.#views.bind(node, channel, view);
+  }
+
+  #getType(type: string, id: string, path: string): NodeConstructor {
+    const ctor = this.registry.get(type);
+    if (!ctor) {
+      throw new TypeError(`${path}: unknown node type "${type}" for "${id}".`);
+    }
+    return ctor;
+  }
+
+  #applyProps(node: Node, props: JsonObject, path: string): void {
+    const ctor = this.#getType(node.type, node.id, path);
+    for (const [key, value] of Object.entries(props)) {
+      if (!globalThis.Object.hasOwn(ctor.exports, key)) {
+        throw new TypeError(`${path}.${key}: not exported by ${node.type} "${node.id}".`);
+      }
+      const schema = ctor.exports[key];
+      const validated = validateExportedValue(schema, value, key, node.type);
+      if (!Reflect.set(node, key, validated)) {
+        throw new TypeError(`${path}.${key}: property is not writable.`);
+      }
+    }
+  }
+
+  #serializeProps(node: Node): JsonObject {
+    const { type, id } = node;
+    const ctor = this.#getType(type, id, id);
+    return Object.fromEntries<JsonValue>(
+      Object.entries(ctor.exports).map(([key, schema]) => {
+        if (!Guard.HasPropertyKey(node, key)) {
+          throw new TypeError(`${id}.props.${key}: missing exported property.`);
+        }
+        const raw = copyJson(node[key], `${id}.props.${key}`);
+        validateExportedValue(schema, raw, key, type);
+        return [key, raw];
+      }),
+    );
+  }
+
+  #snapshotOwnedDescendants(root: Node): Map<Node, OwnedNodeSnapshot> {
+    const ownedNodes = new Map<Node, OwnedNodeSnapshot>();
+    const visit = (parent: Node, prefix: string): void => {
+      for (const child of parent.children) {
+        const relPath = prefix ? `${prefix}/${child.id}` : child.id;
+        ownedNodes.set(child, { path: relPath, baseProps: this.#serializeProps(child) });
+        visit(child, relPath);
+      }
+    };
+    visit(root, '');
+    return ownedNodes;
+  }
+
+  instantiate(data: unknown, options?: InstantiateOptions): Node {
+    return this.#restore(readSceneData(data), '$', options ?? {}, []);
+  }
+
+  #restore(data: SceneNodeData, path: string, options: InstantiateOptions, stack: ReadonlyArray<string>): Node {
+    if (isSceneInstanceData(data)) {
+      return this.#restoreInstance(data, path, options, stack);
+    }
+    const ctor = this.#getType(data.type, data.id, path);
+    const node = new ctor(data.id);
+    this.#applyProps(node, data.props, `${path}.props`);
+    for (const [i, child] of data.children.entries()) {
+      node.addChild(this.#restore(child, `${path}.children[${i}]`, options, stack));
+    }
+    return node;
+  }
+
+  #restoreInstance(
+    data: SceneInstanceData,
+    path: string,
+    options: InstantiateOptions,
+    stack: ReadonlyArray<string>,
+  ): Node {
+    if (stack.includes(data.scene)) {
+      throw new RangeError(`${path}: circular scene reference "${[...stack, data.scene].join(' -> ')}".`);
+    }
+    const template = options.resolveScene ? options.resolveScene(data.scene) : this.#scenes.get(data.scene);
+    if (!template) {
+      throw new TypeError(
+        `${path}: scene "${data.scene}" is not loaded. Call loadScene() or registerScene() first.`,
+      );
+    }
+    const overriddenTemplate: SceneNodeData = { ...template, id: data.id };
+    const root = this.#restore(overriddenTemplate, `${path}<${data.scene}>`, options, [...stack, data.scene]);
+
+    this.#instances.set(root, {
+      scene: data.scene,
+      baseProps: this.#serializeProps(root),
+      ownedNodes: this.#snapshotOwnedDescendants(root),
+    });
+
+    if (data.props) {
+      this.#applyProps(root, data.props, `${path}.props`);
+    }
+    if (data.overrides) {
+      const onMissing = options.onMissingOverride ?? 'throw';
+      for (const [targetPath, overrideProps] of Object.entries(data.overrides)) {
+        const overrideLabel = `${path}.overrides["${targetPath}"]`;
+        validateOverridePath(targetPath, overrideLabel);
+        const target = root.getNode(targetPath);
+        if (!target) {
+          if (onMissing === 'throw') {
+            throw new TypeError(`${overrideLabel}: target node not found in scene "${data.scene}".`);
+          }
+          if (typeof onMissing === 'function') {
+            onMissing(targetPath, data.scene);
+          }
+          continue;
+        }
+        this.#applyProps(target, overrideProps, overrideLabel);
+      }
+    }
+    if (data.children) {
+      for (const [i, child] of data.children.entries()) {
+        root.addChild(this.#restore(child, `${path}.children[${i}]`, options, stack));
+      }
+    }
+    return root;
+  }
+
+  serialize(node: Node): ExpandedSceneNodeData;
+  serialize(node: Node, options: { preserveInstances: true }): SceneNodeData;
+  serialize(node: Node, options?: SerializeOptions): SceneNodeData;
+  serialize(node: Node, options?: SerializeOptions): SceneNodeData {
+    if (options?.preserveInstances) {
+      return this.#serializePreservingInstances(node);
+    }
+    return this.#serializeExpanded(node);
+  }
+
+  #serializeExpanded(node: Node): ExpandedSceneNodeData {
+    return {
+      type: node.type,
+      id: node.id,
+      props: this.#serializeProps(node),
+      children: node.children.map((child) => this.#serializeExpanded(child)),
+    };
+  }
+
+  #serializePreservingInstances(node: Node): SceneNodeData {
+    const record = this.#instances.get(node);
+    if (!record) {
+      return {
+        type: node.type,
+        id: node.id,
+        props: this.#serializeProps(node),
+        children: node.children.map((child) => this.#serializePreservingInstances(child)),
+      };
+    }
+
+    const result: SceneInstanceData = {
+      id: node.id,
+      scene: record.scene,
+    };
+
+    const rootDiff = diffProps(this.#serializeProps(node), record.baseProps);
+    if (Object.keys(rootDiff).length > 0) {
+      result.props = rootDiff;
+    }
+
+    const overrides: Record<string, JsonObject> = {};
+    for (const [descendant, { path, baseProps }] of record.ownedNodes) {
+      if (node.getNode(path) !== descendant) {
+        continue;
+      }
+      const descendantDiff = diffProps(this.#serializeProps(descendant), baseProps);
+      if (Object.keys(descendantDiff).length > 0) {
+        overrides[path] = descendantDiff;
+      }
+    }
+    if (Object.keys(overrides).length > 0) {
+      result.overrides = overrides;
+    }
+
+    const extraChildren: Array<SceneNodeData> = [];
+    for (const child of node.children) {
+      if (!record.ownedNodes.has(child)) {
+        extraChildren.push(this.#serializePreservingInstances(child));
+      }
+    }
+    if (extraChildren.length > 0) {
+      result.children = extraChildren;
+    }
+
+    return result;
+  }
+}
