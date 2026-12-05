@@ -28,7 +28,7 @@ export type ExportedProps<T extends NodeExports> = {
 };
 
 export interface EditorResourceMeta {
-  readonly kind?: 'texture' | 'atlas' | 'json' | (string & {});
+  readonly kind?: 'texture' | 'atlas' | 'json' | 'scene' | (string & {});
   readonly accept?: ReadonlyArray<string>;
 }
 

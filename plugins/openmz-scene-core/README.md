@@ -25,7 +25,31 @@ restored.activateTree();
 restored.deactivateTree();
 ```
 
-`instantiate()` 接受解析后的 JSON 数据，不读取文件、不加载贴图、不激活根节点。`serialize()` 返回独立的数据对象；仅保存 `type`、`id`、导出属性 `props` 和有序 `children`。缺省属性使用构造器默认值，导出时会包含其当前值。
+`instantiate()` 接受解析后的 JSON 数据，不读取文件、不加载贴图、不激活根节点。`serialize()` 默认返回完全展开的独立数据对象（适合存档），仅保存 `type`、`id`、导出属性 `props` 和有序 `children`；传入 `{ preserveInstances: true }` 可保留 Prefab 引用与差异覆盖（适合编辑器回写）。缺省属性使用构造器默认值，导出时会包含其当前值。
+
+## 可复用场景（Prefab）
+
+任何合法的 `SceneNodeData` JSON 都可以作为 Prefab 被其他场景通过 `scene` 字段引用，支持根节点 `props` 覆盖、按相对路径的 `overrides` 子节点属性覆盖、以及额外挂载的 `children`：
+
+```js
+// 异步加载并预加载所有嵌套引用的 Prefab（带循环引用检测）
+const oakPrefab = await $gameScene.loadScene('res://data/prefabs/oak.json');
+
+// 同步实例化，可直接覆盖根节点属性、子节点属性或附加额外子节点
+const oak = oakPrefab.instantiate('oak_01', {
+  props: { x: 144, y: 96 },
+  overrides: { collider: { disabled: true } },
+});
+
+// 默认 serialize() 输出全展开树（用于游戏存档）；preserveInstances 保留引用与 diff
+const expanded = $gameScene.serialize(oak);
+const preserved = $gameScene.serialize(oak, { preserveInstances: true });
+
+// 也可手动注册内存模板、查询实例来源或解包为普通节点
+$gameScene.registerScene('res://data/prefabs/custom.json', templateData);
+$gameScene.getInstanceScene(oak); // 'res://data/prefabs/oak.json'
+$gameScene.detachInstance(oak);
+```
 
 ## `res://` 资源路径与统一加载层
 

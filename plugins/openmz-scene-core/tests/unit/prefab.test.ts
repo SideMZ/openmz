@@ -1,0 +1,340 @@
+import { afterEach, assert, describe, expect, it, vi } from 'vitest';
+import { Node } from '../../src/nodes/node';
+import { Node2D } from '../../src/nodes/node-2d';
+import { Prop } from '../../src/nodes/props';
+import { ResourceManager } from '../../src/resource/resource-manager';
+import { Game_SceneCore, PackedScene } from '../../src/scene/scene';
+import { isSceneInstanceData } from '../../src/scene/schema';
+import type { InlineSceneNodeData, JsonValue, SceneNodeData } from '../../src/scene/schema';
+
+class PropSprite extends Node.make({
+  type: 'PropSprite',
+  extends: Node2D,
+  exports: {
+    texture: Prop.resource({ default: '', kind: 'texture' }),
+    opacity: Prop.int({ min: 0, max: 255, default: 255 }),
+  },
+}) {}
+
+class PropCollider extends Node.make({
+  type: 'PropCollider',
+  extends: Node2D,
+  exports: {
+    disabled: Prop.bool({ default: false }),
+    isTrigger: Prop.bool({ default: false }),
+  },
+}) {}
+
+function createSceneCore(): Game_SceneCore {
+  const scene = new Game_SceneCore();
+  scene.register(PropSprite);
+  scene.register(PropCollider);
+  return scene;
+}
+
+const oakPrefab = {
+  type: 'Node2D',
+  id: 'oak_tree',
+  props: { x: 0, y: 0, visible: true },
+  children: [
+    {
+      type: 'PropSprite',
+      id: 'trunk',
+      props: { x: 0, y: 0, visible: true, texture: 'res://img/oak.png', opacity: 255 },
+      children: [],
+    },
+    {
+      type: 'PropCollider',
+      id: 'collider',
+      props: { x: 0, y: 0, visible: true, disabled: false, isTrigger: false },
+      children: [],
+    },
+  ],
+} satisfies InlineSceneNodeData;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('reusable scenes / prefabs', () => {
+  it('instantiates registered prefabs with root props, descendant overrides and extra children', () => {
+    const scene = createSceneCore();
+    scene.registerScene('res://data/prefabs/oak.json', oakPrefab);
+
+    const mapData: SceneNodeData = {
+      type: 'Node',
+      id: 'map',
+      props: {},
+      children: [
+        {
+          id: 'oak_01',
+          scene: 'res://data/prefabs/oak.json',
+          props: { x: 144, y: 96 },
+        },
+        {
+          id: 'oak_secret',
+          scene: 'res://data/prefabs/oak.json',
+          props: { x: 320, y: 160 },
+          overrides: {
+            trunk: { opacity: 180 },
+            collider: { disabled: true },
+          },
+          children: [
+            {
+              type: 'PropCollider',
+              id: 'secret_trigger',
+              props: { x: 0, y: 16, visible: true, disabled: false, isTrigger: true },
+              children: [],
+            },
+          ],
+        },
+      ],
+    };
+
+    const root = scene.instantiate(mapData);
+    const oak1 = root.getNode('oak_01');
+    assert.instanceOf(oak1, Node2D);
+    expect([oak1.x, oak1.y, oak1.visible]).toEqual([144, 96, true]);
+    expect(scene.getInstanceScene(oak1)).toBe('res://data/prefabs/oak.json');
+
+    const oak1Trunk = oak1.getNode('trunk');
+    assert.instanceOf(oak1Trunk, PropSprite);
+    expect([oak1Trunk.opacity, oak1Trunk.worldX, oak1Trunk.worldY]).toEqual([255, 144, 96]);
+
+    const secret = root.getNode('oak_secret');
+    assert.instanceOf(secret, Node2D);
+    const secretTrunk = secret.getNode('trunk');
+    const secretCollider = secret.getNode('collider');
+    const extraTrigger = secret.getNode('secret_trigger');
+    assert.instanceOf(secretTrunk, PropSprite);
+    assert.instanceOf(secretCollider, PropCollider);
+    assert.instanceOf(extraTrigger, PropCollider);
+    expect(secretTrunk.opacity).toBe(180);
+    expect(secretCollider.disabled).toBe(true);
+    expect([extraTrigger.isTrigger, extraTrigger.worldX, extraTrigger.worldY]).toEqual([true, 320, 176]);
+  });
+
+  it('supports nested prefabs, aliased root prefabs and layered overrides', async () => {
+    const scene = createSceneCore();
+    const files = new Map<string, JsonValue>([
+      ['res://data/prefabs/oak.json', oakPrefab],
+      [
+        'res://data/prefabs/camp.json',
+        {
+          type: 'Node2D',
+          id: 'camp',
+          props: { x: 0, y: 0, visible: true },
+          children: [
+            {
+              id: 'oak_01',
+              scene: 'res://data/prefabs/oak.json',
+              props: { x: 24, y: 12 },
+              overrides: { trunk: { opacity: 220 } },
+            },
+          ],
+        },
+      ],
+      [
+        'res://data/prefabs/dim_oak.json',
+        {
+          id: 'dim_oak',
+          scene: 'res://data/prefabs/oak.json',
+          overrides: { trunk: { opacity: 128 } },
+        },
+      ],
+    ]);
+
+    const loadSpy = vi.spyOn(ResourceManager, 'loadJson').mockImplementation((uri: string) => {
+      const value = files.get(uri);
+      if (!value) {
+        return Promise.reject(new Error(`Missing ${uri}`));
+      }
+      return Promise.resolve(structuredClone(value));
+    });
+
+    const campPacked = await scene.loadScene('res://data/prefabs/camp.json');
+    expect(campPacked).toBeInstanceOf(PackedScene);
+    expect(loadSpy).toHaveBeenCalledTimes(2);
+
+    const camp = campPacked.instantiate('forest_camp', {
+      props: { x: 480, y: 240 },
+      overrides: {
+        'oak_01/collider': { disabled: true },
+      },
+    });
+    assert.instanceOf(camp, Node2D);
+    expect(scene.getInstanceScene(camp)).toBe('res://data/prefabs/camp.json');
+
+    const oakTrunk = camp.getNode('oak_01/trunk');
+    const oakCollider = camp.getNode('oak_01/collider');
+    assert.instanceOf(oakTrunk, PropSprite);
+    assert.instanceOf(oakCollider, PropCollider);
+    expect([oakTrunk.opacity, oakTrunk.worldX, oakTrunk.worldY]).toEqual([220, 504, 252]);
+    expect(oakCollider.disabled).toBe(true);
+
+    // Aliased root prefab preserves the outer prefab URI and baseline.
+    const dimPacked = await scene.loadScene('res://data/prefabs/dim_oak.json');
+    const dimOak = dimPacked.instantiate('dim_01', { props: { x: 10 } });
+    expect(scene.getInstanceScene(dimOak)).toBe('res://data/prefabs/dim_oak.json');
+    const dimTrunk = dimOak.getNode('trunk');
+    assert.instanceOf(dimTrunk, PropSprite);
+    expect(dimTrunk.opacity).toBe(128);
+    expect(scene.serialize(dimOak, { preserveInstances: true })).toEqual({
+      id: 'dim_01',
+      scene: 'res://data/prefabs/dim_oak.json',
+      props: { x: 10 },
+    });
+  });
+
+  it('serializes expanded trees by default and diffed scene instances when preserveInstances is enabled', () => {
+    const scene = createSceneCore();
+    scene.registerScene('res://data/prefabs/oak.json', oakPrefab);
+
+    const mapData: SceneNodeData = {
+      type: 'Node',
+      id: 'map',
+      props: {},
+      children: [
+        {
+          id: 'oak_01',
+          scene: 'res://data/prefabs/oak.json',
+          props: { x: 144, y: 96 },
+          overrides: { trunk: { opacity: 180 } },
+          children: [
+            {
+              type: 'PropCollider',
+              id: 'trigger',
+              props: { x: 0, y: 0, visible: true, disabled: false, isTrigger: true },
+              children: [],
+            },
+          ],
+        },
+      ],
+    };
+
+    const root = scene.instantiate(mapData);
+    const expanded = scene.serialize(root);
+    expect(expanded.type).toBe('Node');
+    expect(expanded.children[0].type).toBe('Node2D');
+    expect(expanded.children[0].children.map((child) => child.id)).toEqual(['trunk', 'collider', 'trigger']);
+
+    // Mutate collider at runtime and verify preserveInstances captures the new diff.
+    const collider = root.getNode('oak_01/collider');
+    assert.instanceOf(collider, PropCollider);
+    collider.disabled = true;
+
+    const preserved = scene.serialize(root, { preserveInstances: true });
+    expect(isSceneInstanceData(preserved)).toBe(false);
+    if (!isSceneInstanceData(preserved)) {
+      expect(preserved.children[0]).toEqual({
+        id: 'oak_01',
+        scene: 'res://data/prefabs/oak.json',
+        props: { x: 144, y: 96 },
+        overrides: {
+          trunk: { opacity: 180 },
+          collider: { disabled: true },
+        },
+        children: [
+          {
+            type: 'PropCollider',
+            id: 'trigger',
+            props: { x: 0, y: 0, visible: true, disabled: false, isTrigger: true },
+            children: [],
+          },
+        ],
+      });
+    }
+
+    // Round-trip the preserved form back into a fresh scene tree.
+    const restored = scene.instantiate(preserved);
+    expect(scene.serialize(restored)).toEqual(scene.serialize(root));
+
+    // Detaching turns the instance into a normal inline node.
+    const oak1 = root.getNode('oak_01');
+    assert.isDefined(oak1);
+    expect(scene.detachInstance(oak1)).toBe(true);
+    expect(scene.getInstanceScene(oak1)).toBeUndefined();
+    const afterDetach = scene.serialize(root, { preserveInstances: true });
+    if (!isSceneInstanceData(afterDetach)) {
+      expect(isSceneInstanceData(afterDetach.children[0])).toBe(false);
+    }
+  });
+
+  it('rejects circular references, missing scenes, malformed instance objects and invalid override paths', async () => {
+    const scene = createSceneCore();
+    const cyclicFiles = new Map<string, JsonValue>([
+      [
+        'res://a.json',
+        { type: 'Node', id: 'a', props: {}, children: [{ id: 'b', scene: 'res://b.json' }] },
+      ],
+      [
+        'res://b.json',
+        { type: 'Node', id: 'b', props: {}, children: [{ id: 'a', scene: 'res://a.json' }] },
+      ],
+    ]);
+    vi.spyOn(ResourceManager, 'loadJson').mockImplementation((uri: string) => {
+      const value = cyclicFiles.get(uri);
+      return value ? Promise.resolve(structuredClone(value)) : Promise.reject(new Error(`Missing ${uri}`));
+    });
+
+    await expect(scene.loadScene('res://a.json')).rejects.toThrow(/Circular scene reference/);
+
+    // Sync cycle detection when templates are registered directly.
+    scene.clearScenes();
+    scene.registerScene('res://a.json', cyclicFiles.get('res://a.json'));
+    scene.registerScene('res://b.json', cyclicFiles.get('res://b.json'));
+    expect(() => scene.instantiate({ id: 'root', scene: 'res://a.json' })).toThrow(/circular scene reference/i);
+
+    // Unloaded scene throws a clear error.
+    expect(() => scene.instantiate({ id: 'root', scene: 'res://missing.json' })).toThrow(/is not loaded/);
+
+    // Mixed type + scene is rejected by schema.
+    expect(() =>
+      scene.instantiate({
+        type: 'Node2D',
+        id: 'mixed',
+        scene: 'res://data/prefabs/oak.json',
+        props: {},
+        children: [],
+      }),
+    ).toThrow(/expected a scene node/i);
+
+    // Invalid override paths and missing targets.
+    scene.registerScene('res://data/prefabs/oak.json', oakPrefab);
+    expect(() =>
+      scene.instantiate({
+        id: 'oak',
+        scene: 'res://data/prefabs/oak.json',
+        overrides: { '.': { x: 1 } },
+      }),
+    ).toThrow(/use "props"/i);
+    expect(() =>
+      scene.instantiate({
+        id: 'oak',
+        scene: 'res://data/prefabs/oak.json',
+        overrides: { '../escape': { x: 1 } },
+      }),
+    ).toThrow(/invalid descendant path/i);
+    expect(() =>
+      scene.instantiate({
+        id: 'oak',
+        scene: 'res://data/prefabs/oak.json',
+        overrides: { missing_child: { x: 1 } },
+      }),
+    ).toThrow(/target node not found/i);
+
+    const missingPaths: Array<[string, string]> = [];
+    const tolerant = scene.instantiate(
+      {
+        id: 'oak',
+        scene: 'res://data/prefabs/oak.json',
+        overrides: { missing_child: { x: 1 }, trunk: { opacity: 200 } },
+      },
+      { onMissingOverride: (path, uri) => missingPaths.push([path, uri]) },
+    );
+    expect(missingPaths).toEqual([['missing_child', 'res://data/prefabs/oak.json']]);
+    const trunk = tolerant.getNode('trunk');
+    assert.instanceOf(trunk, PropSprite);
+    expect(trunk.opacity).toBe(200);
+  });
+});
