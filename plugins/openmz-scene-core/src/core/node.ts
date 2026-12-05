@@ -7,6 +7,13 @@ export interface NodeConstructor {
   new (id: string): Node;
 }
 
+function validateNodeId(id: string): string {
+  if (typeof id !== 'string' || id.length === 0 || id.includes('/') || id === '.' || id === '..') {
+    throw new TypeError('Node id must be a non-empty string without "/", "." or "..".');
+  }
+  return id;
+}
+
 function createChildEvent() {
   const { connect, emit } = createSignal<[child: Node]>();
   return { signal: Object.freeze({ connect }), emit };
@@ -60,7 +67,7 @@ export class Node {
 
   constructor(id: string) {
     this.type = new.target.type;
-    this.id = id;
+    this.id = validateNodeId(id);
   }
 
   get parent(): Node | undefined {
@@ -121,6 +128,9 @@ export class Node {
         throw new Error('A node cannot be added below itself.');
       }
     }
+    if (this.getChild(child.id)) {
+      throw new Error(`Duplicate sibling node id "${child.id}" under "${this.id}".`);
+    }
     this.#children.splice(index, 0, child);
     child.#parent = this;
     publishChange({ notify: () => this.#added.emit(child), sync: () => child.#syncTree() });
@@ -137,6 +147,23 @@ export class Node {
 
   getChild(id: string): Node | undefined {
     return this.#children.find((child) => child.id === id);
+  }
+
+  getNode(path: string): Node | undefined {
+    if (typeof path !== 'string' || path.length === 0) {
+      return undefined;
+    }
+    let current: Node | undefined = this;
+    for (const segment of path.split('/')) {
+      if (!current || segment.length === 0) {
+        return undefined;
+      }
+      if (segment === '.') {
+        continue;
+      }
+      current = segment === '..' ? current.#parent : current.getChild(segment);
+    }
+    return current;
   }
 
   #syncTree(): void {

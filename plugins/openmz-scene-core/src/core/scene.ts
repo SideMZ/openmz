@@ -2,10 +2,14 @@ import { Guard } from 'typebox/guard';
 import { Node } from './node';
 import type { NodeConstructor } from './node';
 import { Node2D } from './node-2d';
-import { bindNodeView, installNodeExtension, validateNodeRegistration } from './node-extension';
+import { installNodeExtension, NodeViewRegistry, validateNodeRegistration } from './node-extension';
 import type { NodeExtension, SceneView } from './node-extension';
+import { normalizeResourceDir, SceneResourceLoader } from './resource';
 import { copyJson, readSceneData } from './scene-data';
 import type { JsonValue, SceneNodeData } from './scene-data';
+
+type Texture = InstanceType<typeof PIXI.Texture>;
+type Spritesheet = InstanceType<typeof PIXI.Spritesheet>;
 
 function isSubclassOf(ctor: NodeConstructor, base: NodeConstructor): boolean {
   for (
@@ -21,13 +25,24 @@ function isSubclassOf(ctor: NodeConstructor, base: NodeConstructor): boolean {
 }
 
 export class Game_SceneCore {
-  resourceDir: string;
+  #resourceDir: string;
   readonly registry = new Map<string, NodeConstructor>();
+  readonly #views = new NodeViewRegistry();
+  readonly #resources: SceneResourceLoader;
 
   constructor(resourceDir = '') {
-    this.resourceDir = resourceDir;
+    this.#resourceDir = normalizeResourceDir(resourceDir);
+    this.#resources = new SceneResourceLoader(() => this.#resourceDir);
     this.register(Node);
     this.register(Node2D);
+  }
+
+  get resourceDir(): string {
+    return this.#resourceDir;
+  }
+
+  set resourceDir(value: string) {
+    this.#resourceDir = normalizeResourceDir(value);
   }
 
   register(node: NodeConstructor): void {
@@ -43,11 +58,42 @@ export class Game_SceneCore {
       throw new TypeError(`Cannot extend unknown node type "${type}". Register it first.`);
     }
     const subclasses = [...this.registry.values()].filter((ctor) => isSubclassOf(ctor, target));
-    installNodeExtension(target, extension, subclasses);
+    installNodeExtension(target, extension, this.#views, subclasses);
+  }
+
+  resolveNodeView<Channel extends string>(
+    node: Node,
+    channel: Channel,
+  ): ((view: SceneView<Channel>) => () => void) | undefined {
+    return this.#views.resolve(node, channel);
   }
 
   bindNodeView<Channel extends string>(node: Node, channel: Channel, view: SceneView<Channel>): () => void {
-    return bindNodeView(node, channel, view);
+    return this.#views.bind(node, channel, view);
+  }
+
+  resolveResource(uri: string): string {
+    return this.#resources.resolve(uri);
+  }
+
+  loadJson(uri: string): Promise<JsonValue> {
+    return this.#resources.loadJson(uri);
+  }
+
+  loadOptionalJson(uri: string): Promise<JsonValue | undefined> {
+    return this.#resources.loadOptionalJson(uri);
+  }
+
+  loadTexture(uri: string): Promise<Texture> {
+    return this.#resources.loadTexture(uri);
+  }
+
+  loadAtlas(uri: string): Promise<Spritesheet> {
+    return this.#resources.loadAtlas(uri);
+  }
+
+  clearResourceCache(): void {
+    this.#resources.clearCache();
   }
 
   #getType(type: string, id: string, path: string): NodeConstructor {

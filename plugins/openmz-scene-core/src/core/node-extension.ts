@@ -31,8 +31,7 @@ export interface NodeExtension<Host extends Node = Node, Views = SceneViewMap> {
 }
 
 type ViewHook = AnyNodeViewBinder<Node>;
-// Both members and hooks belong to the class, not a node or a particular view.
-const viewHooks = new WeakMap<object, Map<string, Array<ViewHook>>>();
+// Prototype members live on the class prototype and are shared across scene instances.
 const extensionMembers = new WeakMap<object, Set<PropertyKey>>();
 const instanceMembers = new Set<string>(['id', 'type', 'onEnterTree', 'onReady', 'onExitTree'] satisfies Array<
   keyof Node
@@ -46,6 +45,48 @@ function assertChannel(channel: string, context: string): void {
 
 function isViewHook(value: unknown): value is ViewHook {
   return typeof value === 'function';
+}
+
+export class NodeViewRegistry {
+  readonly #hooks = new WeakMap<object, Map<string, Array<ViewHook>>>();
+
+  add(target: NodeConstructor, channel: string, hook: ViewHook): void {
+    const proto = target.prototype;
+    let channels = this.#hooks.get(proto);
+    if (!channels) {
+      channels = new Map();
+      this.#hooks.set(proto, channels);
+    }
+    const hooks = channels.get(channel) ?? [];
+    hooks.push(hook);
+    channels.set(channel, hooks);
+  }
+
+  #collect(node: Node, channel: string): Array<ViewHook> {
+    assertChannel(channel, 'Cannot bind node view');
+    const hooks: Array<ViewHook> = [];
+    for (
+      let proto: unknown = Object.getPrototypeOf(node);
+      Guard.IsObject(proto);
+      proto = Object.getPrototypeOf(proto)
+    ) {
+      const own = this.#hooks.get(proto)?.get(channel);
+      if (own) {
+        hooks.unshift(...own);
+      }
+    }
+    return hooks;
+  }
+
+  /** Resolve installed hooks before allocating a view. Each binding owns its cleanup functions. */
+  resolve<Channel extends string>(node: Node, channel: Channel): ((view: SceneView<Channel>) => Unbind) | undefined {
+    const hooks = this.#collect(node, channel);
+    return hooks.length ? (view) => bindViewHooks(node, channel, view, hooks) : undefined;
+  }
+
+  bind<Channel extends string>(node: Node, channel: Channel, view: SceneView<Channel>): Unbind {
+    return bindViewHooks(node, channel, view, this.#collect(node, channel));
+  }
 }
 
 export function validateNodeRegistration(node: NodeConstructor): void {
@@ -97,6 +138,7 @@ export function validateNodeRegistration(node: NodeConstructor): void {
 export function installNodeExtension<Host extends Node, Views = SceneViewMap>(
   target: NodeConstructor,
   { members, views }: NodeExtension<Host, Views>,
+  viewRegistry: NodeViewRegistry,
   subclasses: ReadonlyArray<NodeConstructor> = [],
 ): void {
   const descriptors: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(members ?? {});
@@ -158,44 +200,9 @@ export function installNodeExtension<Host extends Node, Views = SceneViewMap>(
       installed.add(key);
     }
   }
-  if (pendingViews.length) {
-    let channels = viewHooks.get(target.prototype);
-    if (!channels) {
-      channels = new Map();
-      viewHooks.set(target.prototype, channels);
-    }
-    for (const [channel, hook] of pendingViews) {
-      const hooks = channels.get(channel) ?? [];
-      hooks.push(hook);
-      channels.set(channel, hooks);
-    }
+  for (const [channel, hook] of pendingViews) {
+    viewRegistry.add(target, channel, hook);
   }
-}
-
-function collectViewHooks(node: Node, channel: string): Array<ViewHook> {
-  assertChannel(channel, 'Cannot bind node view');
-  const hooks: Array<ViewHook> = [];
-  for (let proto: unknown = Object.getPrototypeOf(node); Guard.IsObject(proto); proto = Object.getPrototypeOf(proto)) {
-    const own = viewHooks.get(proto)?.get(channel);
-    if (own) {
-      hooks.unshift(...own);
-    }
-  }
-
-  return hooks;
-}
-
-/** Resolve installed hooks before allocating a view. Each binding owns its cleanup functions. */
-export function resolveNodeView<Channel extends string>(
-  node: Node,
-  channel: Channel,
-): ((view: SceneView<Channel>) => Unbind) | undefined {
-  const hooks = collectViewHooks(node, channel);
-  return hooks.length ? (view) => bindViewHooks(node, channel, view, hooks) : undefined;
-}
-
-export function bindNodeView<Channel extends string>(node: Node, channel: Channel, view: SceneView<Channel>): Unbind {
-  return bindViewHooks(node, channel, view, collectViewHooks(node, channel));
 }
 
 function bindViewHooks(node: Node, channel: string, view: unknown, hooks: ReadonlyArray<ViewHook>): Unbind {

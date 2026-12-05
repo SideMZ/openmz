@@ -1,47 +1,139 @@
 import type { MapSpriteView } from '@openmz/plugin-scene-map-2d';
-import { createAtlasView } from './atlas-view.ts';
 import type { Sprite2D } from './sprite-2d.ts';
 
-export function bindMapSprite(node: Sprite2D, { sprite }: MapSpriteView): () => void {
-  let activeBitmap: Bitmap | undefined;
-  let atlasView: ReturnType<typeof createAtlasView> | undefined;
+type Texture = InstanceType<typeof PIXI.Texture>;
 
-  function syncGridFrame(bitmap: Bitmap): void {
-    const { columns, rows, frame, frameCount, region } = node;
-    const width = Math.floor((region?.width ?? bitmap.width) / columns);
-    const height = Math.floor((region?.height ?? bitmap.height) / rows);
-    const index = typeof frame === 'number' ? Math.min(frame, frameCount - 1) : 0;
-    const x = (region?.x ?? 0) + (index % columns) * width;
-    const y = (region?.y ?? 0) + Math.floor(index / columns) * height;
-    sprite.setFrame(x, y, width, height);
+export function bindMapSprite(node: Sprite2D, { sprite }: MapSpriteView): () => void {
+  const display = new PIXI.Sprite(PIXI.Texture.EMPTY);
+  display.anchor.set(0.5, 1);
+  sprite.addChild(display);
+
+  let revision = 0;
+  let baseTexture: Texture | undefined;
+  let ownedFrameTexture: Texture | undefined;
+  let atlasTextures: Map<string, Texture> | undefined;
+  let atlasFrames: Array<Texture> | undefined;
+
+  function releaseOwnedFrame(): void {
+    ownedFrameTexture?.destroy(false);
+    ownedFrameTexture = undefined;
   }
 
-  function syncPicture(): void {
-    const bitmap = ImageManager.loadPicture(node.picture);
-    activeBitmap = bitmap;
-    sprite.bitmap = bitmap;
-    bitmap.addLoadListener((loaded) => {
-      if (loaded === activeBitmap) {
-        syncGridFrame(loaded);
-      }
+  function clearTexture(): void {
+    display.texture = PIXI.Texture.EMPTY;
+    display.anchor.set(0.5, 1);
+    releaseOwnedFrame();
+  }
+
+  function syncGridFrame(): void {
+    if (!baseTexture) {
+      clearTexture();
+      return;
+    }
+    const { columns, rows, frame, gridFrameCount, region } = node;
+    if (columns === 1 && rows === 1 && !region) {
+      display.texture = baseTexture;
+      display.anchor.set(0.5, 1);
+      releaseOwnedFrame();
+      return;
+    }
+    const rectX = region?.x ?? 0;
+    const rectY = region?.y ?? 0;
+    const rectWidth = region?.width ?? baseTexture.width;
+    const rectHeight = region?.height ?? baseTexture.height;
+    const width = Math.floor(rectWidth / columns);
+    const height = Math.floor(rectHeight / rows);
+    if (width <= 0 || height <= 0) {
+      clearTexture();
+      return;
+    }
+    const index = typeof frame === 'number' ? Math.min(frame, gridFrameCount - 1) : 0;
+    const originX = (baseTexture.frame?.x ?? 0) + rectX;
+    const originY = (baseTexture.frame?.y ?? 0) + rectY;
+    const x = originX + (index % columns) * width;
+    const y = originY + Math.floor(index / columns) * height;
+    const nextTexture = new PIXI.Texture({
+      source: baseTexture.source,
+      frame: new PIXI.Rectangle(x, y, width, height),
     });
+    display.texture = nextTexture;
+    display.anchor.set(0.5, 1);
+    releaseOwnedFrame();
+    ownedFrameTexture = nextTexture;
+  }
+
+  function syncAtlasFrame(): void {
+    if (!atlasTextures || !atlasFrames) {
+      clearTexture();
+      return;
+    }
+    const { frame } = node;
+    const texture =
+      typeof frame === 'string' ? atlasTextures.get(frame) : atlasFrames[Math.min(frame, atlasFrames.length - 1)];
+    display.texture = texture ?? PIXI.Texture.EMPTY;
+    display.anchor.set(texture?.defaultAnchor?.x ?? 0.5, texture?.defaultAnchor?.y ?? 1);
+    releaseOwnedFrame();
+  }
+
+  function loadAtlas(): void {
+    const current = ++revision;
+    const source = node.atlas;
+    baseTexture = undefined;
+    atlasTextures = undefined;
+    atlasFrames = undefined;
+    clearTexture();
+    void $gameScene
+      .loadAtlas(source)
+      .then((sheet) => {
+        if (current !== revision) {
+          return;
+        }
+        atlasTextures = new Map(Object.entries(sheet.textures));
+        atlasFrames = [...atlasTextures.values()];
+        syncAtlasFrame();
+      })
+      .catch((error: unknown) => {
+        if (current === revision) {
+          SceneManager.catchException(error);
+        }
+      });
+  }
+
+  function loadTexture(): void {
+    const current = ++revision;
+    const source = node.texture;
+    baseTexture = undefined;
+    atlasTextures = undefined;
+    atlasFrames = undefined;
+    clearTexture();
+    if (!source) {
+      return;
+    }
+    void $gameScene
+      .loadTexture(source)
+      .then((texture) => {
+        if (current !== revision) {
+          return;
+        }
+        baseTexture = texture;
+        syncGridFrame();
+      })
+      .catch((error: unknown) => {
+        if (current === revision) {
+          SceneManager.catchException(error);
+        }
+      });
   }
 
   function syncSource(): void {
     if (node.atlas) {
-      activeBitmap = undefined;
-      sprite.bitmap = ImageManager.loadPicture('');
-      atlasView ??= createAtlasView(node, sprite);
-      atlasView.load();
+      loadAtlas();
     } else {
-      atlasView?.destroy();
-      atlasView = undefined;
-      syncPicture();
+      loadTexture();
     }
   }
 
   function syncDisplay(): void {
-    sprite.visible = node.visible;
     sprite.opacity = node.opacity;
     sprite.scale.set(node.scaleX, node.scaleY);
     sprite.rotation = node.rotation;
@@ -52,24 +144,30 @@ export function bindMapSprite(node: Sprite2D, { sprite }: MapSpriteView): () => 
   const disconnect = node.appearanceChanged.connect((property) => {
     if (property === 'atlas') {
       syncSource();
-    } else if (property === 'picture') {
-      if (!atlasView) {
-        syncPicture();
+    } else if (property === 'texture') {
+      if (!node.atlas) {
+        loadTexture();
       }
     } else if (property === 'frame' || property === 'columns' || property === 'rows' || property === 'region') {
-      if (activeBitmap?.isReady()) {
-        syncGridFrame(activeBitmap);
-      }
-      if (property === 'frame') {
-        atlasView?.syncFrame();
+      if (node.atlas) {
+        if (property === 'frame') {
+          syncAtlasFrame();
+        }
+      } else {
+        syncGridFrame();
       }
     } else {
       syncDisplay();
     }
   });
+
   return () => {
+    revision++;
     disconnect();
-    activeBitmap = undefined;
-    atlasView?.destroy();
+    baseTexture = undefined;
+    atlasTextures = undefined;
+    atlasFrames = undefined;
+    releaseOwnedFrame();
+    display.destroy();
   };
 }

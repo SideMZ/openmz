@@ -1,5 +1,5 @@
 import { Game_SceneCore } from '@openmz/plugin-scene-core';
-import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeAll, expect, it, vi } from 'vitest';
 import { Sprite2D } from '../../src/sprite-2d.ts';
 
 const scene = new Game_SceneCore();
@@ -12,232 +12,300 @@ beforeAll(async () => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
-class TestBitmap {
+interface TestRectangle {
+  readonly x: number;
+  readonly y: number;
   readonly width: number;
   readonly height: number;
-  readonly #listeners: Array<(loaded: TestBitmap) => void> = [];
-  #ready = false;
+}
 
-  constructor(width: number, height: number) {
+class FakeRectangle implements TestRectangle {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  constructor(x: number, y: number, width: number, height: number) {
+    this.x = x;
+    this.y = y;
     this.width = width;
     this.height = height;
   }
-
-  isReady(): boolean {
-    return this.#ready;
-  }
-
-  addLoadListener(listener: (loaded: TestBitmap) => void): void {
-    if (this.#ready) {
-      listener(this);
-    } else {
-      this.#listeners.push(listener);
-    }
-  }
-
-  finish(): void {
-    this.#ready = true;
-    for (const listener of this.#listeners.splice(0)) {
-      listener(this);
-    }
-  }
 }
 
-interface TestTexture {
+interface FakeTexture {
+  readonly source: object;
+  readonly frame: TestRectangle;
+  readonly width: number;
+  readonly height: number;
   readonly defaultAnchor?: { x: number; y: number };
+  readonly destroy: ReturnType<typeof vi.fn>;
+}
+
+function makeBaseTexture(width: number, height: number, name: string): FakeTexture {
+  return {
+    source: { name },
+    frame: new FakeRectangle(0, 0, width, height),
+    width,
+    height,
+    destroy: vi.fn(),
+  };
 }
 
 function setupView() {
-  const pictures = new Map([
-    ['Oak', new TestBitmap(64, 80)],
-    ['Pine', new TestBitmap(48, 96)],
-    ['Birch', new TestBitmap(72, 88)],
-  ]);
-  const loadPicture = vi.fn((name: string) => pictures.get(name));
-  const emptyTexture = Object.freeze<TestTexture>({});
-  const atlasViews: Array<TestAtlasSprite> = [];
-  class TestAtlasSprite {
-    texture = emptyTexture;
+  const emptyTexture: FakeTexture = {
+    source: { name: 'empty' },
+    frame: new FakeRectangle(0, 0, 0, 0),
+    width: 0,
+    height: 0,
+    destroy: vi.fn(),
+  };
+
+  const createdTextures: Array<FakeTexture> = [];
+  class FakePixiTexture implements FakeTexture {
+    static readonly EMPTY = emptyTexture;
+    readonly source: object;
+    readonly frame: TestRectangle;
+    readonly width: number;
+    readonly height: number;
+    readonly destroy = vi.fn();
+
+    constructor({ source, frame }: { source: object; frame: TestRectangle }) {
+      this.source = source;
+      this.frame = frame;
+      this.width = frame.width;
+      this.height = frame.height;
+      createdTextures.push(this);
+    }
+  }
+
+  const displaySprites: Array<FakeDisplaySprite> = [];
+  class FakeDisplaySprite {
+    texture: FakeTexture;
     anchor = { set: vi.fn() };
     destroy = vi.fn();
 
-    constructor() {
-      atlasViews.push(this);
+    constructor(texture: FakeTexture = emptyTexture) {
+      this.texture = texture;
+      displaySprites.push(this);
     }
   }
-  type Sheet = { textures: Record<string, TestTexture> };
-  const pending = new Map<string, (sheet: Sheet) => void>();
-  const loadAtlas = vi.fn(
-    (url: string) =>
-      new Promise<Sheet>((resolve) => {
-        pending.set(url, resolve);
+
+  const pendingTextures = new Map<string, { resolve: (t: FakeTexture) => void; reject: (err: unknown) => void }>();
+  const pendingAtlases = new Map<
+    string,
+    { resolve: (sheet: { textures: Record<string, FakeTexture> }) => void; reject: (err: unknown) => void }
+  >();
+
+  const loadTextureSpy = vi.fn(
+    (uri: string) =>
+      new Promise<FakeTexture>((resolve, reject) => {
+        pendingTextures.set(uri, { resolve, reject });
       }),
   );
-  vi.stubGlobal('ImageManager', { loadPicture });
+  const loadAtlasSpy = vi.fn(
+    (uri: string) =>
+      new Promise<{ textures: Record<string, FakeTexture> }>((resolve, reject) => {
+        pendingAtlases.set(uri, { resolve, reject });
+      }),
+  );
+
+  const catchException = vi.fn();
+  vi.stubGlobal('$gameScene', { loadTexture: loadTextureSpy, loadAtlas: loadAtlasSpy });
+  vi.stubGlobal('SceneManager', { catchException });
   vi.stubGlobal(
     'Sprite',
     class {
+      visible = true;
+      opacity = 255;
+      rotation = 0;
       scale = { set: vi.fn() };
-      setFrame = vi.fn();
       addChild = vi.fn();
     },
   );
   vi.stubGlobal('PIXI', {
     RenderLayer: class {},
-    Sprite: TestAtlasSprite,
-    Texture: { EMPTY: emptyTexture },
-    Assets: { load: loadAtlas },
+    Sprite: FakeDisplaySprite,
+    Texture: FakePixiTexture,
+    Rectangle: FakeRectangle,
   });
+
   const sprite = new Sprite();
   const view = { sprite, promptLayer: new PIXI.RenderLayer() };
-  return { pictures, loadPicture, sprite, view, atlasViews, loadAtlas, pending, emptyTexture };
+  return {
+    sprite,
+    view,
+    emptyTexture,
+    displaySprites,
+    createdTextures,
+    pendingTextures,
+    pendingAtlases,
+    loadTextureSpy,
+    loadAtlasSpy,
+    catchException,
+  };
 }
 
-it('registers Sprite2D through the plugin entry and round-trips its appearance and position', () => {
+it('registers Sprite2D through the plugin entry and round-trips res:// texture, atlas and inherited visible', () => {
   const data = {
     type: 'Sprite2D',
     id: 'oak',
     props: {
-      frame: 5,
-      columns: 3,
-      rows: 2,
       x: 128,
       y: 96,
-      picture: 'Oak',
-      opacity: 180,
       visible: false,
+      texture: 'res://img/pictures/Oak.png',
+      atlas: '',
+      opacity: 180,
       scaleX: -2,
+      scaleY: 1,
       rotation: 0.5,
+      columns: 3,
+      rows: 2,
+      frame: 5,
       region: crop,
     },
     children: [],
   };
   const restored = scene.instantiate(data);
-  expect(restored).toBeInstanceOf(Sprite2D);
-  expect(scene.serialize(restored)).toEqual({ ...data, props: { ...data.props, scaleY: 1, atlas: '' } });
+  assert.instanceOf(restored, Sprite2D);
+  expect(restored.gridFrameCount).toBe(6);
+  expect(scene.serialize(restored)).toEqual(data);
+  expect(() => scene.instantiate({ ...data, props: { texture: 'Oak' } })).toThrow(/res:\/\//u);
+  expect(() => scene.instantiate({ ...data, props: { atlas: 'res://img/../bad.json' } })).toThrow(/Invalid path/u);
   expect(() => scene.instantiate({ ...data, props: { region: { ...crop, width: 0 } } })).toThrow(/Sprite2D.region/u);
   expect(() => scene.instantiate({ ...data, props: { frame: -1 } })).toThrow(/Sprite2D.frame/u);
   expect(() => scene.instantiate({ ...data, props: { columns: 0 } })).toThrow(/Sprite2D.columns/u);
 });
 
-it('selects frames in row order and applies live grid and appearance changes', () => {
-  const { pictures, loadPicture, sprite, view } = setupView();
-  const oak = pictures.get('Oak');
-  oak?.finish();
+it('renders whole textures and grid-sliced sub-textures while disposing replaced sub-textures without destroying shared sources', async () => {
+  const { sprite, view, displaySprites, createdTextures, pendingTextures, loadTextureSpy } = setupView();
+  const oakTex = makeBaseTexture(64, 80, 'oak');
+
   const node = new Sprite2D('oak');
-  node.picture = 'Oak';
+  node.texture = 'res://img/pictures/Oak.png';
   node.columns = 2;
   node.rows = 2;
   node.frame = 3;
   node.region = crop;
-  const unbind = scene.bindNodeView(node, 'openmz-scene-map/2d', view);
 
-  expect(node.frameCount).toBe(4);
-  expect(sprite.bitmap).toBe(oak);
-  expect(sprite.setFrame).toHaveBeenLastCalledWith(16, 24, 12, 16);
+  const unbind = scene.bindNodeView(node, 'openmz-scene-map/2d', view);
+  const [display] = displaySprites;
+  expect(node.gridFrameCount).toBe(4);
+  expect(loadTextureSpy).toHaveBeenCalledExactlyOnceWith('res://img/pictures/Oak.png');
+
+  pendingTextures.get('res://img/pictures/Oak.png')?.resolve(oakTex);
+  await Promise.resolve();
+
+  expect(display.texture.frame).toEqual(new FakeRectangle(16, 24, 12, 16));
+  expect(display.texture.source).toBe(oakTex.source);
+  expect(display.anchor.set).toHaveBeenLastCalledWith(0.5, 1);
+
+  const firstFrameTex = createdTextures[0];
   node.frame = 1;
-  expect(sprite.setFrame).toHaveBeenLastCalledWith(16, 8, 12, 16);
+  expect(display.texture.frame).toEqual(new FakeRectangle(16, 8, 12, 16));
+  expect(firstFrameTex.destroy).toHaveBeenCalledExactlyOnceWith(false);
+
   node.region = null;
-  expect(sprite.setFrame).toHaveBeenLastCalledWith(32, 0, 32, 40);
+  expect(display.texture.frame).toEqual(new FakeRectangle(32, 0, 32, 40));
+
+  // Switching to 1x1 without region reuses the base texture directly.
   node.rows = 1;
   node.columns = 1;
-  expect(sprite.setFrame).toHaveBeenLastCalledWith(0, 0, 64, 80);
-  node.columns = 2;
-  expect(sprite.setFrame).toHaveBeenLastCalledWith(32, 0, 32, 80);
-  expect(sprite.visible).toBe(true);
-  expect(sprite.opacity).toBe(255);
-  expect(sprite.scale.set).toHaveBeenLastCalledWith(1, 1);
-  expect(sprite.rotation).toBe(0);
+  expect(display.texture).toBe(oakTex);
 
-  node.visible = false;
+  node.columns = 2;
+  expect(display.texture.frame).toEqual(new FakeRectangle(32, 0, 32, 80));
+  const lastOwned = createdTextures.at(-1);
+
+  // Display properties sync without overriding host sprite.visible (owned by MapRenderer).
+  sprite.visible = false;
+  node.visible = true;
   node.opacity = 128;
   node.scaleX = -2;
   node.scaleY = 1.5;
   node.rotation = 0.5;
-
   expect(sprite.visible).toBe(false);
   expect(sprite.opacity).toBe(128);
   expect(sprite.scale.set).toHaveBeenLastCalledWith(-2, 1.5);
   expect(sprite.rotation).toBe(0.5);
-  expect(loadPicture).toHaveBeenCalledExactlyOnceWith('Oak');
+
   unbind();
+  expect(lastOwned?.destroy).toHaveBeenCalledExactlyOnceWith(false);
+  expect(oakTex.destroy).not.toHaveBeenCalled();
+  expect(display.destroy).toHaveBeenCalledOnce();
 });
 
-it('uses the current frame after loading and ignores old loads or changes after unbinding', () => {
-  const { pictures, loadPicture, sprite, view } = setupView();
-  const node = new Sprite2D('tree');
-  node.picture = 'Oak';
-  const unbind = scene.bindNodeView(node, 'openmz-scene-map/2d', view);
+it('ignores stale texture/atlas loads after switching sources or unbinding and reports current load errors', async () => {
+  const {
+    view,
+    emptyTexture,
+    displaySprites,
+    pendingTextures,
+    pendingAtlases,
+    loadTextureSpy,
+    loadAtlasSpy,
+    catchException,
+  } = setupView();
 
-  node.picture = 'Pine';
-  node.columns = 2;
-  node.rows = 3;
-  node.frame = 4;
-  pictures.get('Oak')?.finish();
-  expect(sprite.setFrame).not.toHaveBeenCalled();
-  expect(sprite.bitmap).toBe(pictures.get('Pine'));
-  pictures.get('Pine')?.finish();
-  expect(sprite.setFrame).toHaveBeenCalledExactlyOnceWith(0, 64, 24, 32);
+  const oakTex = makeBaseTexture(64, 80, 'oak');
+  const oakFrame: FakeTexture = { ...makeBaseTexture(32, 32, 'atlas'), defaultAnchor: { x: 0.35, y: 0.9 } };
+  const lanternFrame: FakeTexture = { ...makeBaseTexture(24, 40, 'atlas'), defaultAnchor: { x: 0.6, y: 0.95 } };
 
-  node.picture = 'Birch';
-  unbind();
-  node.picture = 'Oak';
-  node.visible = false;
-  pictures.get('Birch')?.finish();
-  expect(sprite.setFrame).toHaveBeenCalledTimes(1);
-  expect(sprite.visible).toBe(true);
-  expect(loadPicture.mock.calls).toEqual([['Oak'], ['Pine'], ['Birch']]);
-
-  const unbindAgain = scene.bindNodeView(node, 'openmz-scene-map/2d', view);
-  expect(sprite.bitmap).toBe(pictures.get('Oak'));
-  expect(sprite.visible).toBe(false);
-  expect(sprite.setFrame).toHaveBeenCalledTimes(2);
-  expect(sprite.setFrame).toHaveBeenLastCalledWith(0, 52, 32, 26);
-  unbindAgain();
-});
-
-it('uses Pixi textures for atlas frames and ignores stale loads after switching sources or unbinding', async () => {
-  const { pictures, sprite, view, atlasViews, loadAtlas, loadPicture, pending, emptyTexture } = setupView();
   const node = new Sprite2D('atlas');
-  node.picture = 'Oak';
-  node.atlas = 'old.json';
+  node.texture = 'res://img/trees/Oak.png';
+  node.atlas = 'res://img/atlas/old.json';
   node.frame = 'oak';
-  const data = scene.serialize(node);
-  expect(data.props).toMatchObject({ atlas: 'old.json', frame: 'oak' });
-  expect(scene.serialize(scene.instantiate(data))).toEqual(data);
+
   const unbind = scene.bindNodeView(node, 'openmz-scene-map/2d', view);
-  const [atlasView] = atlasViews;
-  const oak = { defaultAnchor: { x: 0.35, y: 0.9 } };
-  const lantern = { defaultAnchor: { x: 0.6, y: 0.95 } };
+  const [display] = displaySprites;
 
-  node.atlas = 'packed.json';
+  node.atlas = 'res://img/atlas/packed.json';
   node.frame = 'lantern';
-  pending.get('old.json')?.({ textures: { lantern: oak } });
+
+  // Stale atlas finishes after switching: ignored.
+  pendingAtlases.get('res://img/atlas/old.json')?.resolve({ textures: { lantern: oakFrame } });
   await Promise.resolve();
-  expect(atlasView.texture).toBe(emptyTexture);
-  pending.get('packed.json')?.({ textures: { oak, lantern } });
+  expect(display.texture).toBe(emptyTexture);
+
+  pendingAtlases.get('res://img/atlas/packed.json')?.resolve({ textures: { oak: oakFrame, lantern: lanternFrame } });
   await Promise.resolve();
-  expect(atlasView.texture).toBe(lantern);
-  expect(atlasView.anchor.set).toHaveBeenLastCalledWith(0.6, 0.95);
-  expect(sprite.addChild).toHaveBeenCalledExactlyOnceWith(atlasView);
+  expect(display.texture).toBe(lanternFrame);
+  expect(display.anchor.set).toHaveBeenLastCalledWith(0.6, 0.95);
 
   node.frame = 'oak';
-  expect(atlasView.texture).toBe(oak);
+  expect(display.texture).toBe(oakFrame);
+  expect(display.anchor.set).toHaveBeenLastCalledWith(0.35, 0.9);
   node.frame = 1;
-  expect(atlasView.texture).toBe(lantern);
-  node.atlas = '';
-  expect(atlasView.destroy).toHaveBeenCalledExactlyOnceWith();
-  expect(sprite.bitmap).toBe(pictures.get('Oak'));
-  expect(loadPicture).toHaveBeenLastCalledWith('Oak');
+  expect(display.texture).toBe(lanternFrame);
 
-  node.atlas = 'pending.json';
-  const [, pendingView] = atlasViews;
-  unbind();
-  pending.get('pending.json')?.({ textures: { oak, lantern } });
+  // Clearing atlas switches back to texture.
+  node.atlas = '';
+  expect(loadTextureSpy).toHaveBeenLastCalledWith('res://img/trees/Oak.png');
+  pendingTextures.get('res://img/trees/Oak.png')?.resolve(oakTex);
   await Promise.resolve();
-  expect(loadAtlas.mock.calls).toEqual([['old.json'], ['packed.json'], ['pending.json']]);
-  expect(pendingView.destroy).toHaveBeenCalledExactlyOnceWith();
-  expect(pendingView.texture).toBe(emptyTexture);
+  expect(display.texture).toBe(oakTex);
+
+  // Failing current load reports through SceneManager.catchException.
+  node.texture = 'res://img/trees/Broken.png';
+  const loadError = new Error('network failed');
+  pendingTextures.get('res://img/trees/Broken.png')?.reject(loadError);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(catchException).toHaveBeenCalledExactlyOnceWith(loadError);
+
+  // Unbinding ignores any subsequent resolution or rejection.
+  node.atlas = 'res://img/atlas/pending.json';
+  unbind();
+  pendingAtlases.get('res://img/atlas/pending.json')?.reject(new Error('stale'));
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(catchException).toHaveBeenCalledOnce();
+  expect(loadAtlasSpy.mock.calls).toEqual([
+    ['res://img/atlas/old.json'],
+    ['res://img/atlas/packed.json'],
+    ['res://img/atlas/pending.json'],
+  ]);
 });

@@ -1,5 +1,4 @@
 import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { resolveNodeView } from '../../src/api';
 import { Node } from '../../src/core/node';
 import { Node2D } from '../../src/core/node-2d';
 import { Game_SceneCore } from '../../src/core/scene';
@@ -30,7 +29,7 @@ describe('third-party node extensions', () => {
 
     const data = scene.serialize(oak);
     expect(data.type).toBe('Surface');
-    expect(data.props).toEqual({ x: 0, y: 0, material: { textures: { normal: oak.normalMap } } });
+    expect(data.props).toEqual({ x: 0, y: 0, visible: true, material: { textures: { normal: oak.normalMap } } });
     const restored = scene.instantiate(data);
     assert.instanceOf(restored, PluginSurface);
     expect(restored.normalMap).toBe('res://oak.normal.png');
@@ -39,17 +38,19 @@ describe('third-party node extensions', () => {
     expect(oak.normalMap).toBe('res://oak.normal.png');
   });
 
-  it('resolves inherited hooks before allocating a view and gives each binding its own cleanup', () => {
+  it('resolves inherited hooks on the scene instance before allocating a view and isolates view hooks across instances', () => {
     class Surface extends Node2D {
       static override readonly type = 'Surface';
     }
     class Tree extends Surface {}
-    const scene = new Game_SceneCore();
-    scene.register(Surface);
+    const sceneA = new Game_SceneCore();
+    const sceneB = new Game_SceneCore();
+    sceneA.register(Surface);
+    sceneB.register(Surface);
     const tree = new Tree('oak');
-    expect(resolveNodeView(tree, 'lighting/2d')).toBeUndefined();
+    expect(sceneA.resolveNodeView(tree, 'lighting/2d')).toBeUndefined();
     const active = new Set<LitSpriteView>();
-    scene.extendNode('Surface', {
+    sceneA.extendNode('Surface', {
       views: {
         'lighting/2d'(_node, view) {
           active.add(view);
@@ -59,7 +60,8 @@ describe('third-party node extensions', () => {
         },
       },
     });
-    const bind = resolveNodeView(tree, 'lighting/2d');
+    expect(sceneB.resolveNodeView(tree, 'lighting/2d')).toBeUndefined();
+    const bind = sceneA.resolveNodeView(tree, 'lighting/2d');
     assert.isDefined(bind);
     expect(active.size).toBe(0);
     const first = { normalTexture: 'a' };
@@ -151,7 +153,7 @@ describe('third-party node extensions', () => {
     scene.register(Surface);
     scene.extendNode('Surface', { members: { drawNormal() {} } });
     const hook = vi.fn();
-    for (const key of ['x', 'id', 'onReady', 'material', 'drawNormal']) {
+    for (const key of ['x', 'visible', 'id', 'onReady', 'material', 'drawNormal']) {
       expect(() =>
         scene.extendNode('Surface', { members: { fresh() {}, [key]() {} }, views: { 'render/2d': hook } }),
       ).toThrow(/already exists/);
@@ -325,6 +327,6 @@ describe('third-party node extensions', () => {
 
     scene.register(ValidTree);
     expect(scene.registry.get('ValidTree')).toBe(ValidTree);
-    expect(scene.serialize(new ValidTree('pine')).props).toEqual({ x: 0, y: 0, canopy: 2 });
+    expect(scene.serialize(new ValidTree('pine')).props).toEqual({ x: 0, y: 0, visible: true, canopy: 2 });
   });
 });

@@ -10,9 +10,10 @@ function pixel(value: number): number {
 
 export class Node2D extends Node {
   static override readonly type: string = 'Node2D';
-  static override readonly exports: ReadonlyArray<string> = ['x', 'y'];
+  static override readonly exports: ReadonlyArray<string> = ['x', 'y', 'visible'];
   #x = 0;
   #y = 0;
+  #visible = true;
 
   get x(): number {
     return this.#x;
@@ -30,12 +31,35 @@ export class Node2D extends Node {
     this.#y = pixel(value);
   }
 
+  get visible(): boolean {
+    return this.#visible;
+  }
+
+  set visible(value: boolean) {
+    if (typeof value !== 'boolean') {
+      throw new TypeError('Node2D.visible must be a boolean.');
+    }
+    this.#visible = value;
+  }
+
   get worldX(): number {
     return this.#worldCoordinate('x');
   }
 
   get worldY(): number {
     return this.#worldCoordinate('y');
+  }
+
+  get worldVisible(): boolean {
+    if (!this.#visible) {
+      return false;
+    }
+    for (let ancestor = this.parent; ancestor; ancestor = ancestor.parent) {
+      if (#visible in ancestor && !ancestor.#visible) {
+        return false;
+      }
+    }
+    return true;
   }
 
   #worldCoordinate(axis: 'x' | 'y'): number {

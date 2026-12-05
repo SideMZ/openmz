@@ -7,7 +7,7 @@ import { material2DSchema } from '../../src/core/scene-data';
 import type { Material2D } from '../../src/core/scene-data';
 
 describe('offline scene data', () => {
-  it('derives world pixels through logical groups, including after moving and reparenting', () => {
+  it('derives world pixels and visibility through logical groups, including after moving and reparenting', () => {
     const tree = new Node2D('tree');
     const group = tree.addChild(new Node('parts'));
     const sign = group.addChild(new Node2D('sign'));
@@ -15,18 +15,25 @@ describe('offline scene data', () => {
     tree.y = 92;
     sign.x = -4;
     sign.y = 2;
-    expect([sign.worldX, sign.worldY]).toEqual([133, 94]);
+    expect([sign.worldX, sign.worldY, sign.worldVisible]).toEqual([133, 94, true]);
     tree.x += 10;
-    expect(sign.worldX).toBe(143);
+    tree.visible = false;
+    expect([sign.worldX, sign.visible, sign.worldVisible]).toEqual([143, true, false]);
     tree.removeChild(group);
     const other = new Node2D('other');
     other.y = -20;
     other.addChild(group);
-    expect([sign.worldX, sign.worldY]).toEqual([-4, -18]);
+    expect([sign.worldX, sign.worldY, sign.worldVisible]).toEqual([-4, -18, true]);
     expect([sign.x, sign.y]).toEqual([-4, 2]);
+    sign.visible = false;
+    expect(sign.worldVisible).toBe(false);
     expect(() => {
       sign.y = 0.5;
     }).toThrow(/integer pixels/);
+    expect(() => {
+      // @ts-expect-error -- Verify runtime rejection for non-boolean visible values.
+      sign.visible = 0;
+    }).toThrow(/boolean/);
     expect(sign.y).toBe(2);
   });
 
@@ -45,7 +52,7 @@ describe('offline scene data', () => {
       id: 'root',
       props: {},
       children: [
-        { type: 'Sign', id: 'a', props: { x: -3 }, children: [] },
+        { type: 'Sign', id: 'a', props: { x: -3, visible: false }, children: [] },
         { type: 'Sign', id: 'b', props: {}, children: [] },
       ],
     });
@@ -53,7 +60,7 @@ describe('offline scene data', () => {
     const first = root.children[0];
     assert.instanceOf(first, Sign);
     expect(first.parent).toBe(root);
-    expect([first.x, first.y]).toEqual([-3, 0]);
+    expect([first.x, first.y, first.visible]).toEqual([-3, 0, false]);
     expect(entered).not.toHaveBeenCalled();
     expect(ready).not.toHaveBeenCalled();
     root.activateTree();
@@ -76,13 +83,14 @@ describe('offline scene data', () => {
       props: {
         x: 137,
         y: 92,
+        visible: true,
         material: {
           model: 'unknown/lit',
           textures: { baseColor: 'res://oak.png', normal: 'res://oak.normal.png' },
           params: { strength: 0.8, flags: [true, null] },
         },
       },
-      children: [{ type: 'Node2D', id: 'sign', props: { x: 12, y: 3 }, children: [] }],
+      children: [{ type: 'Node2D', id: 'sign', props: { x: 12, y: 3, visible: false }, children: [] }],
     };
     expect(Check(material2DSchema, data.props.material)).toBe(true);
     expect(Check(material2DSchema, { textures: { normal: 123 } })).toBe(false);
@@ -104,13 +112,22 @@ describe('offline scene data', () => {
     expect(scene.serialize(restored)).toEqual(saved);
   });
 
-  it('rejects malformed nodes, unknown types, undeclared fields and invalid setter values', () => {
+  it('rejects malformed nodes, duplicate sibling ids, unknown types, undeclared fields and invalid setter values', () => {
     const scene = new Game_SceneCore();
     const root = { type: 'Node2D', id: 'root', props: {}, children: [] };
     expect(() => scene.instantiate({ ...root, children: {} })).toThrow(/expected a scene node/i);
     expect(() => scene.instantiate({ ...root, children: [{ ...root, type: 'Missing', id: 'leaf' }] })).toThrow(
       '$.children[0]: unknown node type "Missing" for "leaf"',
     );
+    expect(() =>
+      scene.instantiate({
+        ...root,
+        children: [
+          { type: 'Node', id: 'dup', props: {}, children: [] },
+          { type: 'Node', id: 'dup', props: {}, children: [] },
+        ],
+      }),
+    ).toThrow(/Duplicate sibling node id "dup"/);
     expect(() => scene.instantiate({ ...root, props: { worldX: 1 } })).toThrow(/worldX: not exported/);
     expect(() => scene.instantiate({ ...root, props: { x: 0.5 } })).toThrow(/integer pixels/);
   });
