@@ -29,4 +29,4 @@ const { scenePathTemplate } = defineParameters({
   }),
 });
 
-installSceneMap2D({ scenePathTemplate });
+installSceneMap2D(scenePathTemplate);
