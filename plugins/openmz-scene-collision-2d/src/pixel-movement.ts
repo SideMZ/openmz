@@ -5,6 +5,7 @@ import {
   vectorToFacingDirection,
 } from './character-hitbox.ts';
 import type { CharacterHitboxConfig } from './character-hitbox.ts';
+import { installFollowerPixelMovement } from './follower-movement.ts';
 import { translateShape } from './shapes.ts';
 import type { CollisionShape } from './shapes.ts';
 import type { MapCollisionWorld, MoveOptions, MoveResult } from './world.ts';
@@ -332,4 +333,6 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
       this.triggerButtonAction();
     }
   };
+
+  installFollowerPixelMovement();
 }
