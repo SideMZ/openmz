@@ -5,8 +5,8 @@
 ## 自动加载、生命周期与存档
 
 - **静态场景 JSON** 的路径由插件参数 `scenePathTemplate` 指定，默认为 `res://data/scenes/Map%1.json`（`%1` 替换为三位补零地图编号，留空可禁用自动加载）。首次进入地图时，管理器通过 `ResourceManager.loadOptionalJson(uri)` 读取场景数据，再调用 `$gameScene.instantiate(data)` 创建节点树。文件缺失时跳过。
-- **生命周期驱动**：换图时，`Game_Map.setup` 通知 `MapSceneManager` 停用旧地图根节点并激活新地图。读档时，管理器恢复节点树并激活当前地图；如果存档没有当前地图的记录，则按路径模板加载。`Scene_Map` 将视图挂载到自己的 `Spriteset_Map`，进入菜单或战斗时只销毁视图，地图逻辑树保持活跃。
-- **存档持久化**：通过 `DataManager.makeSaveContents` / `extractSaveContents` 自动随 MZ 存档序列化与恢复所有已装载或修改过的地图场景树；新游戏或读档前通过 `DataManager.createGameObjects` 重置状态。
+- **生命周期驱动**：换图时，`Game_Map.setup` 通知 `$gameMapScenes` 停用旧地图根节点并激活新地图。读档时，`$gameMapScenes` 恢复节点树并激活当前地图；如果存档没有当前地图的记录，则按路径模板加载。`Scene_Map` 将视图挂载到自己的 `Spriteset_Map`，进入菜单或战斗时只销毁视图，地图逻辑树保持活跃。
+- **存档持久化**：通过 `DataManager.makeSaveContents` / `extractSaveContents` 自动随 MZ 存档序列化与恢复所有已装载或修改过的地图场景树。新游戏和读档都会通过 `DataManager.createGameObjects` 创建本局的 `Game_MapScenes` 实例。
 
 ## 在 1 号地图放置橡树
 
@@ -42,6 +42,17 @@ $gameScene.extendNode('Oak', {
 
 `MapRenderer` 为拥有 `openmz-scene-map/2d` 钩子的 `Node2D` 实例创建一个精灵，子类继承视图钩子，多个扩展共享同一个精灵。默认锚点为 `(0.5, 1)`、`z = 3`。修改节点的 `x`、`y` 或 `visible` 后，下一次更新会从父到子重算受影响分支的地图坐标和可见性。仅镜头移动时，渲染器复用地图坐标换算屏幕位置。每个精灵独立参与地图遮挡排序。
 
+## 在事件脚本中查询场景
+
+`$gameMapScenes.currentRoot()` 返回当前激活地图的根节点。`$gameMapScenes.root(mapId)` 查询本局已加载或从存档恢复的地图，包括已经离开的地图。两个方法都是同步查询，找不到根节点时返回 `undefined`，查询本身不会加载资源或切换地图。
+
+上例中的橡树是 1 号地图的根节点。在该地图的事件脚本中可以直接隐藏它，修改会随游戏存档保存。
+
+```js
+const oak = $gameMapScenes.currentRoot();
+if (oak?.id === 'oak') oak.visible = false;
+```
+
 ## 在树上方显示交互图标
 
 显示对象绑定到 `openmz-scene-map/2d` 通道。每次绑定收到 `{ sprite, promptLayer }`，其中 `promptLayer` 由当前地图实例共享。下面的扩展给每棵橡树加一个金色圆点，随树移动，在地图之后、窗口之前绘制。
@@ -63,4 +74,4 @@ $gameScene.extendNode('Oak', {
 });
 ```
 
-移除节点和销毁地图视图都会执行绑定返回的清理函数。TypeScript 插件可从 `@openmz/plugin-scene-map-2d` 导入 `MapSpriteView`、`MapSceneManager` 与 `MapSceneSaveData` 类型。
+移除节点和销毁地图视图都会执行绑定返回的清理函数。TypeScript 插件可从 `@openmz/plugin-scene-map-2d` 导入 `MapSpriteView`、`Game_MapScenes` 与 `MapSceneSaveData` 类型。

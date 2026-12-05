@@ -1,5 +1,4 @@
-import type { Game_SceneCore } from '@openmz/plugin-scene-core';
-import { defaultScenePathTemplate, MapSceneManager } from './manager.ts';
+import { defaultScenePathTemplate, Game_MapScenes } from './manager.ts';
 import { MapRenderer } from './renderer.ts';
 
 declare global {
@@ -9,29 +8,22 @@ declare global {
   }
 }
 
-export interface InstallSceneMap2DOptions {
-  scene?: Game_SceneCore;
-  scenePathTemplate?: string;
-}
-
-export function installSceneMap2D(options: InstallSceneMap2DOptions = {}): MapSceneManager {
-  const scene = options.scene ?? $gameScene;
-  const manager = new MapSceneManager(scene, options.scenePathTemplate ?? defaultScenePathTemplate);
-
+export function installSceneMap2D(scenePathTemplate = defaultScenePathTemplate): void {
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the DataManager receiver and earlier plugins.
   const { createGameObjects, makeSaveContents, extractSaveContents } = DataManager;
   DataManager.createGameObjects = function () {
+    globalThis.$gameMapScenes?.reset();
     createGameObjects.call(this);
-    manager.reset();
+    globalThis.$gameMapScenes = new Game_MapScenes($gameScene, scenePathTemplate);
   };
   DataManager.makeSaveContents = function () {
     const contents = makeSaveContents.call(this);
-    contents.openmzSceneMap2d = manager.makeSaveData();
+    contents.openmzSceneMap2d = $gameMapScenes.makeSaveData();
     return contents;
   };
   DataManager.extractSaveContents = function (contents) {
     extractSaveContents.call(this, contents);
-    void manager.restoreSaveData(contents.openmzSceneMap2d, $gameMap.mapId()).catch((error: unknown) => {
+    void $gameMapScenes.restoreSaveData(contents.openmzSceneMap2d, $gameMap.mapId()).catch((error: unknown) => {
       SceneManager.catchException(error);
     });
   };
@@ -40,16 +32,16 @@ export function installSceneMap2D(options: InstallSceneMap2DOptions = {}): MapSc
   const { setup } = Game_Map.prototype;
   Game_Map.prototype.setup = function (mapId) {
     setup.call(this, mapId);
-    void manager.activateMap(mapId).catch((error: unknown) => {
+    void $gameMapScenes.activateMap(mapId).catch((error: unknown) => {
       SceneManager.catchException(error);
     });
   };
 
   Spriteset_Map.prototype.attachMapScene = function (mapId) {
     this._mapScene2D?.renderer.unmount();
-    const renderer = new MapRenderer(scene, this._tilemap, this._baseSprite, $gameMap);
+    const renderer = new MapRenderer($gameScene, this._tilemap, this._baseSprite, $gameMap);
     this._mapScene2D = { mapId, renderer };
-    renderer.update(manager.getMapRoot(mapId));
+    renderer.update($gameMapScenes.root(mapId));
   };
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the spriteset receiver and earlier plugins.
   const { update, destroy } = Spriteset_Map.prototype;
@@ -57,7 +49,7 @@ export function installSceneMap2D(options: InstallSceneMap2DOptions = {}): MapSc
     update.call(this);
     if (this._mapScene2D) {
       const { renderer, mapId } = this._mapScene2D;
-      renderer.update(manager.getMapRoot(mapId));
+      renderer.update($gameMapScenes.root(mapId));
     }
   };
   Spriteset_Map.prototype.destroy = function (options) {
@@ -76,8 +68,6 @@ export function installSceneMap2D(options: InstallSceneMap2DOptions = {}): MapSc
     this._spriteset.attachMapScene($gameMap.mapId());
   };
   Scene_Map.prototype.isReady = function () {
-    return isReady.call(this) && manager.isReady($gameMap.mapId());
+    return isReady.call(this) && $gameMapScenes.isReady($gameMap.mapId());
   };
-
-  return manager;
 }
