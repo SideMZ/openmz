@@ -90,6 +90,29 @@ function collectObstaclesForCharacter(
   return obstacles;
 }
 
+function findFrontEvent(
+  player: Game_Player,
+  candidates: ReadonlyArray<TriggerEventCandidate<Game_Event>>,
+  actionReach: number,
+): Game_Event | undefined {
+  const playerShape = player.getCollisionShape();
+  const direction = player.direction();
+  const probe = buildActionProbeShape(playerShape, direction, actionReach);
+  const [target] = findOverlappingEvents(probe, playerShape, candidates, true);
+  if (target) {
+    return target;
+  }
+
+  const x2 = $gameMap.roundXWithDirection(player.x, direction);
+  const y2 = $gameMap.roundYWithDirection(player.y, direction);
+  if ($gameMap.isCounter(x2, y2)) {
+    const reach = actionReach + Math.max($gameMap.tileWidth(), $gameMap.tileHeight());
+    const extendedProbe = buildActionProbeShape(playerShape, direction, reach);
+    return findOverlappingEvents(extendedProbe, playerShape, candidates, true)[0];
+  }
+  return undefined;
+}
+
 export function installEventCollisionAndTriggers(
   movementOptions: PixelMovementOptions,
   actionReach = 16,
@@ -137,8 +160,7 @@ export function installEventCollisionAndTriggers(
 
     this._pixelMoveActive = true;
     const hitbox = this._pixelHitbox ?? (this === $gamePlayer ? playerHitbox : eventHitbox);
-    const extraObstacles =
-      moveOptions?.extraObstacles ?? collectObstaclesForCharacter(this, playerHitbox, eventHitbox);
+    const extraObstacles = moveOptions?.extraObstacles ?? collectObstaclesForCharacter(this, playerHitbox, eventHitbox);
 
     const result = stepCharacterPixelMove(this, stepX, stepY, {
       world: $gameMapCollision,
@@ -200,7 +222,8 @@ export function installEventCollisionAndTriggers(
 
   // Hook player event trigger checks for pixel-accurate Here / Touch / Action triggers.
   // oxlint-disable-next-line typescript/unbound-method -- Preserve Game_Player trigger methods.
-  const { checkEventTriggerHere, checkEventTriggerThere, checkEventTriggerTouch } = Game_Player.prototype;
+  const { checkEventTriggerHere, checkEventTriggerThere, checkEventTriggerTouch, triggerTouchAction } =
+    Game_Player.prototype;
 
   Game_Player.prototype.checkEventTriggerHere = function (triggers) {
     if (!this._pixelMoveActive) {
@@ -226,28 +249,35 @@ export function installEventCollisionAndTriggers(
     if (!this.canStartLocalEvents() || $gameMap.isEventRunning()) {
       return;
     }
-    const playerShape = this.getCollisionShape();
-    const probe = buildActionProbeShape(playerShape, this.direction(), actionReach);
     const candidates = collectEventCandidates(triggers, eventHitbox);
-    const hits = findOverlappingEvents(probe, playerShape, candidates, true);
-    if (hits.length > 0) {
-      hits[0].start();
-      return;
+    findFrontEvent(this, candidates, actionReach)?.start();
+  };
+
+  Game_Player.prototype.triggerTouchAction = function () {
+    const x = $gameTemp.destinationX();
+    const y = $gameTemp.destinationY();
+    if (
+      !this._pixelMoveActive ||
+      x === null ||
+      y === null ||
+      !this.canStartLocalEvents() ||
+      $gameMap.isEventRunning()
+    ) {
+      return triggerTouchAction.call(this);
     }
-    // Counter tile extension: if the tile in front is a counter, extend reach by one full tile.
-    const x2 = $gameMap.roundXWithDirection(this.x, this.direction());
-    const y2 = $gameMap.roundYWithDirection(this.y, this.direction());
-    if ($gameMap.isCounter(x2, y2)) {
-      const extendedProbe = buildActionProbeShape(
-        playerShape,
-        this.direction(),
-        actionReach + Math.max($gameMap.tileWidth(), $gameMap.tileHeight()),
-      );
-      const counterHits = findOverlappingEvents(extendedProbe, playerShape, candidates, true);
-      if (counterHits.length > 0) {
-        counterHits[0].start();
-      }
+
+    const candidates = collectEventCandidates([0, 1, 2], eventHitbox).filter(({ event }) => event.pos(x, y));
+    if (candidates.length === 0) {
+      return triggerTouchAction.call(this);
     }
+    const playerShape = this.getCollisionShape();
+    const [here] = findOverlappingEvents(playerShape, playerShape, candidates, false);
+    const target = here ?? findFrontEvent(this, candidates, actionReach);
+    if (!target) {
+      return false;
+    }
+    target.start();
+    return $gameMap.setupStartingEvent();
   };
 
   Game_Player.prototype.checkEventTriggerTouch = function (x, y) {

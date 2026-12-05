@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
+import { Node2D } from '@openmz/plugin-scene-core';
 import { afterEach, expect, it, vi } from 'vitest';
+import { Collider2D } from '../../src/collider-2d.ts';
+import { installEventCollisionAndTriggers } from '../../src/event-movement.ts';
 import { installPixelMoveTasks } from '../../src/pixel-move-task.ts';
-import { installPlayerPixelMovement } from '../../src/pixel-movement.ts';
+import { defaultPixelMovementOptions, installPlayerPixelMovement } from '../../src/pixel-movement.ts';
 import { MapCollisionWorld } from '../../src/world.ts';
 
 const objects = readFileSync(new URL('../../../../vendor/js/rmmz_objects.js', import.meta.url), 'utf8');
@@ -14,11 +17,39 @@ const yWithDirection = (y: number, d: number) => y + (d === 2 ? 1 : d === 8 ? -1
 
 function createParty(loop = false) {
   const roundX = (x: number) => (loop ? ((x % 10) + 10) % 10 : x);
+  const vehicle = { isThrough: () => true, pos: () => false };
+  const events: Array<
+    Pick<
+      Game_Event,
+      | '_realX'
+      | '_realY'
+      | '_erased'
+      | '_pageIndex'
+      | 'isThrough'
+      | 'isNormalPriority'
+      | 'isTriggerIn'
+      | 'pos'
+      | 'start'
+    >
+  > = [];
+  let destination: { x: number; y: number } | undefined;
   const globals = {
-    Input: { dir8: 0, isTriggered: () => false },
+    Input: { dir8: 0, isPressed: () => false, isTriggered: () => false },
+    TouchInput: { isLongPressed: () => false, isTriggered: () => false },
     $dataSystem: { optFollowers: true, optTransparent: false },
     $gameMessage: { isBusy: () => false },
-    $gameTemp: { clearDestination() {}, isDestinationValid: () => false, isPlaytest: () => false },
+    $gameTemp: {
+      setDestination(x: number, y: number) {
+        destination = { x, y };
+      },
+      clearDestination() {
+        destination = undefined;
+      },
+      destinationX: () => destination?.x ?? null,
+      destinationY: () => destination?.y ?? null,
+      isDestinationValid: () => destination !== undefined,
+      isPlaytest: () => false,
+    },
     $gameParty: {
       maxBattleMembers: () => 3,
       battleMembers: () => [{}, {}, {}],
@@ -34,14 +65,20 @@ function createParty(loop = false) {
       adjustY: (y: number) => y,
       isLadder: () => false,
       isBush: () => false,
+      isCounter: () => false,
+      width: () => 10,
+      height: () => 10,
+      isLoopHorizontal: () => loop,
+      isPassable: () => true,
       isValid: (x: number, y: number) => x >= 0 && x < 10 && y >= 0 && y < 10,
       isEventRunning: () => false,
       isDashDisabled: () => true,
       setupStartingEvent: () => false,
-      events: () => [],
-      eventsXy: () => [],
-      boat: () => undefined,
-      ship: () => undefined,
+      events: () => events,
+      eventsXy: (x: number, y: number) => events.filter((event) => event.pos(x, y)),
+      boat: () => vehicle,
+      ship: () => vehicle,
+      airship: () => vehicle,
       deltaX(x1: number, x2: number) {
         const dx = x1 - x2;
         return loop && Math.abs(dx) > 5 ? dx - Math.sign(dx) * 10 : dx;
@@ -55,16 +92,26 @@ function createParty(loop = false) {
       roundYWithDirection: yWithDirection,
     },
   };
+  const world = globals.$gameMapCollision;
+  world.setTileMap(globals.$gameMap);
   const context = createContext({ ...globals });
   runInContext('Array.prototype.clone = function () { return this.slice(); };', context);
   runInContext(objects, context);
   for (const [key, value] of Object.entries(globals)) {
     vi.stubGlobal(key, value);
   }
-  for (const key of ['Game_CharacterBase', 'Game_Player', 'Game_Follower', 'Game_Followers', 'Game_Interpreter']) {
+  for (const key of [
+    'Game_CharacterBase',
+    'Game_Player',
+    'Game_Follower',
+    'Game_Followers',
+    'Game_Event',
+    'Game_Interpreter',
+  ]) {
     vi.stubGlobal(key, context[key]);
   }
   installPlayerPixelMovement();
+  installEventCollisionAndTriggers(defaultPixelMovementOptions);
   installPixelMoveTasks();
 
   const player = new Game_Player();
@@ -81,7 +128,7 @@ function createParty(loop = false) {
       player.update(true);
     }
   }
-  return { player, followers, first, second, walk };
+  return { player, followers, first, second, walk, world, events, temp: globals.$gameTemp };
 }
 
 it('follows the player through a turn one tile apart and stops with the player', () => {
@@ -139,4 +186,94 @@ it('follows across the horizontal seam, gathers at fractional coordinates, and r
   expect(first._realX).toBeCloseTo(4.25);
   expect(second._realX).toBeCloseTo(4.25);
   expect(first._realY).toBeCloseTo(1.5);
+});
+
+it('starts a diagonal click route at the real position and lets directional input cancel it', () => {
+  const { player, first, temp, walk } = createParty();
+  player.setThrough(false);
+  player.setPixelPosition(132, 150);
+  temp.setDestination(5, 5);
+  const { _realX: startX, _realY: startY } = player;
+  walk(0, 1);
+
+  expect(player._realX).toBeGreaterThan(startX);
+  expect(player._realY).toBeGreaterThan(startY);
+  expect(Math.hypot(player._realX - startX, player._realY - startY)).toBeCloseTo(player.distancePerFrame());
+  walk(0, 24);
+  expect(first._realX).toBeGreaterThan(startX);
+  expect(first._realY).toBeGreaterThan(startY);
+
+  walk(4, 1);
+  expect(temp.isDestinationValid()).toBe(false);
+  const { _realX: stoppedX, _realY: stoppedY } = player;
+  walk(0, 10);
+  expect(player._realX).toBe(stoppedX);
+  expect(player._realY).toBe(stoppedY);
+});
+
+it('takes the short click route across a looping map seam', () => {
+  const { player, temp, walk } = createParty(true);
+  player.setThrough(false);
+  player.setPixelPosition(492, 144);
+  temp.setDestination(1, 2);
+  walk(0, 21);
+
+  expect(player._realX).toBeCloseTo(1);
+  expect(player._realY).toBeCloseTo(2);
+  expect(temp.isDestinationValid()).toBe(false);
+});
+
+it('replans a click route when a scene collider blocks it mid-walk', () => {
+  const { player, world, temp, walk } = createParty();
+  player.setThrough(false);
+  player.setPixelPosition(120, 144);
+  temp.setDestination(6, 2);
+  walk(0, 6);
+
+  const root = new Node2D('map');
+  const wall = new Collider2D('wall');
+  wall.x = 168;
+  wall.y = 72;
+  wall.width = 24;
+  wall.height = 132;
+  wall.anchorX = 0;
+  wall.anchorY = 0;
+  root.addChild(wall);
+  world.setRoot(root);
+
+  let detour = 0;
+  for (let frame = 0; frame < 160 && temp.isDestinationValid(); frame++) {
+    walk(0, 1);
+    detour = Math.max(detour, Math.abs(player._realY - 2));
+    expect(world.testOverlap(player.getCollisionShape())).toBe(false);
+  }
+  expect(detour).toBeGreaterThan(1);
+  expect(player._realX).toBeCloseTo(6);
+  expect(player._realY).toBeCloseTo(2);
+  expect(temp.isDestinationValid()).toBe(false);
+});
+
+it('stops in interaction range of a clicked solid event and activates it', () => {
+  const { player, events, temp, walk } = createParty();
+  const start = vi.fn();
+  events.push({
+    _realX: 4,
+    _realY: 2,
+    _erased: false,
+    _pageIndex: 0,
+    isThrough: () => false,
+    isNormalPriority: () => true,
+    isTriggerIn: (triggers) => triggers.includes(0),
+    pos: (x, y) => x === 4 && y === 2,
+    start,
+  });
+  player.setThrough(false);
+  player.setPixelPosition(120, 144);
+  temp.setDestination(4, 2);
+  walk(0, 48);
+
+  expect(player._realX).toBeCloseTo(3.5);
+  expect(player._realY).toBeCloseTo(2);
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(temp.isDestinationValid()).toBe(false);
 });
