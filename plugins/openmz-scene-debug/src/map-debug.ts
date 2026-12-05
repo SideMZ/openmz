@@ -1,7 +1,7 @@
 import type { Node } from '@openmz/plugin-scene-core';
 // Load the optional map plugin's Spriteset_Map declarations at type-check time.
 import type {} from '@openmz/plugin-scene-map-2d';
-import { containsTouch, Window_MapDebug, windowMargin } from './debug-window';
+import { containsTouch, Window_DebugTabs, Window_MapDebug, windowMargin } from './debug-window';
 import { inspectCell, isSpatialNode } from './inspection';
 import { Window_NodeInspector } from './node-tree-window';
 import { Sprite_MapDebug } from './sprite-map-debug';
@@ -13,6 +13,7 @@ interface MapDebugCell {
 
 interface MapDebugState {
   sprite: Sprite_MapDebug;
+  tabs: Window_DebugTabs;
   mapWindow: Window_MapDebug;
   nodeWindow?: Window_NodeInspector;
   hoveredCell?: MapDebugCell;
@@ -64,13 +65,22 @@ export function installMapDebug(key: string): void {
 function createMapDebug(scene: Scene_Map, key: string): MapDebugState {
   const sprite = new Sprite_MapDebug();
   scene._spriteset._baseSprite.addChild(sprite);
+  const width = Math.min(354, Graphics.boxWidth - windowMargin * 2);
+  const tabHeight = Window_DebugTabs.prototype.fittingHeight(1);
+  const tabs = new Window_DebugTabs(new Rectangle(windowMargin, windowMargin, Math.min(240, width), tabHeight));
+  tabs.deactivate();
+  tabs.hide();
+  const mapWindow = new Window_MapDebug(new Rectangle(windowMargin, windowMargin, width, 72), `地图调试  ·  ${key}`);
+  scene.addWindow(tabs);
+  scene.addWindow(mapWindow);
   const debug: MapDebugState = {
     sprite,
-    mapWindow: createDebugWindow(scene, `地图调试  ·  ${key}`),
+    tabs,
+    mapWindow,
     onPointerMove: (event) => {
       const x = Graphics.pageToCanvasX(event.pageX);
       const y = Graphics.pageToCanvasY(event.pageY);
-      if (containsTouch(debug.nodeWindow, x, y) || containsTouch(debug.mapWindow, x, y)) {
+      if (isOverDebugWindow(debug, x, y)) {
         return;
       }
       debug.hoveredCell = Graphics.isInsideCanvas(x, y) ? mapDebugCellAt(scene._spriteset, x, y) : undefined;
@@ -84,12 +94,10 @@ function createMapDebug(scene: Scene_Map, key: string): MapDebugState {
   return debug;
 }
 
-function createDebugWindow(scene: Scene_Map, title: string): Window_MapDebug {
-  const width = Math.min(354, Graphics.boxWidth - windowMargin * 2);
-  const rect = new Rectangle(windowMargin, windowMargin, width, 72);
-  const window = new Window_MapDebug(rect, title);
-  scene.addWindow(window);
-  return window;
+function isOverDebugWindow(debug: MapDebugState, x: number, y: number): boolean {
+  return (
+    containsTouch(debug.tabs, x, y) || containsTouch(debug.mapWindow, x, y) || containsTouch(debug.nodeWindow, x, y)
+  );
 }
 
 function mapDebugCellAt(spriteset: Spriteset_Map, canvasX: number, canvasY: number): MapDebugCell {
@@ -108,7 +116,9 @@ function updateMapDebug(scene: Scene_Map, debug: MapDebugState): void {
   const { x, y } = debug.pinnedCell ?? debug.hoveredCell ?? $gamePlayer;
   const valid = $gameMap.isValid(x, y);
   debug.sprite.updateCursor(origin, x, y, valid);
-  refreshMapDebugWindow(debug, x, y, valid);
+  if (debug.mapWindow.visible) {
+    refreshMapDebugWindow(debug, x, y, valid);
+  }
   updateMapDebugWindowPlacement(debug);
 }
 
@@ -123,15 +133,29 @@ function updateMapDebugSelection(scene: Scene_Map, debug: MapDebugState): void {
       const rect = new Rectangle(windowMargin, windowMargin, debug.mapWindow.width, Math.floor(Graphics.boxHeight / 3));
       debug.nodeWindow = new Window_NodeInspector(rect, root);
       scene.addWindow(debug.nodeWindow);
+    } else {
+      debug.tabs.selectSymbol('map');
     }
   }
-  debug.selectedNode = debug.nodeWindow?.tree.clickedNode() ?? debug.selectedNode;
+  const { tabs, mapWindow, nodeWindow } = debug;
+  tabs.visible = !!nodeWindow;
+  const clickedTab = tabs.visible && TouchInput.isClicked() ? tabs.hitIndex() : -1;
+  if (clickedTab >= 0) {
+    tabs.select(clickedTab);
+  }
+  const showNodes = tabs.visible && tabs.currentSymbol() === 'nodes';
+  mapWindow.visible = !showNodes;
+  if (nodeWindow) {
+    nodeWindow.visible = showNodes;
+    if (showNodes && clickedTab < 0) {
+      debug.selectedNode = nodeWindow.tree.clickedNode() ?? debug.selectedNode;
+    }
+  }
   let reveal = false;
   if (
     TouchInput.isTriggered() &&
     !scene.isAnyButtonPressed() &&
-    !containsTouch(debug.mapWindow) &&
-    !containsTouch(debug.nodeWindow)
+    !isOverDebugWindow(debug, TouchInput.x, TouchInput.y)
   ) {
     const cell = mapDebugCellAt(spriteset, TouchInput.x, TouchInput.y);
     debug.hoveredCell = cell;
@@ -170,15 +194,10 @@ function refreshMapDebugWindow(debug: MapDebugState, x: number, y: number, valid
   });
 }
 
-function updateMapDebugWindowPlacement({ mapWindow, nodeWindow }: MapDebugState): void {
-  const height = mapWindow.height + (nodeWindow?.height ?? 0);
-  const gap = nodeWindow ? windowMargin : 0;
-  const scale = Math.min(1, (Graphics.boxHeight - windowMargin * 2 - gap) / height);
-  mapWindow.scale.set(scale);
-  if (nodeWindow) {
-    nodeWindow.scale.set(scale);
-    nodeWindow.y = mapWindow.y + mapWindow.height * scale + gap;
-  }
+function updateMapDebugWindowPlacement({ tabs, mapWindow, nodeWindow }: MapDebugState): void {
+  const panel = nodeWindow?.visible ? nodeWindow : mapWindow;
+  panel.y = tabs.visible ? tabs.y + tabs.height + windowMargin : windowMargin;
+  panel.scale.set(Math.min(1, (Graphics.boxHeight - panel.y - windowMargin) / panel.height));
 }
 
 function destroyMapDebug(scene: Scene_Map): void {
@@ -189,6 +208,7 @@ function destroyMapDebug(scene: Scene_Map): void {
   document.removeEventListener('pointermove', debug.onPointerMove);
   document.removeEventListener('pointerleave', debug.onPointerLeave);
   debug.sprite.destroy();
+  debug.tabs.destroy({ children: true });
   debug.mapWindow.destroy({ children: true });
   debug.nodeWindow?.destroy({ children: true });
   scene._mapDebug = undefined;
