@@ -24,6 +24,7 @@ function setup(scenePathTemplate = '') {
   const catchException = vi.fn();
 
   class MapSpriteset {
+    declare getSceneNodeSprite: Spriteset_Map['getSceneNodeSprite'];
     _baseSprite = new Container();
     _tilemap = new Container();
     initialize() {
@@ -231,6 +232,22 @@ it('binds registered subtypes, projects foot positions and worldVisible, and reb
   expect(views[3].promptLayer).not.toBe(promptLayer);
   returned.destroy();
   expect(release).toHaveBeenCalledTimes(5);
+});
+
+it('exposes the sprite to plugins during binding and removes it before unbinding', () => {
+  const { Oak, scene, MapScene, restoreRoot } = setup();
+  const map = new MapScene();
+  scene.extendNode<InstanceType<typeof Oak>>('Oak', {
+    views: {
+      'openmz-scene-map/2d'(node, { sprite }) {
+        expect(map._spriteset.getSceneNodeSprite?.(node)).toBe(sprite);
+        return () => expect(map._spriteset.getSceneNodeSprite?.(node)).toBeUndefined();
+      },
+    },
+  });
+  restoreRoot('Oak');
+  map.createSpriteset();
+  map.destroy();
 });
 
 it('reuses world positions on camera moves and updates only affected subtrees after reparenting', () => {

@@ -140,6 +140,7 @@ export function stepPixelMoveTask(task: PixelMoveTask, actor: PixelTaskActor): P
 declare global {
   interface Game_CharacterBase {
     _pixelMoveTask?: PixelMoveTask;
+    pixelMoveTarget(targetId: number): Game_CharacterBase | undefined;
     hasActivePixelMoveTask(): boolean;
     startPixelMoveTo(
       targetX: number,
@@ -164,17 +165,19 @@ declare global {
   }
 }
 
-function resolveCharacterById(characterId: number, selfEventId = 0): Game_CharacterBase | undefined {
-  if (characterId < 0) {
-    return $gamePlayer;
-  }
-  const eventId = characterId === 0 ? selfEventId : characterId;
-  return eventId > 0 ? $gameMap.event(eventId) : undefined;
-}
-
 export function installPixelMoveTasks(): void {
   // oxlint-disable-next-line typescript/unbound-method -- Preserve Game_CharacterBase prototype methods.
   const { update, setPosition } = Game_CharacterBase.prototype;
+
+  Game_CharacterBase.prototype.pixelMoveTarget = function (id) {
+    if (id < 0) {
+      return $gamePlayer;
+    }
+    return id > 0 ? $gameMap.event(id) : undefined;
+  };
+  Game_Event.prototype.pixelMoveTarget = function (id) {
+    return id === 0 ? this : Game_CharacterBase.prototype.pixelMoveTarget.call(this, id);
+  };
 
   Game_CharacterBase.prototype.hasActivePixelMoveTask = function () {
     return this._pixelMoveTask !== undefined;
@@ -214,13 +217,13 @@ export function installPixelMoveTasks(): void {
     this._x = $gameMap.roundX(Math.floor(this._realX + 0.5));
     this._y = $gameMap.roundY(Math.floor(this._realY + 0.5));
     this.refreshBushDepth();
-
-    if (this === $gamePlayer) {
-      const followers = $gamePlayer.followers();
-      followers.synchronize(this._x, this._y, this.direction());
-      for (const follower of followers.data()) {
-        follower.setPixelPosition(footX, footY);
-      }
+  };
+  Game_Player.prototype.setPixelPosition = function (footX, footY) {
+    Game_CharacterBase.prototype.setPixelPosition.call(this, footX, footY);
+    const followers = this.followers();
+    followers.synchronize(this._x, this._y, this.direction());
+    for (const follower of followers.data()) {
+      follower.setPixelPosition(footX, footY);
     }
   };
 
@@ -234,10 +237,6 @@ export function installPixelMoveTasks(): void {
     if (task && !this.isJumping()) {
       const tw = $gameMap.tileWidth();
       const th = $gameMap.tileHeight();
-      const selfEventId =
-        // oxlint-disable-next-line @nkzw/no-instanceof -- Resolve eventId when a Game_Event runs a pixel move task.
-        this instanceof Game_Event ? this.eventId() : 0;
-
       const outcome = stepPixelMoveTask(task, {
         getFootPosition: () => characterFootPosition(this._realX, this._realY, tw, th),
         getStepSpeedPx: () => this.distancePerFrame() * tw,
@@ -256,7 +255,7 @@ export function installPixelMoveTasks(): void {
           }
         },
         resolveTargetFoot: (targetId) => {
-          const target = resolveCharacterById(targetId, selfEventId);
+          const target = this.pixelMoveTarget(targetId);
           return target ? characterFootPosition(target._realX, target._realY, tw, th) : undefined;
         },
       });

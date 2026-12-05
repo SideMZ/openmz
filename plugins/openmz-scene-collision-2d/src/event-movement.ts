@@ -138,7 +138,7 @@ export function installEventCollisionAndTriggers(
     }
     const x2 = $gameMap.roundXWithDirection(x, d);
     const y2 = $gameMap.roundYWithDirection(y, d);
-    const hitbox = this._pixelHitbox ?? (this === $gamePlayer ? playerHitbox : eventHitbox);
+    const hitbox = this.pixelHitbox();
     const targetShape = getCharacterCollisionShape(x2, y2, $gameMap.tileWidth(), $gameMap.tileHeight(), hitbox);
     return !$gameMapCollision.testOverlap(targetShape, {
       includeTiles: false,
@@ -159,10 +159,10 @@ export function installEventCollisionAndTriggers(
     const stepY = dist > 1e-6 ? (dy / dist) * stepDist : 0;
 
     this._pixelMoveActive = true;
-    const hitbox = this._pixelHitbox ?? (this === $gamePlayer ? playerHitbox : eventHitbox);
+    const hitbox = this.pixelHitbox();
     const extraObstacles = moveOptions?.extraObstacles ?? collectObstaclesForCharacter(this, playerHitbox, eventHitbox);
 
-    const result = stepCharacterPixelMove(this, stepX, stepY, {
+    return stepCharacterPixelMove(this, stepX, stepY, {
       world: $gameMapCollision,
       map: $gameMap,
       hitbox,
@@ -172,22 +172,22 @@ export function installEventCollisionAndTriggers(
         extraObstacles,
       },
     });
+  };
 
-    // If an Event Touch event bumps into the player during pixel movement, start it.
+  Game_Event.prototype.moveTowardPixel = function (x, y, options) {
+    const result = Game_CharacterBase.prototype.moveTowardPixel.call(this, x, y, options);
     if (
-      // oxlint-disable-next-line @nkzw/no-instanceof -- Only Game_Event triggers Event Touch on player contact.
-      this instanceof Game_Event &&
       result.collided &&
-      !$gameMap.isEventRunning() &&
-      this.isTriggerIn([2])
+      !this.isJumping() &&
+      this.isNormalPriority() &&
+      this.isTriggerIn([2]) &&
+      !$gameMap.isEventRunning()
     ) {
-      const touchProbe = buildTouchProbeShape(result.shape, touchExpand);
-      const playerShape = $gamePlayer.getCollisionShape();
-      if (computeOverlap(touchProbe, playerShape)) {
+      const probe = buildTouchProbeShape(result.shape, touchExpand);
+      if (computeOverlap(probe, $gamePlayer.getCollisionShape())) {
         this.start();
       }
     }
-
     return result;
   };
 
