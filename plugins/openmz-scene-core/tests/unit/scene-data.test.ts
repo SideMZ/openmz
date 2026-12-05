@@ -1,7 +1,6 @@
 import { Type } from 'typebox';
 import { Check } from 'typebox/value';
 import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { defineNode } from '../../src/nodes/define-node';
 import { Node } from '../../src/nodes/node';
 import { Node2D } from '../../src/nodes/node-2d';
 import { getEditorMeta, Prop } from '../../src/nodes/props';
@@ -73,7 +72,7 @@ describe('offline scene data', () => {
   });
 
   it('round-trips declared fields and unknown material models by value, without any renderer', () => {
-    class Surface extends defineNode({
+    class Surface extends Node.make({
       type: 'Surface',
       extends: Node2D,
       exports: {
@@ -159,8 +158,8 @@ describe('offline scene data', () => {
     expect(() => scene.serialize(node)).toThrow(/circular JSON/);
   });
 
-  it('auto-generates typed accessors, isolated defaults, editor metadata and propertyChanged signals via defineNode', () => {
-    const PropNode = defineNode({
+  it('auto-generates typed accessors, isolated defaults, editor metadata and propertyChanged signals via Node.make', () => {
+    const PropNode = Node.make({
       type: 'PropNode',
       extends: Node2D,
       exports: {

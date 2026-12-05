@@ -1,10 +1,8 @@
-import { defineNode } from './define-node';
 import { Node } from './node';
 import { Prop } from './props';
 
-export class Node2D extends defineNode({
+export class Node2D extends Node.make({
   type: 'Node2D',
-  extends: Node,
   exports: {
     x: Prop.int({ default: 0, group: 'Transform', unit: 'px' }),
     y: Prop.int({ default: 0, group: 'Transform', unit: 'px' }),

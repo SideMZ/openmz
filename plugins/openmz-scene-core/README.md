@@ -37,12 +37,12 @@ restored.deactivateTree();
 
 ## 自定义节点和材质数据
 
-使用 `defineNode` 与 `Prop` 声明节点类型和可序列化字段的 TypeBox schema。`defineNode` 会自动合并基类 `exports`、按默认值深拷贝初始化实例、在原型上生成带校验和 `propertyChanged` 通知的 getter/setter，并为 TypeScript 自动推导出完整的实例属性类型：
+使用 `Node.make` 与 `Prop` 声明节点类型和可序列化字段的 TypeBox schema。`extends` 指定基类，默认为 `Node`。`Node.make` 会自动合并基类 `exports`、按默认值深拷贝初始化实例、在原型上生成带校验和 `propertyChanged` 通知的 getter/setter，并为 TypeScript 自动推导出完整的实例属性类型。
 
 ```js
-const { defineNode, Node2D, Prop, material2DSchema } = OpenMz.SceneCore;
+const { Node, Node2D, Prop, material2DSchema } = OpenMz.SceneCore;
 
-class Surface extends defineNode({
+class Surface extends Node.make({
   type: 'Surface',
   extends: Node2D,
   exports: {
