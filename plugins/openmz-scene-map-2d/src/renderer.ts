@@ -13,11 +13,37 @@ declare module '@openmz/plugin-scene-core' {
   }
 }
 
-type SpriteBinding = { sprite: Sprite; unbind?: () => void };
+class Sprite_MapNode extends Sprite {
+  #unbind?: () => void;
+
+  constructor() {
+    super();
+    this.anchor.set(0.5, 1);
+    this.z = 3;
+  }
+
+  bindView(bind: (view: MapSpriteView) => () => void, promptLayer: MapSpriteView['promptLayer']): void {
+    this.#unbind = bind({ sprite: this, promptLayer });
+  }
+
+  override destroy(options?: PIXI.DestroyOptions): void {
+    try {
+      this.#unbind?.();
+    } finally {
+      this.#unbind = undefined;
+      // MZ refreshes the sprite when its current bitmap finishes loading, even after destruction.
+      if (this.bitmap && !this.bitmap.isReady()) {
+        this.bitmap = ImageManager.loadPicture('');
+      }
+      super.destroy(options);
+    }
+  }
+}
+
 type NodeBinding = {
   disconnectAdded: () => void;
   disconnectRemoved: () => void;
-  view?: SpriteBinding;
+  sprite?: Sprite_MapNode;
   transform?: MapTransform;
 };
 type MapTransform = {
@@ -106,7 +132,7 @@ export class MapRenderer {
     }
     const transform: MapTransform = binding.transform ?? {
       node,
-      sprite: binding.view?.sprite,
+      sprite: binding.sprite,
       index: 0,
       subtreeEnd: 0,
       worldX: 0,
@@ -152,15 +178,12 @@ export class MapRenderer {
     if (!bindView) {
       return binding;
     }
-    const sprite = new Sprite();
-    const view: SpriteBinding = { sprite };
-    binding.view = view;
-    sprite.anchor.set(0.5, 1);
-    sprite.z = 3;
+    const sprite = new Sprite_MapNode();
+    binding.sprite = sprite;
     this.#project(node.worldX, node.worldY, sprite, this.#map.tileWidth(), this.#map.tileHeight());
     sprite.visible = node.worldVisible;
     this.#tilemap.addChild(sprite);
-    view.unbind = bindView({ sprite, promptLayer });
+    sprite.bindView(bindView, promptLayer);
     return binding;
   }
 
@@ -223,28 +246,13 @@ export class MapRenderer {
         binding.disconnectAdded();
         binding.disconnectRemoved();
         binding.transform?.disconnect?.();
-        if (binding.view) {
-          this.#releaseSprite(binding.view);
-        }
+        binding.sprite?.destroy();
       } catch (error) {
         errors.push(error);
       }
     }
     if (errors.length) {
       throw new AggregateError(errors, 'Failed to release map views.');
-    }
-  }
-
-  #releaseSprite(view: SpriteBinding): void {
-    try {
-      view.unbind?.();
-    } finally {
-      const { sprite } = view;
-      // MZ refreshes the sprite when its current bitmap finishes loading, even after destruction.
-      if (sprite.bitmap && !sprite.bitmap.isReady()) {
-        sprite.bitmap = ImageManager.loadPicture('');
-      }
-      sprite.destroy();
     }
   }
 

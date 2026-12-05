@@ -4,6 +4,11 @@ import type { MapSceneSaveData } from './manager.ts';
 import { MapRenderer } from './renderer.ts';
 
 declare global {
+  interface Spriteset_Map {
+    _mapScene2D?: { mapId: number; renderer: MapRenderer };
+    attachMapScene(mapId: number): void;
+  }
+
   namespace RMMZ {
     interface SaveContents {
       openmzSceneMap2d?: MapSceneSaveData;
@@ -53,7 +58,9 @@ export function installSceneMap2D(options: InstallSceneMap2DOptions = {}): MapSc
   };
   DataManager.extractSaveContents = function (contents) {
     extractSaveContents.call(this, contents);
-    manager.restoreSaveData(contents.openmzSceneMap2d, $gameMap.mapId());
+    void manager.restoreSaveData(contents.openmzSceneMap2d, $gameMap.mapId()).catch((error: unknown) => {
+      SceneManager.catchException(error);
+    });
   };
 
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the map receiver and earlier plugins.
@@ -65,31 +72,35 @@ export function installSceneMap2D(options: InstallSceneMap2DOptions = {}): MapSc
     });
   };
 
+  Spriteset_Map.prototype.attachMapScene = function (mapId) {
+    this._mapScene2D?.renderer.unmount();
+    const renderer = new MapRenderer(scene, this._tilemap, this._baseSprite, $gameMap);
+    this._mapScene2D = { mapId, renderer };
+    renderer.update(manager.getMapRoot(mapId));
+  };
+  // oxlint-disable-next-line typescript/unbound-method -- Preserve the spriteset receiver and earlier plugins.
+  const { update, destroy } = Spriteset_Map.prototype;
+  Spriteset_Map.prototype.update = function () {
+    update.call(this);
+    if (this._mapScene2D) {
+      const { renderer, mapId } = this._mapScene2D;
+      renderer.update(manager.getMapRoot(mapId));
+    }
+  };
+  Spriteset_Map.prototype.destroy = function (options) {
+    try {
+      this._mapScene2D?.renderer.unmount();
+    } finally {
+      this._mapScene2D = undefined;
+      destroy.call(this, options);
+    }
+  };
+
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the scene receiver and earlier plugins.
   const { createSpriteset, isReady } = Scene_Map.prototype;
   Scene_Map.prototype.createSpriteset = function () {
     createSpriteset.call(this);
-    const spriteset = this._spriteset;
-    const mapId = $gameMap.mapId();
-    void manager.activateMap(mapId).catch((error: unknown) => {
-      SceneManager.catchException(error);
-    });
-    const renderer = new MapRenderer(scene, spriteset._tilemap, spriteset._baseSprite, $gameMap);
-    // Scene_Map also updates this instance directly before taking the menu background snapshot.
-    // oxlint-disable-next-line typescript/unbound-method -- Only wrap this scene's spriteset instance.
-    const { update, destroy } = spriteset;
-    spriteset.update = function () {
-      update.call(this);
-      renderer.update(manager.getMapRoot(mapId));
-    };
-    spriteset.destroy = function (destroyOptions) {
-      try {
-        renderer.unmount();
-      } finally {
-        destroy.call(this, destroyOptions);
-      }
-    };
-    renderer.update(manager.getMapRoot(mapId));
+    this._spriteset.attachMapScene($gameMap.mapId());
   };
   Scene_Map.prototype.isReady = function () {
     return isReady.call(this) && manager.isReady($gameMap.mapId());

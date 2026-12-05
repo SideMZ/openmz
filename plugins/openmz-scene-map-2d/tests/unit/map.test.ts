@@ -1,18 +1,21 @@
 import { Container, Point, RenderLayer } from 'pixi.js';
 import { afterEach, assert, expect, expectTypeOf, it, vi } from 'vitest';
 import { Game_SceneCore, Node, Node2D, ResourceManager } from '@openmz/plugin-scene-core';
-import type { JsonValue } from '@openmz/plugin-scene-core';
+import type { JsonValue, SceneNodeData } from '@openmz/plugin-scene-core';
 import type { MapSceneSaveData } from '../../src/manager';
-import { getMapRoot, installSceneMap2D, setMapRoot } from '../../src/hooks';
 import type { MapSpriteView } from '../../src/renderer';
+
+// RMMZ loads Sprite before evaluating plugins that subclass it.
+class MapSprite extends Container {
+  anchor = new Point();
+  z = 0;
+}
+vi.stubGlobal('Sprite', MapSprite);
+const { getMapRoot, installSceneMap2D, setMapRoot } = await import('../../src/hooks');
 
 function setup(scenePathTemplate = '') {
   class Oak extends Node2D {
     static override readonly type: string = 'Oak';
-  }
-  class MapSprite extends Container {
-    anchor = new Point();
-    z = 0;
   }
   const scene = new Game_SceneCore();
   scene.register(Oak);
@@ -63,7 +66,7 @@ function setup(scenePathTemplate = '') {
 
   interface FakeSaveContents {
     mapId: number;
-    openmzSceneMap2d?: MapSceneSaveData;
+    openmzSceneMap2d?: MapSceneSaveData | { version: 1; maps: Record<string, SceneNodeData> };
   }
 
   let gameMap = new FakeGameMap();
@@ -99,7 +102,7 @@ function setup(scenePathTemplate = '') {
 
   vi.stubGlobal('PIXI', { RenderLayer });
   vi.stubGlobal('Graphics', { width: 816, height: 624 });
-  vi.stubGlobal('Sprite', MapSprite);
+  vi.stubGlobal('Spriteset_Map', MapSpriteset);
   vi.stubGlobal('Game_Map', FakeGameMap);
   vi.stubGlobal('DataManager', dataManager);
   vi.stubGlobal('SceneManager', { catchException });
@@ -176,7 +179,8 @@ it('binds registered subtypes, projects foot positions and worldVisible, and reb
 
   // Parent Node2D visibility propagates through logical Node groups.
   root.visible = false;
-  map.update();
+  // Scene_Map.terminate updates the spriteset directly before taking the menu snapshot.
+  map._spriteset.update();
   expect(sprite.visible).toBe(false);
   root.visible = true;
   map.update();
@@ -386,6 +390,48 @@ it('auto-loads static map JSON on map switch, drives activate/deactivate without
   expect([restoredOak1.x, restoredOak1.y, restoredOak1.visible]).toEqual([120, 64, false]);
   expect(getMapRoot(2)?.getNode('oak2')).toBeInstanceOf(TracedOak);
   returned.destroy();
+});
+
+it('reports a failed map load once even when the scene mounts its spriteset', async () => {
+  const { MapScene, getGameMap, catchException } = setup('res://data/scenes/Map%1.json');
+  const error = new Error('Invalid map JSON');
+  vi.spyOn(ResourceManager, 'loadOptionalJson').mockRejectedValue(error);
+  getGameMap().setup(1);
+  const map = new MapScene();
+  map.createSpriteset();
+  await vi.waitFor(() => expect(catchException).toHaveBeenCalledExactlyOnceWith(error));
+  map.destroy();
+});
+
+it('keeps an explicitly cleared map empty across saves and allows a new root to replace it', () => {
+  const { Oak, dataManager, getGameMap } = setup('res://data/scenes/Map%1.json');
+  const load = vi.spyOn(ResourceManager, 'loadOptionalJson').mockResolvedValue(undefined);
+  setMapRoot(1, null);
+  getGameMap().setup(1);
+  const saved = dataManager.makeSaveContents();
+  dataManager.createGameObjects();
+  dataManager.extractSaveContents(saved);
+  expect(getMapRoot(1)).toBeUndefined();
+  expect(load).not.toHaveBeenCalled();
+  setMapRoot(1, new Oak('replacement'));
+  dataManager.extractSaveContents(dataManager.makeSaveContents());
+  expect(getMapRoot(1)?.id).toBe('replacement');
+});
+
+it('loads the current static scene on restore and retries a missing file after loading a save', async () => {
+  const { dataManager, MapScene, manager } = setup('res://data/scenes/Map%1.json');
+  const load = vi.spyOn(ResourceManager, 'loadOptionalJson').mockResolvedValueOnce(undefined);
+  dataManager.extractSaveContents({ mapId: 1, openmzSceneMap2d: { version: 1, maps: {} } });
+  const map = new MapScene();
+  expect(map.isReady()).toBe(false);
+  await manager.ensureMapLoaded(1);
+  expect(map.isReady()).toBe(true);
+  const saved = dataManager.makeSaveContents();
+  load.mockResolvedValueOnce({ type: 'Oak', id: 'oak', props: {}, children: [] });
+  dataManager.extractSaveContents(saved);
+  await manager.ensureMapLoaded(1);
+  expect(getMapRoot(1)?.id).toBe('oak');
+  expect(load).toHaveBeenCalledTimes(2);
 });
 
 it('mounts only the spriteset created by Scene_Map', () => {
