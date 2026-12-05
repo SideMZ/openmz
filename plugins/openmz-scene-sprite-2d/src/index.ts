@@ -6,11 +6,11 @@ export { Sprite2D } from './sprite-2d.ts';
 export type { Sprite2DRegion } from './sprite-2d.ts';
 
 definePlugin({
-  base: ['OpenMzSceneCore', 'OpenMzSceneMap2D'],
-  orderAfter: ['OpenMzSceneCore', 'OpenMzSceneMap2D'],
+  base: ['OpenMzSceneCore'],
+  orderAfter: ['OpenMzSceneCore'],
   plugindesc: {
-    default: 'Adds a serializable Sprite2D node to OpenMZ maps.',
-    zh: '为 OpenMZ 地图添加可序列化的 Sprite2D 节点。',
+    default: 'Adds a serializable Sprite2D node for OpenMZ scenes.',
+    zh: '为 OpenMZ 场景添加可序列化的 Sprite2D 节点。',
   },
   author: 'OpenMZ',
 });

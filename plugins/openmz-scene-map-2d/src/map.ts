@@ -1,5 +1,5 @@
-import { Node2D, resolveNodeView } from '@openmz/plugin-scene-core';
-import type { Node } from '@openmz/plugin-scene-core';
+import { Node2D } from '@openmz/plugin-scene-core';
+import type { Game_SceneCore, Node } from '@openmz/plugin-scene-core';
 
 const channel = 'openmz-scene-map/2d';
 export interface MapSpriteView {
@@ -18,6 +18,7 @@ type NodeBinding = { disconnectAdded: () => void; disconnectRemoved: () => void;
 type MountedTree = { root: Node; promptLayer: MapSpriteView['promptLayer'] };
 
 export class MapRenderer {
+  readonly #scene: Game_SceneCore;
   readonly #tilemap: PIXI.Container;
   readonly #base: PIXI.Container;
   readonly #map: Game_Map;
@@ -26,7 +27,8 @@ export class MapRenderer {
   #tree?: MountedTree;
   #treeChanged = false;
 
-  constructor(tilemap: PIXI.Container, base: PIXI.Container, map: Game_Map) {
+  constructor(scene: Game_SceneCore, tilemap: PIXI.Container, base: PIXI.Container, map: Game_Map) {
+    this.#scene = scene;
     this.#tilemap = tilemap;
     this.#base = base;
     this.#map = map;
@@ -56,7 +58,7 @@ export class MapRenderer {
       const width = this.#map.tileWidth();
       const height = this.#map.tileHeight();
       for (const { node, sprite } of this.#sprites) {
-        this.#syncPosition(node, sprite, width, height);
+        this.#syncNode(node, sprite, width, height);
       }
     } catch (error) {
       this.unmount();
@@ -88,7 +90,7 @@ export class MapRenderer {
     if (!(node instanceof Node2D)) {
       return;
     }
-    const bindView = resolveNodeView(node, channel);
+    const bindView = this.#scene.resolveNodeView(node, channel);
     if (!bindView) {
       return;
     }
@@ -98,15 +100,16 @@ export class MapRenderer {
     this.#sprites.add(view);
     sprite.anchor.set(0.5, 1);
     sprite.z = 3;
-    this.#syncPosition(node, sprite, this.#map.tileWidth(), this.#map.tileHeight());
+    this.#syncNode(node, sprite, this.#map.tileWidth(), this.#map.tileHeight());
     this.#tilemap.addChild(sprite);
     view.unbind = bindView({ sprite, promptLayer });
   }
 
-  #syncPosition(node: Node2D, sprite: Sprite, width: number, height: number): void {
+  #syncNode(node: Node2D, sprite: Sprite, width: number, height: number): void {
     // Match Game_CharacterBase.screenX/screenY when the camera is between pixels.
     sprite.x = Math.floor(this.#map.adjustX(node.worldX / width) * width);
     sprite.y = Math.floor(this.#map.adjustY(node.worldY / height) * height);
+    sprite.visible = node.worldVisible;
   }
 
   #release(nodes: Map<Node, NodeBinding>): void {

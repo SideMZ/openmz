@@ -1,4 +1,4 @@
-import { createSignal, Node2D } from '@openmz/plugin-scene-core';
+import { createSignal, Node2D, resolveResourceUri } from '@openmz/plugin-scene-core';
 
 export interface Sprite2DRegion {
   readonly x: number;
@@ -8,9 +8,8 @@ export interface Sprite2DRegion {
 }
 
 interface Appearance {
-  picture: string;
+  texture: string;
   atlas: string;
-  visible: boolean;
   opacity: number;
   scaleX: number;
   scaleY: number;
@@ -19,6 +18,16 @@ interface Appearance {
   rows: number;
   frame: number | string;
   region: Sprite2DRegion | null;
+}
+
+function resourceUri(value: string, name: string): string {
+  if (typeof value !== 'string') {
+    throw new TypeError(`Sprite2D.${name} must be a string.`);
+  }
+  if (value !== '') {
+    resolveResourceUri(value);
+  }
+  return value;
 }
 
 function finite(value: number, name: string): number {
@@ -39,9 +48,8 @@ export class Sprite2D extends Node2D {
   static override readonly type = 'Sprite2D';
   static override readonly exports = [
     ...super.exports,
-    'picture',
+    'texture',
     'atlas',
-    'visible',
     'opacity',
     'scaleX',
     'scaleY',
@@ -53,9 +61,8 @@ export class Sprite2D extends Node2D {
   ];
 
   readonly #appearance: Appearance = {
-    picture: '',
+    texture: '',
     atlas: '',
-    visible: true,
     opacity: 255,
     scaleX: 1,
     scaleY: 1,
@@ -75,15 +82,12 @@ export class Sprite2D extends Node2D {
     }
   }
 
-  get picture(): string {
-    return this.#appearance.picture;
+  get texture(): string {
+    return this.#appearance.texture;
   }
 
-  set picture(value: string) {
-    if (typeof value !== 'string') {
-      throw new TypeError('Sprite2D.picture must be a string.');
-    }
-    this.#set('picture', value);
+  set texture(value: string) {
+    this.#set('texture', resourceUri(value, 'texture'));
   }
 
   get atlas(): string {
@@ -91,21 +95,7 @@ export class Sprite2D extends Node2D {
   }
 
   set atlas(value: string) {
-    if (typeof value !== 'string') {
-      throw new TypeError('Sprite2D.atlas must be a string.');
-    }
-    this.#set('atlas', value);
-  }
-
-  get visible(): boolean {
-    return this.#appearance.visible;
-  }
-
-  set visible(value: boolean) {
-    if (typeof value !== 'boolean') {
-      throw new TypeError('Sprite2D.visible must be a boolean.');
-    }
-    this.#set('visible', value);
+    this.#set('atlas', resourceUri(value, 'atlas'));
   }
 
   get opacity(): number {
@@ -167,7 +157,7 @@ export class Sprite2D extends Node2D {
     this.#set('frame', typeof value === 'string' ? value : integer(value, 'frame', 0));
   }
 
-  get frameCount(): number {
+  get gridFrameCount(): number {
     return this.columns * this.rows;
   }
 

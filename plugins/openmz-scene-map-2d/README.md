@@ -1,10 +1,16 @@
 # OpenMzSceneMap2D
 
-为原版 `Scene_Map` 接入 SceneCore 的二维节点，让新增物体与原版角色按脚底位置互相遮挡。插件在 `Scene_Map.createSpriteset()` 返回后挂载视图，跟随该场景自己的 spriteset 更新与释放。插件管理器依次启用 `OpenMzSceneCore`、`OpenMzSceneMap2D` 和提供节点的插件。
+为原版 `Scene_Map` 接入 SceneCore 的二维节点，提供地图场景 JSON 自动加载、地图切换生命周期驱动、MZ 存档持久化以及脚底 Y 轴遮挡投影。插件管理器依次启用 `OpenMzSceneCore`、`OpenMzSceneMap2D` 和提供节点的插件。
 
-## 在地图上放一棵橡树
+## 自动加载、生命周期与存档
 
-在节点插件中注册数据类型，在视图插件中声明 `openmz-scene-map/2d` 钩子，由地图代码选择场景根。下面的例子使用 `img/pictures/Oak.png`；坐标单位为地图像素，原点在地图左上角，位置对应图像底部中央。
+- **静态场景 JSON**：插件参数 `scenePathTemplate` 默认为 `res://data/scenes/Map%1.json`（`%1` 替换为三位补零地图编号，留空可禁用自动加载）。切入尚未装载的地图时自动通过 `$gameScene.loadOptionalJson()` 读取并实例化；不存在对应文件时静默跳过。
+- **生命周期驱动**：`MapSceneManager` 跟随 `Game_Map.setup` 在换图时自动反激活旧地图根节点（`deactivateTree()`）并激活新地图根节点（`activateTree()`）；进入菜单或战斗仅销毁/重建视图，不会反激活地图逻辑树。
+- **存档持久化**：通过 `DataManager.makeSaveContents` / `extractSaveContents` 自动随 MZ 存档序列化与恢复所有已装载或修改过的地图场景树；新游戏或读档前通过 `DataManager.createGameObjects` 重置状态。
+
+## 手动控制与在地图上放一棵橡树
+
+也可以通过 `OpenMz.SceneMap2D.setMapRoot(mapId, root)` / `getMapRoot(mapId)` 手动读写某张地图的根节点：
 
 ```js
 const { Node, Node2D } = OpenMz.SceneCore;
@@ -32,9 +38,8 @@ oak.y = 144;
 OpenMz.SceneMap2D.setMapRoot(1, root);
 ```
 
-1. 在首次挂载地图前声明视图。SceneMap2D 为拥有 `openmz-scene-map/2d` 钩子的 `Node2D` 实例创建一个精灵，子类继承视图钩子，多个扩展共享同一个精灵。默认锚点为 `(0.5, 1)`、`z = 3`。其他节点仍可分组，祖先的 `Node2D` 坐标会累加到子节点。
-2. `setMapRoot(mapId, root)` 记住调用方提供的树。地图显示期间也可以替换根，或调用 `setMapRoot(mapId, null)` 清除映射。根、子树和坐标的变化在地图下一次更新时反映到画面。离开再回来会为同一棵树创建新视图。
-3. 调用方负责根节点的激活与数据持久化。映射保存在游戏进程内；项目若在读档或开始新游戏时创建新的树，应重新设置对应的根。
+1. 在首次挂载地图前声明视图。`MapRenderer` 为拥有 `openmz-scene-map/2d` 钩子的 `Node2D` 实例创建一个精灵，子类继承视图钩子，多个扩展共享同一个精灵。默认锚点为 `(0.5, 1)`、`z = 3`，并每帧同步 `worldX`、`worldY` 与 `worldVisible`。
+2. `setMapRoot(mapId, root)` 会覆盖该地图的自动加载树；若该地图当前处于活跃状态，会自动反激活旧树并激活新树。传 `null` 可清除该地图的树。
 
 ## 在树上方显示交互图标
 
@@ -57,4 +62,4 @@ $gameScene.extendNode('Oak', {
 });
 ```
 
-在地图首次挂载前安装视图钩子。移除节点、替换根和销毁地图都会执行绑定返回的清理函数。TypeScript 插件可从 `@openmz/plugin-scene-map-2d` 导入 `MapSpriteView` 类型。
+移除节点、替换根和销毁地图都会执行绑定返回的清理函数。TypeScript 插件可从 `@openmz/plugin-scene-map-2d` 导入 `MapSpriteView`、`MapSceneManager` 与 `MapSceneSaveData` 类型。

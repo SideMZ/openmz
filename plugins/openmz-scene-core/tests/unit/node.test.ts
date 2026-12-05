@@ -99,6 +99,39 @@ describe('scene node tree', () => {
     expect(children).toEqual([sibling, last]);
   });
 
+  it('enforces valid unique sibling ids and resolves relative paths via getNode', () => {
+    for (const invalid of ['', '.', '..', 'a/b', '/root']) {
+      expect(() => new TestNode(invalid)).toThrow(/Node id/);
+    }
+
+    const root = new TestNode('root');
+    const trees = root.addChild(new TestNode('trees'));
+    const oak = trees.addChild(new TestNode('oak'));
+    const sign = oak.addChild(new TestNode('sign'));
+    const rocks = root.addChild(new TestNode('rocks'));
+    // Same id under a different parent is allowed.
+    const rockSign = rocks.addChild(new TestNode('sign'));
+
+    expect(() => root.addChild(new TestNode('trees'))).toThrow(/Duplicate sibling node id "trees"/);
+    expect(() => oak.addSibling(new TestNode('oak'))).toThrow(/Duplicate sibling node id "oak"/);
+
+    expect(root.getNode('.')).toBe(root);
+    expect(root.getNode('trees')).toBe(trees);
+    expect(root.getNode('trees/oak/sign')).toBe(sign);
+    expect(sign.getNode('..')).toBe(oak);
+    expect(sign.getNode('../../../rocks/sign')).toBe(rockSign);
+    expect(oak.getNode('./sign')).toBe(sign);
+    expect(root.getNode('..')).toBeUndefined();
+    expect(root.getNode('')).toBeUndefined();
+    expect(root.getNode('/trees')).toBeUndefined();
+    expect(root.getNode('trees//oak')).toBeUndefined();
+    expect(root.getNode('trees/')).toBeUndefined();
+    expect(root.getNode('missing/oak')).toBeUndefined();
+
+    trees.removeChild(oak);
+    expect(trees.addChild(new TestNode('oak')).id).toBe('oak');
+  });
+
   it('reserves activation for roots and prevents cycles or multiple parents', () => {
     const root = new TestNode('root');
     const parent = new TestNode('parent');
