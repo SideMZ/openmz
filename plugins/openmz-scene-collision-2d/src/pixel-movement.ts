@@ -4,7 +4,8 @@ import {
   getCharacterCollisionShape,
   vectorToFacingDirection,
 } from './character-hitbox.ts';
-import type { CharacterHitboxConfig } from './character-hitbox.ts';
+import type { CharacterHitboxConfig, Vec2 } from './character-hitbox.ts';
+import { findClickPath } from './click-pathfinding.ts';
 import { installFollowerPixelMovement } from './follower-movement.ts';
 import { translateShape } from './shapes.ts';
 import type { CollisionShape } from './shapes.ts';
@@ -60,6 +61,16 @@ export interface PixelStepContext {
 }
 
 const EPSILON = 1e-6;
+const CLICK_EPSILON = 1e-5;
+
+interface ClickRoute {
+  readonly goal: Vec2;
+  readonly points: ReadonlyArray<Vec2>;
+  readonly retried: boolean;
+  readonly continueSearch: boolean;
+  next: number;
+  needsReplan: boolean;
+}
 
 function syncLogicalTile(character: PixelMovableCharacter, map: PixelMapMetrics): boolean {
   const nextX = map.roundX(Math.floor(character._realX + 0.5));
@@ -245,6 +256,8 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
     });
   };
 
+  const clickRoutes = new WeakMap<Game_Player, ClickRoute>();
+
   // oxlint-disable-next-line typescript/unbound-method -- Preserve Game_Player prototype methods.
   const { moveByInput, update, updateDashing, updateNonmoving } = Game_Player.prototype;
 
@@ -262,7 +275,9 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
 
   Game_Player.prototype.updateNonmoving = function (wasMoving, sceneActive) {
     if (this._pixelMoveActive) {
-      updateNonmoving.call(this, false, sceneActive);
+      if (!sceneActive || !clickRoutes.get(this)?.needsReplan) {
+        updateNonmoving.call(this, false, sceneActive);
+      }
       return;
     }
     updateNonmoving.call(this, wasMoving, sceneActive);
@@ -270,52 +285,113 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
 
   Game_Player.prototype.moveByInput = function () {
     if (!this.canMove() || this.isInVehicle() || this.isJumping() || this.isMoveRouteForcing()) {
+      clickRoutes.delete(this);
       this._pixelMoving = false;
       moveByInput.call(this);
       return;
     }
 
     const dir8 = Input.dir8;
-    if (dir8 > 0) {
-      $gameTemp.clearDestination();
-      const vec = direction8ToVector(dir8, options.normalizeDiagonal);
-      const speedPx = this.distancePerFrame() * $gameMap.tileWidth();
-      this._pixelMoveActive = true;
-      const hitbox = this._pixelHitbox ?? options.playerHitbox;
-      const result = stepCharacterPixelMove(this, vec.x * speedPx, vec.y * speedPx, {
-        world: $gameMapCollision,
-        map: $gameMap,
-        hitbox,
-        moveOptions: {
-          cornerNudge: options.cornerNudge,
-          extraObstacles: collectPlayerDynamicObstacles(options.eventHitbox),
-        },
-        onStep: () => {
-          this.increaseSteps();
-          $gameParty.onPlayerWalk();
-          this.updateEncounterCount();
-        },
-      });
-      $gameMapCollision.updateBodyTriggers(this, result.shape, { mask: hitbox.mask });
-      if (!$gameMap.isEventRunning()) {
-        if (Math.hypot(result.x, result.y) > EPSILON) {
-          this.checkEventTriggerHere([1, 2]);
-        }
-        if (result.collided && !$gameMap.isEventRunning()) {
-          this.checkEventTriggerTouch(this.x, this.y);
-        }
+    const goalX = $gameTemp.destinationX();
+    const goalY = $gameTemp.destinationY();
+    const goal = dir8 <= 0 && goalX !== null && goalY !== null ? { x: goalX, y: goalY } : undefined;
+    const cached = clickRoutes.get(this);
+    if (!goal && dir8 <= 0) {
+      if (cached && (cached.next < cached.points.length || !TouchInput.isLongPressed())) {
+        clickRoutes.delete(this);
       }
-      return;
-    }
-
-    if ($gameTemp.isDestinationValid()) {
-      this._pixelMoveActive = false;
       this._pixelMoving = false;
-      moveByInput.call(this);
       return;
     }
 
-    this._pixelMoving = false;
+    const tw = $gameMap.tileWidth();
+    const th = $gameMap.tileHeight();
+    const speedPx = this.distancePerFrame() * tw;
+    const hitbox = this._pixelHitbox ?? options.playerHitbox;
+    const moveOptions: MoveOptions = {
+      cornerNudge: dir8 > 0 ? options.cornerNudge : 0,
+      extraObstacles: collectPlayerDynamicObstacles(options.eventHitbox),
+    };
+
+    let dx: number;
+    let dy: number;
+    let route: ClickRoute | undefined;
+    if (goal) {
+      const sameGoal = cached?.goal.x === goal.x && cached.goal.y === goal.y;
+      const reuse = sameGoal && (cached.next < cached.points.length || TouchInput.isLongPressed());
+      if (this._pixelMoveActive && reuse && !cached.needsReplan) {
+        route = cached;
+      } else {
+        const start = { x: this._realX, y: this._realY };
+        const path =
+          this.isThrough() || this.isDebugThrough()
+            ? { points: [goal], continueSearch: false }
+            : findClickPath(start, goal, { map: $gameMap, world: $gameMapCollision, hitbox, moveOptions });
+        route = { ...path, goal, next: 0, retried: Boolean(sameGoal && cached.needsReplan), needsReplan: false };
+        clickRoutes.set(this, route);
+      }
+
+      this._pixelMoveActive = true;
+      let point = route.points[route.next];
+      while (point) {
+        const offsetX = $gameMap.deltaX(point.x, this._realX) * tw;
+        const offsetY = $gameMap.deltaY(point.y, this._realY) * th;
+        if (Math.hypot(offsetX, offsetY) > CLICK_EPSILON) {
+          break;
+        }
+        point = route.points[++route.next];
+      }
+      const target = point ?? goal;
+      dx = $gameMap.deltaX(target.x, this._realX) * tw;
+      dy = $gameMap.deltaY(target.y, this._realY) * th;
+      const distance = Math.hypot(dx, dy);
+      if (!point) {
+        if (distance > CLICK_EPSILON) {
+          this.setDirection(vectorToFacingDirection(dx, dy, this._direction));
+        }
+        this._pixelMoving = false;
+        route.needsReplan = route.continueSearch;
+        return;
+      }
+      const scale = Math.min(1, speedPx / distance);
+      dx *= scale;
+      dy *= scale;
+    } else {
+      $gameTemp.clearDestination();
+      clickRoutes.delete(this);
+      const vector = direction8ToVector(dir8, options.normalizeDiagonal);
+      dx = vector.x * speedPx;
+      dy = vector.y * speedPx;
+    }
+
+    this._pixelMoveActive = true;
+    const result = stepCharacterPixelMove(this, dx, dy, {
+      world: $gameMapCollision,
+      map: $gameMap,
+      hitbox,
+      moveOptions,
+      onStep: () => {
+        this.increaseSteps();
+        $gameParty.onPlayerWalk();
+        this.updateEncounterCount();
+      },
+    });
+    if (route && Math.hypot(result.x - dx, result.y - dy) > CLICK_EPSILON) {
+      if (route.retried && !this._pixelMoving) {
+        route.next = route.points.length;
+      } else {
+        route.needsReplan = true;
+      }
+    }
+    $gameMapCollision.updateBodyTriggers(this, result.shape, { mask: hitbox.mask });
+    if (!$gameMap.isEventRunning()) {
+      if (Math.hypot(result.x, result.y) > EPSILON) {
+        this.checkEventTriggerHere([1, 2]);
+      }
+      if (result.collided && !$gameMap.isEventRunning()) {
+        this.checkEventTriggerTouch(this.x, this.y);
+      }
+    }
   };
 
   Game_Player.prototype.update = function (sceneActive) {
