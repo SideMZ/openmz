@@ -1,6 +1,6 @@
 import { Container, Point, RenderLayer } from 'pixi.js';
 import { afterEach, assert, expect, expectTypeOf, it, vi } from 'vitest';
-import { Game_SceneCore, Node, Node2D } from '@openmz/plugin-scene-core';
+import { Game_SceneCore, Node, Node2D, ResourceManager } from '@openmz/plugin-scene-core';
 import type { JsonValue } from '@openmz/plugin-scene-core';
 import type { MapSceneSaveData } from '../../src/map-manager';
 import { getMapRoot, installSceneMap2D, setMapRoot } from '../../src/scene-map';
@@ -250,7 +250,7 @@ it('auto-loads static map JSON on map switch, drives activate/deactivate without
   ]);
 
   let releaseMap1: (() => void) | undefined;
-  const loadSpy = vi.spyOn(scene, 'loadOptionalJson').mockImplementation((uri: string) => {
+  const loadSpy = vi.spyOn(ResourceManager, 'loadOptionalJson').mockImplementation((uri: string) => {
     if (uri === 'res://data/scenes/Map001.json') {
       return new Promise((resolve) => {
         releaseMap1 = () => resolve(files.get(uri));

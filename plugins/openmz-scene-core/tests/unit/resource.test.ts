@@ -2,16 +2,23 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from '../../src/core/resource';
-import { Game_SceneCore } from '../../src/core/scene';
+import {
+  normalizeResourceDir,
+  ResourceManager,
+  ResourceNotFoundError,
+  resolveResourceUri,
+} from '../../src/core/resource';
 
 afterEach(() => {
+  ResourceManager.resourceDir = '';
+  ResourceManager.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
-describe('res:// resource resolution and unified loader', () => {
+describe('res:// resource resolution and ResourceManager', () => {
   it('resolves res:// URIs against resourceDir and rejects traversal or malformed paths', () => {
+    expect(() => new ResourceManager()).toThrow(/static class/);
     expect(normalizeResourceDir('')).toBe('');
     expect(normalizeResourceDir(String.raw` ./assets\scene/ `)).toBe('assets/scene');
     expect(normalizeResourceDir('/static/scene/')).toBe('/static/scene');
@@ -39,11 +46,11 @@ describe('res:// resource resolution and unified loader', () => {
       expect(() => resolveResourceUri(invalid)).toThrow(TypeError);
     }
 
-    const scene = new Game_SceneCore('custom/');
-    expect(scene.resourceDir).toBe('custom');
-    expect(scene.resolveResource('res://img/oak.png')).toBe('custom/img/oak.png');
-    scene.resourceDir = '/root/assets/';
-    expect(scene.resolveResource('res://img/oak.png')).toBe('/root/assets/img/oak.png');
+    ResourceManager.resourceDir = 'custom/';
+    expect(ResourceManager.resourceDir).toBe('custom');
+    expect(ResourceManager.resolve('res://img/oak.png')).toBe('custom/img/oak.png');
+    ResourceManager.resourceDir = '/root/assets/';
+    expect(ResourceManager.resolve('res://img/oak.png')).toBe('/root/assets/img/oak.png');
   });
 
   it('loads JSON via fetch and distinguishes 404 from server or parse errors', async () => {
@@ -62,12 +69,13 @@ describe('res:// resource resolution and unified loader', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const scene = new Game_SceneCore();
-    await expect(scene.loadJson('res://data/scenes/Map001.json')).resolves.toEqual({ ok: true });
-    await expect(scene.loadOptionalJson('res://data/scenes/Map404.json')).resolves.toBeUndefined();
-    await expect(scene.loadJson('res://data/scenes/Map404.json')).rejects.toSatisfy(ResourceNotFoundError.is);
-    await expect(scene.loadOptionalJson('res://data/scenes/Map500.json')).rejects.toThrow(/HTTP 500/);
-    await expect(scene.loadOptionalJson('res://data/scenes/Broken.json')).rejects.toThrow(SyntaxError);
+    await expect(ResourceManager.loadJson('res://data/scenes/Map001.json')).resolves.toEqual({ ok: true });
+    await expect(ResourceManager.loadOptionalJson('res://data/scenes/Map404.json')).resolves.toBeUndefined();
+    await expect(ResourceManager.loadJson('res://data/scenes/Map404.json')).rejects.toSatisfy(
+      ResourceNotFoundError.is,
+    );
+    await expect(ResourceManager.loadOptionalJson('res://data/scenes/Map500.json')).rejects.toThrow(/HTTP 500/);
+    await expect(ResourceManager.loadOptionalJson('res://data/scenes/Broken.json')).rejects.toThrow(SyntaxError);
   });
 
   it('loads local JSON files in NW.js mode and returns undefined for missing optional files', async () => {
@@ -75,10 +83,10 @@ describe('res:// resource resolution and unified loader', () => {
     try {
       writeFileSync(join(dir, 'Map001.json'), JSON.stringify({ type: 'Node', id: 'root', props: {}, children: [] }));
       vi.stubGlobal('Utils', { isNwjs: () => true, hasEncryptedImages: () => false });
-      const scene = new Game_SceneCore(dir);
-      await expect(scene.loadJson('res://Map001.json')).resolves.toMatchObject({ id: 'root' });
-      await expect(scene.loadOptionalJson('res://Map999.json')).resolves.toBeUndefined();
-      await expect(scene.loadJson('res://Map999.json')).rejects.toSatisfy(ResourceNotFoundError.is);
+      ResourceManager.resourceDir = dir;
+      await expect(ResourceManager.loadJson('res://Map001.json')).resolves.toMatchObject({ id: 'root' });
+      await expect(ResourceManager.loadOptionalJson('res://Map999.json')).resolves.toBeUndefined();
+      await expect(ResourceManager.loadJson('res://Map999.json')).rejects.toSatisfy(ResourceManager.isNotFoundError);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -99,10 +107,10 @@ describe('res:// resource resolution and unified loader', () => {
     vi.stubGlobal('Utils', { isNwjs: () => false, hasEncryptedImages: () => false });
     vi.stubGlobal('PIXI', { Assets: { load: assetsLoad } });
 
-    const scene = new Game_SceneCore('assets');
-    await expect(scene.loadTexture('res://img/oak.png')).resolves.toBe(oakTexture);
-    await expect(scene.loadAtlas('res://img/hero.json')).resolves.toBe(atlasSheet);
-    await expect(scene.loadTexture('res://img/missing.png')).rejects.toThrow(/PixiJS texture/);
+    ResourceManager.resourceDir = 'assets';
+    await expect(ResourceManager.loadTexture('res://img/oak.png')).resolves.toBe(oakTexture);
+    await expect(ResourceManager.loadAtlas('res://img/hero.json')).resolves.toBe(atlasSheet);
+    await expect(ResourceManager.loadTexture('res://img/missing.png')).rejects.toThrow(/PixiJS texture/);
   });
 
   it('decrypts encrypted textures and spritesheet images with caching and blob cleanup', async () => {
@@ -153,10 +161,9 @@ describe('res:// resource resolution and unified loader', () => {
     });
     vi.stubGlobal('PIXI', { Assets: { load: assetsLoad }, Spritesheet: FakeSpritesheet });
 
-    const scene = new Game_SceneCore();
     const [first, second] = await Promise.all([
-      scene.loadTexture('res://img/trees/oak.png'),
-      scene.loadTexture('res://img/trees/oak.png'),
+      ResourceManager.loadTexture('res://img/trees/oak.png'),
+      ResourceManager.loadTexture('res://img/trees/oak.png'),
     ]);
     expect(first).toBe(createdTexture);
     expect(second).toBe(createdTexture);
@@ -165,7 +172,7 @@ describe('res:// resource resolution and unified loader', () => {
     expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:decrypted-1');
 
     // Atlas referencing ../trees/oak.png reuses the cached decrypted texture.
-    const sheet = await scene.loadAtlas('res://img/atlas/chars.json');
+    const sheet = await ResourceManager.loadAtlas('res://img/atlas/chars.json');
     expect(sheet.textures).toEqual({ idle: { id: 'idle-frame' } });
     expect(decryptArrayBuffer).toHaveBeenCalledOnce();
     expect(parsedSheets).toHaveLength(1);
@@ -174,8 +181,8 @@ describe('res:// resource resolution and unified loader', () => {
       resolutionFilename: 'img/trees/oak.png',
     });
 
-    scene.clearResourceCache();
-    await scene.loadTexture('res://img/trees/oak.png');
+    ResourceManager.clear();
+    await ResourceManager.loadTexture('res://img/trees/oak.png');
     expect(decryptArrayBuffer).toHaveBeenCalledTimes(2);
   });
 });

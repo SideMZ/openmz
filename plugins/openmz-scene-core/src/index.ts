@@ -1,5 +1,5 @@
 import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
-import { Game_SceneCore } from './api';
+import { Game_SceneCore, ResourceManager } from './api';
 
 export * from './api';
 
@@ -23,4 +23,6 @@ const { resourceDir } = defineParameters({
   }),
 });
 
-globalThis.$gameScene = new Game_SceneCore(resourceDir);
+ResourceManager.resourceDir = resourceDir;
+globalThis.ResourceManager = ResourceManager;
+globalThis.$gameScene = new Game_SceneCore();

@@ -82,8 +82,7 @@ export function bindMapSprite(node: Sprite2D, { sprite }: MapSpriteView): () => 
     atlasTextures = undefined;
     atlasFrames = undefined;
     clearTexture();
-    void $gameScene
-      .loadAtlas(source)
+    void ResourceManager.loadAtlas(source)
       .then((sheet) => {
         if (current !== revision) {
           return;
@@ -109,8 +108,7 @@ export function bindMapSprite(node: Sprite2D, { sprite }: MapSpriteView): () => 
     if (!source) {
       return;
     }
-    void $gameScene
-      .loadTexture(source)
+    void ResourceManager.loadTexture(source)
       .then((texture) => {
         if (current !== revision) {
           return;
