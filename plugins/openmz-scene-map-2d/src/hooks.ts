@@ -1,7 +1,7 @@
 import type { Game_SceneCore, Node } from '@openmz/plugin-scene-core';
-import { defaultScenePathTemplate, MapSceneManager } from './map-manager.ts';
-import type { MapSceneSaveData } from './map-manager.ts';
-import { MapRenderer } from './map.ts';
+import { defaultScenePathTemplate, MapSceneManager } from './manager.ts';
+import type { MapSceneSaveData } from './manager.ts';
+import { MapRenderer } from './renderer.ts';
 
 declare global {
   namespace RMMZ {

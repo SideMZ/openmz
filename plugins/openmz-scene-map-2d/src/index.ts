@@ -1,12 +1,8 @@
 import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
-import { defaultScenePathTemplate, MapSceneManager } from './map-manager.ts';
-import type { MapSceneSaveData } from './map-manager.ts';
-import { MapRenderer } from './map.ts';
-import type { MapSpriteView } from './map.ts';
-import { getMapRoot, installSceneMap2D, setMapRoot } from './scene-map.ts';
+import { installSceneMap2D } from './hooks.ts';
+import { defaultScenePathTemplate } from './manager.ts';
 
-export { getMapRoot, MapRenderer, MapSceneManager, setMapRoot };
-export type { MapSceneSaveData, MapSpriteView };
+export * from './api.ts';
 
 definePlugin({
   base: ['OpenMzSceneCore'],

@@ -1,5 +1,5 @@
 import { Guard } from 'typebox/guard';
-import type { Node, NodeConstructor } from './node';
+import type { Node, NodeConstructor } from '../nodes/node';
 
 type Unbind = () => void;
 

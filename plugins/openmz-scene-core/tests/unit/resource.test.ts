@@ -2,12 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  normalizeResourceDir,
-  ResourceManager,
-  ResourceNotFoundError,
-  resolveResourceUri,
-} from '../../src/core/resource';
+import { ResourceManager } from '../../src/resource/resource-manager';
+import { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from '../../src/resource/uri';
 
 afterEach(() => {
   ResourceManager.resourceDir = '';

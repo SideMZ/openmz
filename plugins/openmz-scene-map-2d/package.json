@@ -4,7 +4,7 @@
   "description": "SceneCore 2D extension for RPG Maker MZ Scene_Map.",
   "private": true,
   "type": "module",
-  "types": "./src/index.ts",
+  "exports": "./src/api.ts",
   "scripts": {
     "build": "openmz build",
     "test": "vitest run",

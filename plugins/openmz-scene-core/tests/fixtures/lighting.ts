@@ -1,12 +1,12 @@
-import type { Game_SceneCore } from '../../src/core/scene';
-import type { Material2D } from '../../src/core/scene-data';
+import type { Game_SceneCore } from '../../src/scene/scene';
+import type { Material2D } from '../../src/scene/schema';
 import type { Surface } from './surface';
 
 export interface LitSpriteView {
   normalTexture: string;
 }
 
-declare module '../../src/core/node-extension' {
+declare module '../../src/scene/extension' {
   interface SceneViewMap {
     'lighting/2d': LitSpriteView;
   }

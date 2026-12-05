@@ -1,9 +1,8 @@
 import { definePlugin } from '@openmz/plugin/macro';
-import { bindMapSprite } from './map-view.ts';
 import { Sprite2D } from './sprite-2d.ts';
+import { bindMapSprite } from './views/map-2d.ts';
 
-export { Sprite2D } from './sprite-2d.ts';
-export type { Sprite2DRegion } from './sprite-2d.ts';
+export * from './api.ts';
 
 definePlugin({
   base: ['OpenMzSceneCore'],
