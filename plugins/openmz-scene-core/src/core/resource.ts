@@ -46,6 +46,9 @@ function resolveProjectRoot(modules: NwjsModules): string {
   return '.';
 }
 
+const RESOURCE_ORIGIN = 'https://openmz.invalid';
+const RESOURCE_ROOT = new URL('/__openmz_root__/', RESOURCE_ORIGIN);
+
 export class ResourceNotFoundError extends Error {
   readonly #resourceNotFound = true;
   readonly uri: string;
@@ -71,6 +74,9 @@ export function normalizeResourceDir(resourceDir: string): string {
   if (!trimmed) {
     return '';
   }
+  if (trimmed.includes('?') || trimmed.includes('#')) {
+    throw new TypeError(`Invalid resource directory "${resourceDir}".`);
+  }
   const leadingSlash = trimmed.startsWith('/');
   const segments: Array<string> = [];
   for (const segment of trimmed.split('/')) {
@@ -88,6 +94,15 @@ export function normalizeResourceDir(resourceDir: string): string {
   return `${leadingSlash ? '/' : ''}${segments.join('/')}`;
 }
 
+function toVirtualUrl(path: string): URL {
+  return new URL(`./${path.startsWith('/') ? path.slice(1) : path}`, RESOURCE_ROOT);
+}
+
+function fromVirtualUrl(url: URL, leadingSlash: boolean): string {
+  const relative = url.pathname.slice(RESOURCE_ROOT.pathname.length);
+  return leadingSlash ? `/${relative}` : relative;
+}
+
 export function resolveResourceUri(uri: string, resourceDir = ''): string {
   if (!Guard.IsString(uri) || !uri.startsWith('res://')) {
     throw new TypeError(`Resource URI "${String(uri)}" must start with "res://".`);
@@ -96,28 +111,26 @@ export function resolveResourceUri(uri: string, resourceDir = ''): string {
   if (!rawPath || rawPath.includes('\\') || rawPath.includes('?') || rawPath.includes('#')) {
     throw new TypeError(`Invalid resource URI "${uri}".`);
   }
-  const segments = rawPath.split('/');
-  for (const segment of segments) {
+  for (const segment of rawPath.split('/')) {
     if (!segment || segment === '.' || segment === '..') {
       throw new TypeError(`Invalid path segment in resource URI "${uri}".`);
     }
   }
 
   const base = normalizeResourceDir(resourceDir);
-  const encodedPath = segments.map(encodeURIComponent).join('/');
-  if (!base) {
-    return encodedPath;
-  }
-  if (base === '/') {
-    return `/${encodedPath}`;
-  }
   const leadingSlash = base.startsWith('/');
-  const encodedBase = base
-    .slice(leadingSlash ? 1 : 0)
-    .split('/')
-    .map(encodeURIComponent)
-    .join('/');
-  return `${leadingSlash ? '/' : ''}${encodedBase}/${encodedPath}`;
+  const baseUrl =
+    !base || base === '/' ? RESOURCE_ROOT : new URL(`./${leadingSlash ? base.slice(1) : base}/`, RESOURCE_ROOT);
+  const resolved = new URL(`./${rawPath}`, baseUrl);
+  if (
+    resolved.origin !== RESOURCE_ORIGIN ||
+    resolved.search !== '' ||
+    resolved.hash !== '' ||
+    !resolved.pathname.startsWith(baseUrl.pathname)
+  ) {
+    throw new TypeError(`Invalid resource URI "${uri}".`);
+  }
+  return fromVirtualUrl(resolved, leadingSlash);
 }
 
 function resolveRelativeUrl(baseUrl: string, relativePath: string): string {
@@ -129,30 +142,15 @@ function resolveRelativeUrl(baseUrl: string, relativePath: string): string {
     throw new TypeError(`Invalid relative resource path "${relativePath}".`);
   }
   const leadingSlash = baseUrl.startsWith('/');
-  const baseSegments = baseUrl
-    .slice(leadingSlash ? 1 : 0)
-    .split('/')
-    .slice(0, -1)
-    .filter(Boolean);
-
-  for (const segment of cleaned.split('/')) {
-    if (!segment || segment === '.') {
-      continue;
-    }
-    if (segment === '..') {
-      if (!baseSegments.length) {
-        throw new TypeError(`Relative resource path "${relativePath}" escapes the resource root.`);
-      }
-      baseSegments.pop();
-      continue;
-    }
-    baseSegments.push(encodeURIComponent(segment));
+  const anchor = toVirtualUrl(baseUrl);
+  const resolved = new URL(cleaned, anchor);
+  if (resolved.origin !== RESOURCE_ORIGIN || resolved.search !== '' || resolved.hash !== '') {
+    throw new TypeError(`Invalid relative resource path "${relativePath}".`);
   }
-  return `${leadingSlash ? '/' : ''}${baseSegments.join('/')}`;
-}
-
-function isRemoteUrl(url: string): boolean {
-  return /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(url);
+  if (!resolved.pathname.startsWith(RESOURCE_ROOT.pathname)) {
+    throw new TypeError(`Relative resource path "${relativePath}" escapes the resource root.`);
+  }
+  return fromVirtualUrl(resolved, leadingSlash);
 }
 
 function isNotFoundCode(error: unknown): boolean {
@@ -162,13 +160,11 @@ function isNotFoundCode(error: unknown): boolean {
 async function readNwjsFile(url: string, uri: string): Promise<ArrayBuffer> {
   const modules = loadNwjsModules();
   const baseDir = resolveProjectRoot(modules);
-  const decodedSegments = url
-    .slice(url.startsWith('/') ? 1 : 0)
-    .split('/')
-    .map(decodeURIComponent);
-  const localPath = url.startsWith('/')
-    ? modules.path.join('/', ...decodedSegments)
-    : modules.path.join(baseDir, ...decodedSegments);
+  const baseDirWithSep = baseDir.endsWith(modules.path.sep) ? baseDir : `${baseDir}${modules.path.sep}`;
+  const fileUrl = url.startsWith('/')
+    ? new URL(`file://${url}`)
+    : new URL(`./${url}`, modules.url.pathToFileURL(baseDirWithSep));
+  const localPath = modules.url.fileURLToPath(fileUrl);
   try {
     const buffer = await modules.fs.promises.readFile(localPath);
     return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
@@ -181,7 +177,7 @@ async function readNwjsFile(url: string, uri: string): Promise<ArrayBuffer> {
 }
 
 async function readBinary(url: string, uri: string): Promise<ArrayBuffer> {
-  if (Utils.isNwjs() && typeof require === 'function' && !isRemoteUrl(url)) {
+  if (Utils.isNwjs() && typeof require === 'function') {
     return readNwjsFile(url, uri);
   }
   const response = await fetch(url);
@@ -195,7 +191,7 @@ async function readBinary(url: string, uri: string): Promise<ArrayBuffer> {
 }
 
 async function readText(url: string, uri: string): Promise<string> {
-  if (Utils.isNwjs() && typeof require === 'function' && !isRemoteUrl(url)) {
+  if (Utils.isNwjs() && typeof require === 'function') {
     const buffer = await readNwjsFile(url, uri);
     return new TextDecoder().decode(buffer);
   }
@@ -219,37 +215,62 @@ function isSpritesheetData(value: unknown): value is SpritesheetData {
   return 'image' in value.meta && Guard.IsString(value.meta.image) && value.meta.image.length > 0;
 }
 
-export class SceneResourceLoader {
-  readonly #getResourceDir: () => string;
-  readonly #encryptedTextures = new Map<string, Promise<Texture>>();
-  readonly #encryptedAtlases = new Map<string, Promise<Spritesheet>>();
+export class ResourceManager {
+  static #resourceDir = '';
+  static readonly #encryptedTextures = new Map<string, Promise<Texture>>();
+  static readonly #encryptedAtlases = new Map<string, Promise<Spritesheet>>();
 
-  constructor(getResourceDir: () => string) {
-    this.#getResourceDir = getResourceDir;
+  constructor() {
+    throw new Error('This is a static class');
   }
 
-  resolve(uri: string): string {
-    return resolveResourceUri(uri, this.#getResourceDir());
+  static get resourceDir(): string {
+    return this.#resourceDir;
   }
 
-  async loadJson(uri: string): Promise<JsonValue> {
+  static set resourceDir(value: string) {
+    this.#resourceDir = normalizeResourceDir(value);
+  }
+
+  static normalizeDir(resourceDir: string): string {
+    return normalizeResourceDir(resourceDir);
+  }
+
+  static resolve(uri: string, resourceDir = this.#resourceDir): string {
+    return resolveResourceUri(uri, resourceDir);
+  }
+
+  static isNotFoundError(value: unknown): value is ResourceNotFoundError {
+    return ResourceNotFoundError.is(value);
+  }
+
+  static loadText(uri: string): Promise<string> {
     const url = this.resolve(uri);
-    const text = await readText(url, uri);
+    return readText(url, uri);
+  }
+
+  static loadBinary(uri: string): Promise<ArrayBuffer> {
+    const url = this.resolve(uri);
+    return readBinary(url, uri);
+  }
+
+  static async loadJson(uri: string): Promise<JsonValue> {
+    const text = await this.loadText(uri);
     return copyJson(JSON.parse(text), uri);
   }
 
-  async loadOptionalJson(uri: string): Promise<JsonValue | undefined> {
+  static async loadOptionalJson(uri: string): Promise<JsonValue | undefined> {
     try {
       return await this.loadJson(uri);
     } catch (error) {
-      if (ResourceNotFoundError.is(error)) {
+      if (this.isNotFoundError(error)) {
         return undefined;
       }
       throw error;
     }
   }
 
-  async loadTexture(uri: string): Promise<Texture> {
+  static async loadTexture(uri: string): Promise<Texture> {
     const url = this.resolve(uri);
     if (!Utils.hasEncryptedImages()) {
       const texture = await PIXI.Assets.load<Texture>(url);
@@ -261,7 +282,7 @@ export class SceneResourceLoader {
     return this.#loadEncryptedTexture(url, uri);
   }
 
-  async loadAtlas(uri: string): Promise<Spritesheet> {
+  static async loadAtlas(uri: string): Promise<Spritesheet> {
     const url = this.resolve(uri);
     if (!Utils.hasEncryptedImages()) {
       const sheet = await PIXI.Assets.load<Spritesheet>(url);
@@ -273,12 +294,12 @@ export class SceneResourceLoader {
     return this.#loadEncryptedAtlas(url, uri);
   }
 
-  clearCache(): void {
+  static clear(): void {
     this.#encryptedTextures.clear();
     this.#encryptedAtlases.clear();
   }
 
-  #loadEncryptedTexture(url: string, uri: string): Promise<Texture> {
+  static #loadEncryptedTexture(url: string, uri: string): Promise<Texture> {
     const cached = this.#encryptedTextures.get(url);
     if (cached) {
       return cached;
@@ -307,7 +328,7 @@ export class SceneResourceLoader {
     return task;
   }
 
-  #loadEncryptedAtlas(url: string, uri: string): Promise<Spritesheet> {
+  static #loadEncryptedAtlas(url: string, uri: string): Promise<Spritesheet> {
     const cached = this.#encryptedAtlases.get(url);
     if (cached) {
       return cached;

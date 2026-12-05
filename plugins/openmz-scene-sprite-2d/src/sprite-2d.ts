@@ -1,4 +1,4 @@
-import { createSignal, Node2D, resolveResourceUri } from '@openmz/plugin-scene-core';
+import { createSignal, Node2D, ResourceManager } from '@openmz/plugin-scene-core';
 
 export interface Sprite2DRegion {
   readonly x: number;
@@ -25,7 +25,7 @@ function resourceUri(value: string, name: string): string {
     throw new TypeError(`Sprite2D.${name} must be a string.`);
   }
   if (value !== '') {
-    resolveResourceUri(value);
+    ResourceManager.resolve(value, '');
   }
   return value;
 }

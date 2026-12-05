@@ -113,7 +113,7 @@ function setupView() {
   );
 
   const catchException = vi.fn();
-  vi.stubGlobal('$gameScene', { loadTexture: loadTextureSpy, loadAtlas: loadAtlasSpy });
+  vi.stubGlobal('ResourceManager', { loadTexture: loadTextureSpy, loadAtlas: loadAtlasSpy });
   vi.stubGlobal('SceneManager', { catchException });
   vi.stubGlobal(
     'Sprite',

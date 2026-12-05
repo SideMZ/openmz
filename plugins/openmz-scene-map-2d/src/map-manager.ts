@@ -1,4 +1,4 @@
-import { resolveResourceUri } from '@openmz/plugin-scene-core';
+import { ResourceManager } from '@openmz/plugin-scene-core';
 import type { Game_SceneCore, Node, SceneNodeData } from '@openmz/plugin-scene-core';
 
 export const defaultScenePathTemplate = 'res://data/scenes/Map%1.json';
@@ -18,7 +18,7 @@ function validateMapId(mapId: number): number {
 function formatScenePath(template: string, mapId: number): string {
   const padded = String(validateMapId(mapId)).padStart(3, '0');
   const uri = template.replaceAll('%1', padded);
-  resolveResourceUri(uri);
+  ResourceManager.resolve(uri, '');
   return uri;
 }
 
@@ -138,7 +138,7 @@ export class MapSceneManager {
     const uri = formatScenePath(this.#scenePathTemplate, mapId);
 
     const task = (async () => {
-      const data = await this.#scene.loadOptionalJson(uri);
+      const data = await ResourceManager.loadOptionalJson(uri);
       if (generation !== this.#generation || this.#mapTokens.get(mapId) !== token) {
         return undefined;
       }
