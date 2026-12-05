@@ -332,6 +332,24 @@ importers:
         specifier: 'catalog:'
         version: 1.3.4
 
+  plugins/openmz-scene-collision-2d:
+    devDependencies:
+      '@openmz/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@openmz/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@openmz/plugin':
+        specifier: workspace:*
+        version: link:../../packages/plugin
+      '@openmz/plugin-scene-core':
+        specifier: workspace:*
+        version: link:../openmz-scene-core
+      '@openmz/plugin-scene-map-2d':
+        specifier: workspace:*
+        version: link:../openmz-scene-map-2d
+
   plugins/openmz-scene-core:
     dependencies:
       typebox:
@@ -362,6 +380,9 @@ importers:
       '@openmz/plugin':
         specifier: workspace:*
         version: link:../../packages/plugin
+      '@openmz/plugin-scene-collision-2d':
+        specifier: workspace:*
+        version: link:../openmz-scene-collision-2d
       '@openmz/plugin-scene-core':
         specifier: workspace:*
         version: link:../openmz-scene-core

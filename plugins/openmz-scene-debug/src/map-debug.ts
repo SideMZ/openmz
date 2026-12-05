@@ -1,8 +1,9 @@
 import type { Node2D } from '@openmz/plugin-scene-core';
 // Load the optional map plugin's Spriteset_Map declarations at type-check time.
 import type {} from '@openmz/plugin-scene-map-2d';
-import { createNodeOutline } from './node-outline';
+import { drawCollisionOverlay } from './collision-overlay';
 import { drawBoundaries, drawPassage, inspectCell, inspectNode } from './inspection';
+import { createNodeOutline } from './node-outline';
 import { drawStatusIcon } from './status-icon';
 import type { StatusIcon } from './status-icon';
 
@@ -137,6 +138,7 @@ class DebugWindow extends Window_Base {
 class MapDebugView {
   readonly #scene: Scene_Map;
   readonly #boundaries = new PIXI.Graphics();
+  readonly #collision = new PIXI.Graphics();
   readonly #cursor = new PIXI.Graphics();
   readonly #mapWindow: DebugWindow;
   #nodeWindow?: DebugWindow;
@@ -153,7 +155,7 @@ class MapDebugView {
     document.addEventListener('pointermove', this.#track);
     document.addEventListener('pointerleave', this.#leave);
     const base = scene._spriteset._baseSprite;
-    base.addChild(this.#boundaries, this.#cursor);
+    base.addChild(this.#boundaries, this.#collision, this.#cursor);
     this.#mapWindow = new DebugWindow(`地图调试  ·  ${key}`);
     scene.addWindow(this.#mapWindow);
   }
@@ -198,6 +200,7 @@ class MapDebugView {
       this.#redrawAt = Graphics.frameCount + 12;
     }
     this.#boundaries.position.set(left * w - ox, top * h - oy);
+    drawCollisionOverlay(this.#collision);
 
     if (
       TouchInput.isTriggered() &&
@@ -289,6 +292,7 @@ class MapDebugView {
     document.removeEventListener('pointermove', this.#track);
     document.removeEventListener('pointerleave', this.#leave);
     this.#boundaries.destroy();
+    this.#collision.destroy();
     this.#cursor.destroy();
     this.#setOutline(undefined);
     this.#outline?.destroy();
