@@ -1,18 +1,11 @@
-import type { Game_SceneCore, Node } from '@openmz/plugin-scene-core';
+import type { Game_SceneCore } from '@openmz/plugin-scene-core';
 import { defaultScenePathTemplate, MapSceneManager } from './manager.ts';
-import type { MapSceneSaveData } from './manager.ts';
 import { MapRenderer } from './renderer.ts';
 
 declare global {
   interface Spriteset_Map {
     _mapScene2D?: { mapId: number; renderer: MapRenderer };
     attachMapScene(mapId: number): void;
-  }
-
-  namespace RMMZ {
-    interface SaveContents {
-      openmzSceneMap2d?: MapSceneSaveData;
-    }
   }
 }
 
@@ -21,29 +14,9 @@ export interface InstallSceneMap2DOptions {
   scenePathTemplate?: string;
 }
 
-let activeManager: MapSceneManager | undefined;
-
-function requireManager(): MapSceneManager {
-  if (!activeManager) {
-    activeManager = new MapSceneManager($gameScene, defaultScenePathTemplate);
-  }
-  return activeManager;
-}
-
-/** Assign a root scene tree to a map, or clear the map's tree with null. */
-export function setMapRoot(mapId: number, root: Node | null): void {
-  requireManager().setMapRoot(mapId, root);
-}
-
-/** Read the currently assigned or loaded root scene tree for a map. */
-export function getMapRoot(mapId: number): Node | undefined {
-  return requireManager().getMapRoot(mapId);
-}
-
 export function installSceneMap2D(options: InstallSceneMap2DOptions = {}): MapSceneManager {
   const scene = options.scene ?? $gameScene;
   const manager = new MapSceneManager(scene, options.scenePathTemplate ?? defaultScenePathTemplate);
-  activeManager = manager;
 
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the DataManager receiver and earlier plugins.
   const { createGameObjects, makeSaveContents, extractSaveContents } = DataManager;

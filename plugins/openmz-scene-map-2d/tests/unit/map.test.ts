@@ -11,7 +11,7 @@ class MapSprite extends Container {
   z = 0;
 }
 vi.stubGlobal('Sprite', MapSprite);
-const { getMapRoot, installSceneMap2D, setMapRoot } = await import('../../src/hooks');
+const { installSceneMap2D } = await import('../../src/hooks');
 
 function setup(scenePathTemplate = '') {
   class Oak extends Node2D {
@@ -131,7 +131,7 @@ afterEach(() => {
 });
 
 it('binds registered subtypes, projects foot positions and worldVisible, and rebinds after returning to the map', () => {
-  const { Oak, scene, MapScene, camera } = setup();
+  const { Oak, scene, MapScene, camera, manager } = setup();
   class Pine extends Oak {}
   const views: Array<MapSpriteView> = [];
   const release = vi.fn();
@@ -159,8 +159,8 @@ it('binds registered subtypes, projects foot positions and worldVisible, and reb
   root.x = 100;
   pine.x = 20;
   pine.y = 83;
-  setMapRoot(1, root);
-  expect(getMapRoot(1)).toBe(root);
+  manager.setMapRoot(1, root);
+  expect(manager.getMapRoot(1)).toBe(root);
 
   const map = new MapScene();
   map.createSpriteset();
@@ -221,7 +221,7 @@ it('binds registered subtypes, projects foot positions and worldVisible, and reb
 });
 
 it('reuses world positions on camera moves and updates only affected subtrees after reparenting', () => {
-  const { Oak, scene, MapScene, camera, getGameMap } = setup();
+  const { Oak, scene, MapScene, camera, getGameMap, manager } = setup();
   scene.extendNode('Oak', { views: { 'openmz-scene-map/2d': vi.fn() } });
   const root = new Node('map');
   const grove = root.addChild(new Node2D('grove'));
@@ -229,7 +229,7 @@ it('reuses world positions on camera moves and updates only affected subtrees af
   const second = grove.addChild(new Oak('second'));
   const hill = root.addChild(new Node2D('hill'));
   hill.x = 96;
-  setMapRoot(1, root);
+  manager.setMapRoot(1, root);
   const map = new MapScene();
   map.createSpriteset();
   const [a, b] = map._spriteset._tilemap.children;
@@ -269,7 +269,7 @@ it('reuses world positions on camera moves and updates only affected subtrees af
 });
 
 it('auto-loads static map JSON on map switch, drives activate/deactivate without deactivating on menu push, and persists across saves', async () => {
-  const { Oak, scene, MapScene, dataManager, getGameMap } = setup('res://data/scenes/Map%1.json');
+  const { Oak, scene, MapScene, dataManager, getGameMap, manager } = setup('res://data/scenes/Map%1.json');
   const events: Array<string> = [];
   class TracedOak extends Oak {
     static override readonly type = 'TracedOak';
@@ -323,7 +323,7 @@ it('auto-loads static map JSON on map switch, drives activate/deactivate without
   const mapScene = new MapScene();
   mapScene.createSpriteset();
   expect(mapScene.isReady()).toBe(false);
-  expect(getMapRoot(1)).toBeUndefined();
+  expect(manager.getMapRoot(1)).toBeUndefined();
 
   releaseMap1?.();
   await Promise.resolve();
@@ -343,7 +343,7 @@ it('auto-loads static map JSON on map switch, drives activate/deactivate without
   expect(events).toEqual(['enter:oak1', 'ready:oak1']);
 
   // Mutate Map 1 state at runtime, then transfer to Map 2.
-  const oak1 = getMapRoot(1)?.getNode('oak1');
+  const oak1 = manager.getMapRoot(1)?.getNode('oak1');
   assert.instanceOf(oak1, TracedOak);
   oak1.x = 120;
   oak1.visible = false;
@@ -357,7 +357,7 @@ it('auto-loads static map JSON on map switch, drives activate/deactivate without
   getGameMap().setup(3);
   await Promise.resolve();
   await Promise.resolve();
-  expect(getMapRoot(3)).toBeUndefined();
+  expect(manager.getMapRoot(3)).toBeUndefined();
   expect(events).toEqual(['enter:oak1', 'ready:oak1', 'exit:oak1', 'enter:oak2', 'ready:oak2', 'exit:oak2']);
   getGameMap().setup(3);
   await Promise.resolve();
@@ -381,14 +381,14 @@ it('auto-loads static map JSON on map switch, drives activate/deactivate without
   events.length = 0;
   dataManager.createGameObjects();
   expect(events).toEqual(['exit:oak1']);
-  expect(getMapRoot(1)).toBeUndefined();
+  expect(manager.getMapRoot(1)).toBeUndefined();
 
   dataManager.extractSaveContents(saved);
   expect(events).toEqual(['exit:oak1', 'enter:oak1', 'ready:oak1']);
-  const restoredOak1 = getMapRoot(1)?.getNode('oak1');
+  const restoredOak1 = manager.getMapRoot(1)?.getNode('oak1');
   assert.instanceOf(restoredOak1, TracedOak);
   expect([restoredOak1.x, restoredOak1.y, restoredOak1.visible]).toEqual([120, 64, false]);
-  expect(getMapRoot(2)?.getNode('oak2')).toBeInstanceOf(TracedOak);
+  expect(manager.getMapRoot(2)?.getNode('oak2')).toBeInstanceOf(TracedOak);
   returned.destroy();
 });
 
@@ -404,18 +404,18 @@ it('reports a failed map load once even when the scene mounts its spriteset', as
 });
 
 it('keeps an explicitly cleared map empty across saves and allows a new root to replace it', () => {
-  const { Oak, dataManager, getGameMap } = setup('res://data/scenes/Map%1.json');
+  const { Oak, dataManager, getGameMap, manager } = setup('res://data/scenes/Map%1.json');
   const load = vi.spyOn(ResourceManager, 'loadOptionalJson').mockResolvedValue(undefined);
-  setMapRoot(1, null);
+  manager.setMapRoot(1, null);
   getGameMap().setup(1);
   const saved = dataManager.makeSaveContents();
   dataManager.createGameObjects();
   dataManager.extractSaveContents(saved);
-  expect(getMapRoot(1)).toBeUndefined();
+  expect(manager.getMapRoot(1)).toBeUndefined();
   expect(load).not.toHaveBeenCalled();
-  setMapRoot(1, new Oak('replacement'));
+  manager.setMapRoot(1, new Oak('replacement'));
   dataManager.extractSaveContents(dataManager.makeSaveContents());
-  expect(getMapRoot(1)?.id).toBe('replacement');
+  expect(manager.getMapRoot(1)?.id).toBe('replacement');
 });
 
 it('loads the current static scene on restore and retries a missing file after loading a save', async () => {
@@ -430,15 +430,15 @@ it('loads the current static scene on restore and retries a missing file after l
   load.mockResolvedValueOnce({ type: 'Oak', id: 'oak', props: {}, children: [] });
   dataManager.extractSaveContents(saved);
   await manager.ensureMapLoaded(1);
-  expect(getMapRoot(1)?.id).toBe('oak');
+  expect(manager.getMapRoot(1)?.id).toBe('oak');
   expect(load).toHaveBeenCalledTimes(2);
 });
 
 it('mounts only the spriteset created by Scene_Map', () => {
-  const { Oak, scene, MapScene, MapSpriteset } = setup();
+  const { Oak, scene, MapScene, MapSpriteset, manager } = setup();
   const bind = vi.fn();
   scene.extendNode('Oak', { views: { 'openmz-scene-map/2d': bind } });
-  setMapRoot(1, new Oak('oak'));
+  manager.setMapRoot(1, new Oak('oak'));
   const other = new MapSpriteset();
   other.initialize();
   other.update();
@@ -452,11 +452,11 @@ it('mounts only the spriteset created by Scene_Map', () => {
 });
 
 it('keeps nodes with only unrelated channel hooks in the logical tree', () => {
-  const { Oak, scene, MapScene } = setup();
+  const { Oak, scene, MapScene, manager } = setup();
   const debug = vi.fn();
   scene.extendNode('Oak', { views: { 'debug/bounds': debug } });
   const root = new Oak('logical');
-  setMapRoot(1, root);
+  manager.setMapRoot(1, root);
   const map = new MapScene();
   map.createSpriteset();
   expect(map._spriteset._tilemap.children).toHaveLength(0);
@@ -466,20 +466,20 @@ it('keeps nodes with only unrelated channel hooks in the logical tree', () => {
 });
 
 it('accepts roots assigned after initialization, replaces and clears the active tree', () => {
-  const { Oak, scene, MapScene } = setup();
+  const { Oak, scene, MapScene, manager } = setup();
   const clean = vi.fn();
   scene.extendNode('Oak', { views: { 'openmz-scene-map/2d': () => clean } });
   const map = new MapScene();
   map.createSpriteset();
   expect(map._spriteset._baseSprite.children).toEqual([map._spriteset._tilemap]);
-  setMapRoot(1, new Oak('a'));
+  manager.setMapRoot(1, new Oak('a'));
   map.update();
   const first = map._spriteset._tilemap.children[0];
-  setMapRoot(1, new Oak('b'));
+  manager.setMapRoot(1, new Oak('b'));
   map.update();
   expect(first.destroyed).toBe(true);
   expect(map._spriteset._tilemap.children).toHaveLength(1);
-  setMapRoot(1, null);
+  manager.setMapRoot(1, null);
   map.update();
   expect(map._spriteset._tilemap.children).toEqual([]);
   expect(map._spriteset._baseSprite.children).toEqual([map._spriteset._tilemap]);
@@ -488,7 +488,7 @@ it('accepts roots assigned after initialization, replaces and clears the active 
 });
 
 it('detaches a pending bitmap before its node sprite is destroyed', () => {
-  const { Oak, scene, MapScene } = setup();
+  const { Oak, scene, MapScene, manager } = setup();
   const pending = { isReady: () => false };
   const blank = { isReady: () => true };
   const loadPicture = vi.fn(() => blank);
@@ -501,7 +501,7 @@ it('detaches a pending bitmap before its node sprite is destroyed', () => {
     },
   });
   const map = new MapScene();
-  setMapRoot(1, new Oak('loading'));
+  manager.setMapRoot(1, new Oak('loading'));
   map.createSpriteset();
   const [sprite] = map._spriteset._tilemap.children;
   map.destroy();
@@ -511,7 +511,7 @@ it('detaches a pending bitmap before its node sprite is destroyed', () => {
 });
 
 it('releases partially bound views on failure and still runs engine destruction after a failing cleanup', () => {
-  const { Oak, scene, MapScene, destroyed } = setup();
+  const { Oak, scene, MapScene, destroyed, manager } = setup();
   const root = new Node('grove');
   root.addChild(new Oak('a'));
   root.addChild(new Oak('b'));
@@ -532,7 +532,7 @@ it('releases partially bound views on failure and still runs engine destruction 
       },
     },
   });
-  setMapRoot(1, root);
+  manager.setMapRoot(1, root);
   const map = new MapScene();
   expect(() => map.createSpriteset()).toThrow('bind failed');
   expect(map._spriteset._baseSprite.children).toEqual([map._spriteset._tilemap]);

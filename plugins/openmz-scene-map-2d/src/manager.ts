@@ -8,6 +8,14 @@ export interface MapSceneSaveData {
   readonly maps: Record<string, SceneNodeData | null>;
 }
 
+declare global {
+  namespace RMMZ {
+    interface SaveContents {
+      openmzSceneMap2d?: MapSceneSaveData;
+    }
+  }
+}
+
 function validateMapId(mapId: number): number {
   if (!Number.isSafeInteger(mapId) || mapId <= 0) {
     throw new RangeError(`Expected a positive integer mapId, received ${String(mapId)}.`);
