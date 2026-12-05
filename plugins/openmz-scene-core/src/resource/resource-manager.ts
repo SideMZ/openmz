@@ -1,6 +1,3 @@
-import type fs from 'node:fs';
-import type path from 'node:path';
-import type nodeUrl from 'node:url';
 import { Guard } from 'typebox/guard';
 import { copyJson } from '../scene/schema';
 import type { JsonValue } from '../scene/schema';
@@ -10,92 +7,33 @@ type Texture = InstanceType<typeof PIXI.Texture>;
 type Spritesheet = InstanceType<typeof PIXI.Spritesheet>;
 type SpritesheetData = ConstructorParameters<typeof PIXI.Spritesheet>[1];
 
-interface NwjsRequire {
-  (name: 'node:fs'): typeof fs;
-  (name: 'node:path'): typeof path;
-  (name: 'node:url'): typeof nodeUrl;
-}
-
-interface NwjsModules {
-  fs: typeof fs;
-  path: typeof path;
-  url: typeof nodeUrl;
-}
-
-function loadNwjsModules(): NwjsModules {
-  const runtimeRequire = require;
-  // NW.js resolves built-in modules by name and Node's require has no typed overloads for them.
-  // oxlint-disable-next-line typescript/no-unsafe-return
-  const nwRequire: NwjsRequire = (name: string) => runtimeRequire(name);
-  return {
-    fs: nwRequire('node:fs'),
-    path: nwRequire('node:path'),
-    url: nwRequire('node:url'),
-  };
-}
-
-function resolveProjectRoot(modules: NwjsModules): string {
-  if (typeof window !== 'undefined' && window.location?.protocol === 'file:' && window.location.href) {
-    return modules.path.dirname(modules.url.fileURLToPath(window.location.href));
-  }
-  if (typeof process !== 'undefined') {
-    if (process.mainModule?.filename) {
-      return modules.path.dirname(process.mainModule.filename);
-    }
-    return process.cwd();
-  }
-  return '.';
-}
-
-function isNotFoundCode(error: unknown): boolean {
-  return Guard.IsObject(error) && 'code' in error && error.code === 'ENOENT';
-}
-
-async function readNwjsFile(url: string, uri: string): Promise<ArrayBuffer> {
-  const modules = loadNwjsModules();
-  const baseDir = resolveProjectRoot(modules);
-  const baseDirWithSep = baseDir.endsWith(modules.path.sep) ? baseDir : `${baseDir}${modules.path.sep}`;
-  const fileUrl = url.startsWith('/')
-    ? new URL(`file://${url}`)
-    : new URL(`./${url}`, modules.url.pathToFileURL(baseDirWithSep));
-  const localPath = modules.url.fileURLToPath(fileUrl);
+async function fetchResource(url: string, uri: string): Promise<Response> {
+  let response: Response;
   try {
-    const buffer = await modules.fs.promises.readFile(localPath);
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+    response = await fetch(url);
   } catch (error) {
-    if (isNotFoundCode(error)) {
+    // Missing local files reject the request without an HTTP status.
+    if (location.protocol === 'file:') {
       throw new ResourceNotFoundError(uri, url);
     }
     throw error;
   }
-}
-
-async function readBinary(url: string, uri: string): Promise<ArrayBuffer> {
-  if (Utils.isNwjs() && typeof require === 'function') {
-    return readNwjsFile(url, uri);
-  }
-  const response = await fetch(url);
   if (response.status === 404) {
     throw new ResourceNotFoundError(uri, url);
   }
   if (!response.ok) {
     throw new Error(`Failed to load resource "${uri}" (${url}): HTTP ${response.status}.`);
   }
+  return response;
+}
+
+async function readBinary(url: string, uri: string): Promise<ArrayBuffer> {
+  const response = await fetchResource(url, uri);
   return response.arrayBuffer();
 }
 
 async function readText(url: string, uri: string): Promise<string> {
-  if (Utils.isNwjs() && typeof require === 'function') {
-    const buffer = await readNwjsFile(url, uri);
-    return new TextDecoder().decode(buffer);
-  }
-  const response = await fetch(url);
-  if (response.status === 404) {
-    throw new ResourceNotFoundError(uri, url);
-  }
-  if (!response.ok) {
-    throw new Error(`Failed to load resource "${uri}" (${url}): HTTP ${response.status}.`);
-  }
+  const response = await fetchResource(url, uri);
   return response.text();
 }
 

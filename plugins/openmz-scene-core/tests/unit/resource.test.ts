@@ -1,9 +1,18 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ResourceManager } from '../../src/resource/resource-manager';
 import { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from '../../src/resource/uri';
+
+function stubRequests(responses: Record<string, string | ArrayBuffer | number>, protocol = 'https:') {
+  vi.stubGlobal('location', { protocol });
+  vi.stubGlobal('fetch', (url: string) => {
+    const body = responses[url];
+    if (body === undefined) {
+      return Promise.reject(new TypeError('Failed to fetch'));
+    }
+    const response = typeof body === 'number' ? new Response(null, { status: body }) : new Response(body);
+    return Promise.resolve(response);
+  });
+}
 
 afterEach(() => {
   ResourceManager.resourceDir = '';
@@ -49,22 +58,14 @@ describe('res:// resource resolution and ResourceManager', () => {
     expect(ResourceManager.resolve('res://img/oak.png')).toBe('/root/assets/img/oak.png');
   });
 
-  it('loads JSON via fetch and distinguishes 404 from server or parse errors', async () => {
-    vi.stubGlobal('Utils', { isNwjs: () => false, hasEncryptedImages: () => false });
-    const fetchMock = vi.fn((url: string) => {
-      if (url === 'data/scenes/Map001.json') {
-        return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
-      }
-      if (url === 'data/scenes/Map404.json') {
-        return Promise.resolve(new Response('not found', { status: 404 }));
-      }
-      if (url === 'data/scenes/Map500.json') {
-        return Promise.resolve(new Response('error', { status: 500 }));
-      }
-      return Promise.resolve(new Response('{invalid', { status: 200 }));
+  it('distinguishes HTTP 404 from server, network and JSON parse errors', async () => {
+    stubRequests({
+      'data/scenes/Map001.json': '{"ok":true}',
+      'data/scenes/Map404.json': 404,
+      'data/scenes/Map500.json': 500,
+      'data/scenes/Broken.json': '{invalid',
     });
-    vi.stubGlobal('fetch', fetchMock);
-
+    await expect(ResourceManager.loadOptionalJson('res://data/scenes/Offline.json')).rejects.toThrow(/Failed to fetch/);
     await expect(ResourceManager.loadJson('res://data/scenes/Map001.json')).resolves.toEqual({ ok: true });
     await expect(ResourceManager.loadOptionalJson('res://data/scenes/Map404.json')).resolves.toBeUndefined();
     await expect(ResourceManager.loadJson('res://data/scenes/Map404.json')).rejects.toSatisfy(ResourceNotFoundError.is);
@@ -72,18 +73,11 @@ describe('res:// resource resolution and ResourceManager', () => {
     await expect(ResourceManager.loadOptionalJson('res://data/scenes/Broken.json')).rejects.toThrow(SyntaxError);
   });
 
-  it('loads local JSON files in NW.js mode and returns undefined for missing optional files', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'openmz-scene-res-'));
-    try {
-      writeFileSync(join(dir, 'Map001.json'), JSON.stringify({ type: 'Node', id: 'root', props: {}, children: [] }));
-      vi.stubGlobal('Utils', { isNwjs: () => true, hasEncryptedImages: () => false });
-      ResourceManager.resourceDir = dir;
-      await expect(ResourceManager.loadJson('res://Map001.json')).resolves.toMatchObject({ id: 'root' });
-      await expect(ResourceManager.loadOptionalJson('res://Map999.json')).resolves.toBeUndefined();
-      await expect(ResourceManager.loadJson('res://Map999.json')).rejects.toSatisfy(ResourceManager.isNotFoundError);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+  it('loads local JSON and treats rejected file requests as missing files', async () => {
+    stubRequests({ 'Map001.json': '{"id":"root"}' }, 'file:');
+    await expect(ResourceManager.loadJson('res://Map001.json')).resolves.toMatchObject({ id: 'root' });
+    await expect(ResourceManager.loadOptionalJson('res://Map999.json')).resolves.toBeUndefined();
+    await expect(ResourceManager.loadJson('res://Map999.json')).rejects.toSatisfy(ResourceManager.isNotFoundError);
   });
 
   it('delegates unencrypted textures and atlases directly to PIXI.Assets', async () => {
@@ -98,7 +92,7 @@ describe('res:// resource resolution and ResourceManager', () => {
       }
       return Promise.resolve(null);
     });
-    vi.stubGlobal('Utils', { isNwjs: () => false, hasEncryptedImages: () => false });
+    vi.stubGlobal('Utils', { hasEncryptedImages: () => false });
     vi.stubGlobal('PIXI', { Assets: { load: assetsLoad } });
 
     ResourceManager.resourceDir = 'assets';
@@ -130,26 +124,14 @@ describe('res:// resource resolution and ResourceManager', () => {
     vi.spyOn(URL, 'createObjectURL').mockImplementation(createObjectURL);
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(revokeObjectURL);
 
-    const fetchMock = vi.fn((url: string) => {
-      if (url === 'img/trees/oak.png_') {
-        return Promise.resolve(new Response(new Uint8Array([9, 9, 9]), { status: 200 }));
-      }
-      if (url === 'img/atlas/chars.json') {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              frames: { idle: { frame: { x: 0, y: 0, w: 16, h: 16 } } },
-              meta: { image: '../trees/oak.png' },
-            }),
-            { status: 200 },
-          ),
-        );
-      }
-      return Promise.resolve(new Response('missing', { status: 404 }));
+    stubRequests({
+      'img/trees/oak.png_': new Uint8Array([9, 9, 9]).buffer,
+      'img/atlas/chars.json': JSON.stringify({
+        frames: { idle: { frame: { x: 0, y: 0, w: 16, h: 16 } } },
+        meta: { image: '../trees/oak.png' },
+      }),
     });
-    vi.stubGlobal('fetch', fetchMock);
     vi.stubGlobal('Utils', {
-      isNwjs: () => false,
       hasEncryptedImages: () => true,
       decryptArrayBuffer,
     });
