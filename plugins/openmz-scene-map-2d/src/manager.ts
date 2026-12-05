@@ -4,8 +4,8 @@ import type { Game_SceneCore, Node, SceneNodeData } from '@openmz/plugin-scene-c
 export const defaultScenePathTemplate = 'res://data/scenes/Map%1.json';
 
 export interface MapSceneSaveData {
-  readonly version: 1;
-  readonly maps: Record<string, SceneNodeData>;
+  readonly version: 2;
+  readonly maps: Record<string, SceneNodeData | null>;
 }
 
 function validateMapId(mapId: number): number {
@@ -39,8 +39,9 @@ function isPlainObject(value: unknown): value is object {
 
 export class MapSceneManager {
   readonly #scene: Game_SceneCore;
-  readonly #roots = new Map<number, Node>();
-  readonly #loadedStatic = new Set<number>();
+  // A null entry is an explicit, persistent override of the static scene.
+  readonly #roots = new Map<number, Node | null>();
+  readonly #missingStatic = new Set<number>();
   readonly #pendingLoads = new Map<number, Promise<Node | undefined>>();
   readonly #mapTokens = new Map<number, number>();
   #scenePathTemplate: string;
@@ -65,7 +66,7 @@ export class MapSceneManager {
   }
 
   getMapRoot(mapId: number): Node | undefined {
-    return this.#roots.get(mapId);
+    return this.#roots.get(mapId) ?? undefined;
   }
 
   setMapRoot(mapId: number, root: Node | null): void {
@@ -74,18 +75,13 @@ export class MapSceneManager {
       throw new Error('Only a root node can be assigned to a map.');
     }
     this.#bumpMapToken(mapId);
-    this.#loadedStatic.add(mapId);
     const previous = this.#roots.get(mapId);
     if (previous && previous !== root && this.#activeMapId === mapId) {
       previous.deactivateTree();
     }
-    if (root) {
-      this.#roots.set(mapId, root);
-      if (this.#activeMapId === mapId) {
-        root.activateTree();
-      }
-    } else {
-      this.#roots.delete(mapId);
+    this.#roots.set(mapId, root);
+    if (this.#activeMapId === mapId) {
+      root?.activateTree();
     }
   }
 
@@ -106,11 +102,6 @@ export class MapSceneManager {
       this.#deactivateCurrent();
     }
     this.#activeMapId = mapId;
-    const existing = this.#roots.get(mapId);
-    if (existing) {
-      existing.activateTree();
-      return Promise.resolve(existing);
-    }
     return this.ensureMapLoaded(mapId);
   }
 
@@ -119,13 +110,13 @@ export class MapSceneManager {
       return Promise.resolve(undefined);
     }
     const existing = this.#roots.get(mapId);
-    if (existing) {
+    if (existing !== undefined) {
       if (this.#activeMapId === mapId) {
-        existing.activateTree();
+        existing?.activateTree();
       }
-      return Promise.resolve(existing);
+      return Promise.resolve(existing ?? undefined);
     }
-    if (!this.#scenePathTemplate || this.#loadedStatic.has(mapId)) {
+    if (!this.#scenePathTemplate || this.#missingStatic.has(mapId)) {
       return Promise.resolve(undefined);
     }
     const pending = this.#pendingLoads.get(mapId);
@@ -142,8 +133,8 @@ export class MapSceneManager {
       if (generation !== this.#generation || this.#mapTokens.get(mapId) !== token) {
         return undefined;
       }
-      this.#loadedStatic.add(mapId);
       if (data === undefined) {
+        this.#missingStatic.add(mapId);
         return undefined;
       }
       const root = this.#scene.instantiate(data);
@@ -169,26 +160,26 @@ export class MapSceneManager {
     this.#activeMapId = undefined;
     this.#generation++;
     this.#roots.clear();
-    this.#loadedStatic.clear();
+    this.#missingStatic.clear();
     this.#pendingLoads.clear();
     this.#mapTokens.clear();
   }
 
   makeSaveData(): MapSceneSaveData {
-    const maps: Record<string, SceneNodeData> = {};
+    const maps: MapSceneSaveData['maps'] = {};
     for (const [mapId, root] of this.#roots) {
-      maps[String(mapId)] = this.#scene.serialize(root);
+      maps[String(mapId)] = root && this.#scene.serialize(root);
     }
-    return { version: 1, maps };
+    return { version: 2, maps };
   }
 
-  restoreSaveData(data: unknown, currentMapId?: number): void {
+  restoreSaveData(data: unknown, currentMapId?: number): Promise<Node | undefined> {
     this.reset();
     if (data !== undefined && data !== null) {
       if (
         !isPlainObject(data) ||
         !('version' in data) ||
-        data.version !== 1 ||
+        (data.version !== 1 && data.version !== 2) ||
         !('maps' in data) ||
         !isPlainObject(data.maps)
       ) {
@@ -197,15 +188,11 @@ export class MapSceneManager {
       for (const [key, serialized] of Object.entries(data.maps)) {
         const mapId = Number(key);
         validateMapId(mapId);
-        const root = this.#scene.instantiate(serialized);
+        const root = data.version === 2 && serialized === null ? null : this.#scene.instantiate(serialized);
         this.#roots.set(mapId, root);
-        this.#loadedStatic.add(mapId);
       }
     }
-    if (currentMapId !== undefined && Number.isSafeInteger(currentMapId) && currentMapId > 0) {
-      this.#activeMapId = currentMapId;
-      this.#roots.get(currentMapId)?.activateTree();
-    }
+    return this.activateMap(currentMapId ?? 0);
   }
 
   #deactivateCurrent(): void {
