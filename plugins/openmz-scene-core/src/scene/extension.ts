@@ -124,7 +124,7 @@ export function validateNodeRegistration(node: NodeConstructor): void {
   for (let i = chain.length - 1; i >= 0; i--) {
     const proto = chain[i];
     for (const key of ancestorExtensions) {
-      if (Object.hasOwn(proto, key)) {
+      if (globalThis.Object.hasOwn(proto, key)) {
         throw new TypeError(
           `Cannot register ${node.type}: member "${String(key)}" conflicts with an installed ancestor extension.`,
         );
@@ -150,12 +150,12 @@ export function installNodeExtension<Host extends Node, Views = SceneViewMap>(
   for (const key of memberKeys) {
     if (
       key in target.prototype ||
-      (typeof key === 'string' && (instanceMembers.has(key) || Object.hasOwn(target.exports, key)))
+      (typeof key === 'string' && (instanceMembers.has(key) || globalThis.Object.hasOwn(target.exports, key)))
     ) {
       throw new TypeError(`Cannot extend ${target.type}: member "${String(key)}" already exists.`);
     }
     for (const subclass of subclasses) {
-      if (key in subclass.prototype || (typeof key === 'string' && Object.hasOwn(subclass.exports, key))) {
+      if (key in subclass.prototype || (typeof key === 'string' && globalThis.Object.hasOwn(subclass.exports, key))) {
         throw new TypeError(
           `Cannot extend ${target.type}: member "${String(key)}" conflicts with subclass ${subclass.type}.`,
         );
