@@ -14,13 +14,13 @@ interface DebugWindowOptions {
   blockedSides?: number;
 }
 
-export class DebugWindow extends Window_Base {
+export class Window_MapDebug extends Window_Base {
   readonly #title: string;
   readonly #drawing = new Bitmap(1, 1);
   #content?: string;
 
-  constructor(title: string) {
-    super(new Rectangle(windowMargin, windowMargin, Math.min(354, Graphics.boxWidth - windowMargin * 2), 72));
+  constructor(rect: Rectangle, title: string) {
+    super(rect);
     this.#title = title;
   }
 
@@ -118,7 +118,7 @@ export class DebugWindow extends Window_Base {
     contents.textureSource.update();
   }
 
-  destroy(options?: PIXI.DestroyOptions): void {
+  override destroy(options?: PIXI.DestroyOptions): void {
     this.#drawing.destroy();
     super.destroy(options);
   }
