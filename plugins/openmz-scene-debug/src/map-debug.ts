@@ -1,7 +1,7 @@
 import type { Node2D } from '@openmz/plugin-scene-core';
 // Load the optional map plugin's Spriteset_Map declarations at type-check time.
 import type {} from '@openmz/plugin-scene-map-2d';
-import { drawCollisionOverlay } from './collision-overlay';
+import { CollisionOverlay } from './collision-overlay';
 import { DebugWindow, windowMargin } from './debug-window';
 import { drawBoundaries, inspectCell, inspectNode } from './inspection';
 import { createNodeOutline } from './node-outline';
@@ -9,8 +9,10 @@ import { createNodeOutline } from './node-outline';
 class MapDebugView {
   readonly #scene: Scene_Map;
   readonly #boundaries = new PIXI.Graphics();
-  readonly #collision = new PIXI.Graphics();
-  readonly #cursor = new PIXI.Graphics();
+  readonly #collision = new CollisionOverlay();
+  readonly #cursor = new PIXI.Graphics({ eventMode: 'none' });
+  #cursorWidth = 0;
+  #cursorHeight = 0;
   readonly #mapWindow: DebugWindow;
   #nodeWindow?: DebugWindow;
   #outline?: ReturnType<typeof createNodeOutline>;
@@ -26,7 +28,7 @@ class MapDebugView {
     document.addEventListener('pointermove', this.#track);
     document.addEventListener('pointerleave', this.#leave);
     const base = scene._spriteset._baseSprite;
-    base.addChild(this.#boundaries, this.#collision, this.#cursor);
+    base.addChild(this.#boundaries, this.#collision.container, this.#cursor);
     this.#mapWindow = new DebugWindow(`地图调试  ·  ${key}`);
     scene.addWindow(this.#mapWindow);
   }
@@ -71,7 +73,7 @@ class MapDebugView {
       this.#redrawAt = Graphics.frameCount + 12;
     }
     this.#boundaries.position.set(left * w - ox, top * h - oy);
-    drawCollisionOverlay(this.#collision);
+    this.#collision.update(w, h);
 
     if (
       TouchInput.isTriggered() &&
@@ -92,16 +94,22 @@ class MapDebugView {
     if (!sprite) {
       this.#selected = undefined;
     }
-    this.#cursor.clear();
     const { x, y } = this.#pinnedCell ?? this.#hoveredCell ?? $gamePlayer;
     const valid = $gameMap.isValid(x, y);
+    this.#cursor.visible = valid;
     if (valid) {
       const px = Math.round(($gameMap.displayX() + $gameMap.adjustX(x)) * w) - ox;
       const py = Math.round(($gameMap.displayY() + $gameMap.adjustY(y)) * h) - oy;
-      this.#cursor
-        .rect(px + 2, py + 2, w - 4, h - 4)
-        .fill('rgba(99, 229, 237, 0.16)')
-        .stroke({ color: 0x84_f4_ff, width: 2 });
+      this.#cursor.position.set(px, py);
+      if (this.#cursorWidth !== w || this.#cursorHeight !== h) {
+        this.#cursorWidth = w;
+        this.#cursorHeight = h;
+        this.#cursor
+          .clear()
+          .rect(2, 2, w - 4, h - 4)
+          .fill('rgba(99, 229, 237, 0.16)')
+          .stroke({ color: 0x84_f4_ff, width: 2 });
+      }
       const { regionId, terrainTag, details, blockedSides } = inspectCell(x, y);
       this.#mapWindow.refresh(`(${x}, ${y})`, {
         icon: this.#pinnedCell ? 'locked' : 'tile',
@@ -163,7 +171,7 @@ class MapDebugView {
     document.removeEventListener('pointermove', this.#track);
     document.removeEventListener('pointerleave', this.#leave);
     this.#boundaries.destroy();
-    this.#collision.destroy();
+    this.#collision.container.destroy({ children: true, context: true });
     this.#cursor.destroy();
     this.#setOutline(undefined);
     this.#outline?.destroy();
