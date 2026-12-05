@@ -139,7 +139,7 @@ export function bindMapSprite(node: Sprite2D, { sprite }: MapSpriteView): () => 
 
   syncSource();
   syncDisplay();
-  const disconnect = node.appearanceChanged.connect((property) => {
+  const disconnect = node.propertyChanged.connect((property) => {
     if (property === 'atlas') {
       syncSource();
     } else if (property === 'texture') {
@@ -154,7 +154,7 @@ export function bindMapSprite(node: Sprite2D, { sprite }: MapSpriteView): () => 
       } else {
         syncGridFrame();
       }
-    } else {
+    } else if (property === 'opacity' || property === 'scaleX' || property === 'scaleY' || property === 'rotation') {
       syncDisplay();
     }
   });

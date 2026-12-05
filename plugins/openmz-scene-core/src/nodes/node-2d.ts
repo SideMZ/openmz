@@ -1,45 +1,25 @@
-import { Guard } from 'typebox/guard';
+import { defineNode } from './define-node';
 import { Node } from './node';
+import { Prop } from './props';
 
-function pixel(value: number): number {
-  if (!Guard.IsInteger(value)) {
-    throw new TypeError('Node2D coordinates must be integer pixels.');
-  }
-  return value;
+const node2DInstances = new WeakSet<Node>();
+
+function isNode2D(node: Node): node is Node2D {
+  return node2DInstances.has(node);
 }
 
-export class Node2D extends Node {
-  static override readonly type: string = 'Node2D';
-  static override readonly exports: ReadonlyArray<string> = ['x', 'y', 'visible'];
-  #x = 0;
-  #y = 0;
-  #visible = true;
-
-  get x(): number {
-    return this.#x;
-  }
-
-  set x(value: number) {
-    this.#x = pixel(value);
-  }
-
-  get y(): number {
-    return this.#y;
-  }
-
-  set y(value: number) {
-    this.#y = pixel(value);
-  }
-
-  get visible(): boolean {
-    return this.#visible;
-  }
-
-  set visible(value: boolean) {
-    if (typeof value !== 'boolean') {
-      throw new TypeError('Node2D.visible must be a boolean.');
-    }
-    this.#visible = value;
+export class Node2D extends defineNode({
+  type: 'Node2D',
+  extends: Node,
+  exports: {
+    x: Prop.int({ default: 0, group: 'Transform', unit: 'px' }),
+    y: Prop.int({ default: 0, group: 'Transform', unit: 'px' }),
+    visible: Prop.bool({ default: true, group: 'Transform' }),
+  },
+}) {
+  constructor(id: string) {
+    super(id);
+    node2DInstances.add(this);
   }
 
   get worldX(): number {
@@ -51,11 +31,11 @@ export class Node2D extends Node {
   }
 
   get worldVisible(): boolean {
-    if (!this.#visible) {
+    if (!this.visible) {
       return false;
     }
     for (let ancestor = this.parent; ancestor; ancestor = ancestor.parent) {
-      if (#visible in ancestor && !ancestor.#visible) {
+      if (isNode2D(ancestor) && !ancestor.visible) {
         return false;
       }
     }
@@ -65,7 +45,7 @@ export class Node2D extends Node {
   #worldCoordinate(axis: 'x' | 'y'): number {
     let position = this[axis];
     for (let ancestor = this.parent; ancestor; ancestor = ancestor.parent) {
-      if (#x in ancestor) {
+      if (isNode2D(ancestor)) {
         position += ancestor[axis];
       }
     }

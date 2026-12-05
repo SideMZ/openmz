@@ -6,7 +6,7 @@ export default defineConfig({
     outFile: './dist/OpenMzSceneCore.js',
     transformPrototype: false,
     bundleOptions: {
-      name: "OpenMz.SceneCore"
-    }
+      name: 'OpenMz.SceneCore',
+    },
   },
 });

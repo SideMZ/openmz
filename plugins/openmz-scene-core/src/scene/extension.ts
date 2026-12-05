@@ -105,7 +105,11 @@ export function validateNodeRegistration(node: NodeConstructor): void {
     }
   }
 
-  for (const key of node.exports) {
+  if (!Guard.IsObject(node.exports) || Guard.IsArray(node.exports)) {
+    throw new TypeError(`Cannot register ${node.type}: expected static exports to be a schema record.`);
+  }
+
+  for (const key of Object.keys(node.exports)) {
     if (instanceMembers.has(key)) {
       throw new TypeError(`Cannot register ${node.type}: exported field "${key}" conflicts with reserved Node member.`);
     }
@@ -146,12 +150,12 @@ export function installNodeExtension<Host extends Node, Views = SceneViewMap>(
   for (const key of memberKeys) {
     if (
       key in target.prototype ||
-      (typeof key === 'string' && (instanceMembers.has(key) || target.exports.includes(key)))
+      (typeof key === 'string' && (instanceMembers.has(key) || Object.hasOwn(target.exports, key)))
     ) {
       throw new TypeError(`Cannot extend ${target.type}: member "${String(key)}" already exists.`);
     }
     for (const subclass of subclasses) {
-      if (key in subclass.prototype || (typeof key === 'string' && subclass.exports.includes(key))) {
+      if (key in subclass.prototype || (typeof key === 'string' && Object.hasOwn(subclass.exports, key))) {
         throw new TypeError(
           `Cannot extend ${target.type}: member "${String(key)}" conflicts with subclass ${subclass.type}.`,
         );

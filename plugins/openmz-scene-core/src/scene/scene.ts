@@ -1,7 +1,10 @@
+import { Type } from 'typebox';
+import type { TObject } from 'typebox';
 import { Guard } from 'typebox/guard';
 import { Node } from '../nodes/node';
 import type { NodeConstructor } from '../nodes/node';
 import { Node2D } from '../nodes/node-2d';
+import { validateExportedValue } from '../nodes/props';
 import { installNodeExtension, NodeViewRegistry, validateNodeRegistration } from './extension';
 import type { NodeExtension, SceneView } from './extension';
 import { copyJson, readSceneData } from './schema';
@@ -22,6 +25,7 @@ function isSubclassOf(ctor: NodeConstructor, base: NodeConstructor): boolean {
 
 export class Game_SceneCore {
   readonly registry = new Map<string, NodeConstructor>();
+  readonly #schemas = new Map<string, TObject>();
   readonly #views = new NodeViewRegistry();
 
   constructor() {
@@ -32,6 +36,11 @@ export class Game_SceneCore {
   register(node: NodeConstructor): void {
     validateNodeRegistration(node);
     this.registry.set(node.type, node);
+    this.#schemas.set(node.type, Type.Object({ ...node.exports }, { additionalProperties: false }));
+  }
+
+  getNodeSchema(type: string): TObject | undefined {
+    return this.#schemas.get(type);
   }
 
   extendNode<Host extends Node = Node>(type: string, extension: NodeExtension<Host>): void;
@@ -72,10 +81,12 @@ export class Game_SceneCore {
     const ctor = this.#getType(data.type, data.id, path);
     const node = new ctor(data.id);
     for (const [key, value] of Object.entries(data.props)) {
-      if (!ctor.exports.includes(key)) {
+      if (!Object.hasOwn(ctor.exports, key)) {
         throw new TypeError(`${path}.props.${key}: not exported by ${data.type} "${data.id}".`);
       }
-      if (!Reflect.set(node, key, value)) {
+      const schema = ctor.exports[key];
+      const validated = validateExportedValue(schema, value, key, data.type);
+      if (!Reflect.set(node, key, validated)) {
         throw new TypeError(`${path}.props.${key}: property is not writable.`);
       }
     }
@@ -89,11 +100,13 @@ export class Game_SceneCore {
     const { type, id } = node;
     const ctor = this.#getType(type, id, id);
     const props = Object.fromEntries<JsonValue>(
-      ctor.exports.map((key) => {
+      Object.entries(ctor.exports).map(([key, schema]) => {
         if (!Guard.HasPropertyKey(node, key)) {
           throw new TypeError(`${id}.props.${key}: missing exported property.`);
         }
-        return [key, copyJson(node[key], `${id}.props.${key}`)];
+        const raw = copyJson(node[key], `${id}.props.${key}`);
+        validateExportedValue(schema, raw, key, type);
+        return [key, raw];
       }),
     );
     return { type, id, props, children: node.children.map((child) => this.serialize(child)) };
