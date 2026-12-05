@@ -81,7 +81,7 @@ export class Game_SceneCore {
     const ctor = this.#getType(data.type, data.id, path);
     const node = new ctor(data.id);
     for (const [key, value] of Object.entries(data.props)) {
-      if (!Object.hasOwn(ctor.exports, key)) {
+      if (!globalThis.Object.hasOwn(ctor.exports, key)) {
         throw new TypeError(`${path}.props.${key}: not exported by ${data.type} "${data.id}".`);
       }
       const schema = ctor.exports[key];
