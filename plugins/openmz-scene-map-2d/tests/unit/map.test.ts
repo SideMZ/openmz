@@ -602,3 +602,67 @@ it('releases partially bound views on failure and still runs engine destruction 
   expect(released).toEqual(['a', 'a', 'b']);
   expect(destroyed).toHaveBeenCalledOnce();
 });
+
+it('preloads referenced prefabs when loading a static map scene and saves expanded state', async () => {
+  const { Oak, scene, MapScene, dataManager, getGameMap } = setup('res://data/scenes/Map%1.json');
+  const bound = vi.fn();
+  scene.extendNode('Oak', { views: { 'openmz-scene-map/2d': bound } });
+
+  const files = new Map<string, JsonValue>([
+    [
+      'res://data/prefabs/oak.json',
+      {
+        type: 'Node2D',
+        id: 'oak_prefab',
+        props: { x: 0, y: 0, visible: true },
+        children: [{ type: 'Oak', id: 'trunk', props: { x: 4, y: 8, visible: true }, children: [] }],
+      },
+    ],
+    [
+      'res://data/scenes/Map001.json',
+      {
+        type: 'Node',
+        id: 'map1',
+        props: {},
+        children: [
+          {
+            id: 'oak_01',
+            scene: 'res://data/prefabs/oak.json',
+            props: { x: 100, y: 50 },
+            overrides: { trunk: { visible: false } },
+          },
+        ],
+      },
+    ],
+  ]);
+
+  vi.spyOn(ResourceManager, 'loadOptionalJson').mockImplementation((uri: string) =>
+    Promise.resolve(files.has(uri) ? structuredClone(files.get(uri)) : undefined),
+  );
+  vi.spyOn(ResourceManager, 'loadJson').mockImplementation((uri: string) => {
+    const value = files.get(uri);
+    return value ? Promise.resolve(structuredClone(value)) : Promise.reject(new Error(`Missing ${uri}`));
+  });
+
+  getGameMap().setup(1);
+  const mapScene = new MapScene();
+  mapScene.createSpriteset();
+  await vi.waitFor(() => expect(mapScene.isReady()).toBe(true));
+
+  mapScene.update();
+  expect(bound).toHaveBeenCalledTimes(1);
+
+  const trunk = $gameMapScenes.currentRoot()?.getNode('oak_01/trunk');
+  assert.instanceOf(trunk, Oak);
+  expect([trunk.worldX, trunk.worldY, trunk.visible]).toEqual([104, 58, false]);
+
+  // Saved map data is expanded and restores synchronously without re-fetching prefabs.
+  const saved = dataManager.makeSaveContents();
+  scene.clearScenes();
+  dataManager.createGameObjects();
+  dataManager.extractSaveContents(saved);
+  const restoredTrunk = $gameMapScenes.currentRoot()?.getNode('oak_01/trunk');
+  assert.instanceOf(restoredTrunk, Oak);
+  expect([restoredTrunk.worldX, restoredTrunk.worldY, restoredTrunk.visible]).toEqual([104, 58, false]);
+  mapScene.destroy();
+});

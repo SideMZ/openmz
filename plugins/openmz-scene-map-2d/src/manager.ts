@@ -1,4 +1,4 @@
-import { ResourceManager } from '@openmz/plugin-scene-core';
+import { collectSceneRefs, readSceneData, ResourceManager } from '@openmz/plugin-scene-core';
 import type { Game_SceneCore, Node, SceneNodeData } from '@openmz/plugin-scene-core';
 
 export const defaultScenePathTemplate = 'res://data/scenes/Map%1.json';
@@ -70,6 +70,15 @@ export class Game_MapScenes {
     return !this.#pendingLoads.has(mapId);
   }
 
+  #mountLoaded(mapId: number, data: SceneNodeData): Node {
+    const root = this.#scene.instantiate(data);
+    this.#roots.set(mapId, root);
+    if (this.#activeMapId === mapId) {
+      root.activateTree();
+    }
+    return root;
+  }
+
   activateMap(mapId: number): Promise<Node | undefined> {
     if (this.#activeMapId !== mapId) {
       this.currentRoot()?.deactivateTree();
@@ -96,20 +105,24 @@ export class Game_MapScenes {
     const uri = formatScenePath(this.#scenePathTemplate, mapId);
 
     const task = ResourceManager.loadOptionalJson(uri).then(
-      (data) => {
+      (raw) => {
         if (generation !== this.#generation) {
           return undefined;
         }
-        if (data === undefined) {
+        if (raw === undefined) {
           this.#missingStatic.add(mapId);
           return undefined;
         }
-        const root = this.#scene.instantiate(data);
-        this.#roots.set(mapId, root);
-        if (this.#activeMapId === mapId) {
-          root.activateTree();
+        const data = readSceneData(raw);
+        if (collectSceneRefs(data).length === 0) {
+          return this.#mountLoaded(mapId, data);
         }
-        return root;
+        return this.#scene.preloadSceneRefs(data, uri).then(() => {
+          if (generation !== this.#generation) {
+            return undefined;
+          }
+          return this.#mountLoaded(mapId, data);
+        });
       },
       (error: unknown) => {
         if (generation === this.#generation) {

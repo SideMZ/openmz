@@ -1,6 +1,6 @@
 import { Type } from 'typebox';
 import type { ResourceManager as SceneResourceManager } from './resource/resource-manager';
-import { Game_SceneCore } from './scene/scene';
+import { Game_SceneCore, PackedScene } from './scene/scene';
 
 export type {
   DefinedNodeConstructor,
@@ -27,9 +27,30 @@ export * from './nodes/signal';
 export { ResourceManager } from './resource/resource-manager';
 export { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from './resource/uri';
 export type { NodeExtension, NodeViewBinder, NodeViewBindings, SceneView, SceneViewMap } from './scene/extension';
-export { Game_SceneCore };
-export { material2DSchema, sceneNodeDataSchema } from './scene/schema';
-export type { JsonObject, JsonValue, Material2D, SceneNodeData } from './scene/schema';
+export { Game_SceneCore, PackedScene };
+export type {
+  InstantiateOptions,
+  LoadSceneOptions,
+  MissingOverrideHandler,
+  PackedInstantiateOptions,
+  SerializeOptions,
+} from './scene/scene';
+export {
+  collectSceneRefs,
+  isSceneInstanceData,
+  material2DSchema,
+  readSceneData,
+  sceneNodeDataSchema,
+} from './scene/schema';
+export type {
+  ExpandedSceneNodeData,
+  InlineSceneNodeData,
+  JsonObject,
+  JsonValue,
+  Material2D,
+  SceneInstanceData,
+  SceneNodeData,
+} from './scene/schema';
 export { Type };
 
 declare global {
