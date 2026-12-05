@@ -7,6 +7,7 @@ const sides = [
   { direction: 4, label: '左', x1: 0, y1: 0, x2: 0, y2: 1 },
 ] as const;
 type Direction = (typeof sides)[number]['direction'];
+const blockedColor = '#ff625e';
 
 function terrainBlock(x: number, y: number, direction: Direction): string | undefined {
   const nx = $gameMap.roundXWithDirection(x, direction);
@@ -56,10 +57,43 @@ export function drawBoundaries(
       }
     }
   }
-  graphics.stroke({ color: 0xff_62_5e, width: 2, alpha: 0.85 });
+  graphics.stroke({ color: blockedColor, width: 2, alpha: 0.85 });
 }
 
-function stepDescription(x: number, y: number, direction: Direction): string {
+export function drawPassage(bitmap: Bitmap, x: number, y: number, size: number, blockedSides: number): void {
+  const context = bitmap.context;
+  context.save();
+  context.translate(x + size / 2, y + size / 2);
+  context.scale(size / 56, size / 56);
+  context.fillStyle = '#18232d';
+  context.fillRect(-28, -28, 56, 56);
+  context.fillStyle = '#405361';
+  context.fillRect(-7, -7, 14, 14);
+  context.lineWidth = 2.5;
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  for (let index = 0; index < sides.length; index++) {
+    context.beginPath();
+    if (blockedSides & (1 << index)) {
+      context.strokeStyle = blockedColor;
+      context.moveTo(-6, -20);
+      context.lineTo(6, -20);
+    } else {
+      context.strokeStyle = '#84f4ff';
+      context.moveTo(0, -11);
+      context.lineTo(0, -23);
+      context.moveTo(-4, -19);
+      context.lineTo(0, -23);
+      context.lineTo(4, -19);
+    }
+    context.stroke();
+    context.rotate(Math.PI / 2);
+  }
+  context.restore();
+  bitmap.textureSource.update();
+}
+
+function stepBlock(x: number, y: number, direction: Direction): string | undefined {
   const blocked = terrainBlock(x, y, direction);
   if (blocked) {
     return blocked;
@@ -73,13 +107,26 @@ function stepDescription(x: number, y: number, direction: Direction): string {
   if ($gamePlayer.isCollidedWithVehicles(nx, ny)) {
     return '载具占用';
   }
-  return '可通行';
+  return undefined;
 }
 
-export function inspectCell(x: number, y: number): string {
-  const lines = [`格子 (${x}, ${y})    区域 ${$gameMap.regionId(x, y)}    地形 ${$gameMap.terrainTag(x, y)}`];
-  for (const side of sides) {
-    lines.push(`${side.label}    ${stepDescription(x, y, side.direction)}`);
+export function inspectCell(x: number, y: number) {
+  const regionId = $gameMap.regionId(x, y);
+  const terrainTag = $gameMap.terrainTag(x, y);
+  const blockedDirections = new Map<string, string>();
+  let blockedSides = 0;
+  for (const [index, { direction, label }] of sides.entries()) {
+    const reason = stepBlock(x, y, direction);
+    if (reason) {
+      blockedSides |= 1 << index;
+      const labels = blockedDirections.get(reason);
+      blockedDirections.set(reason, labels ? `${labels}、${label}` : label);
+    }
+  }
+  const lines: Array<string> = [];
+  if (blockedDirections.size) {
+    const blocks = Array.from(blockedDirections, ([reason, labels]) => `${labels} ${reason}`);
+    lines.push(blocks.join(' · '));
   }
   for (const event of $gameMap.eventsXy(x, y)) {
     const page = event._pageIndex < 0 ? '无活动页' : `第 ${event._pageIndex + 1} 页`;
@@ -88,7 +135,7 @@ export function inspectCell(x: number, y: number): string {
       `#${event.eventId()} ${event.event().name} · ${page} · ${priority}${event.isThrough() ? ' · 穿透' : ''}`,
     );
   }
-  return lines.join('\n');
+  return { regionId, terrainTag, details: lines.join('\n'), blockedSides };
 }
 
 export function inspectNode(node: Node2D): string {
@@ -100,6 +147,5 @@ export function inspectNode(node: Node2D): string {
     node.type,
     path.reverse().join('/'),
     `局部 (${node.x}, ${node.y})    世界 (${node.worldX}, ${node.worldY})`,
-    `自身${node.visible ? '可见' : '隐藏'}    继承后${node.worldVisible ? '可见' : '隐藏'}`,
   ].join('\n');
 }
