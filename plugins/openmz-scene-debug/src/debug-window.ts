@@ -9,9 +9,39 @@ const badgePadding = 6;
 
 interface DebugWindowOptions {
   icon?: StatusIcon;
-  badges?: Array<{ text: string; icon?: StatusIcon }>;
+  badges?: Array<{ text: string }>;
   details?: string;
   blockedSides?: number;
+}
+
+export function containsTouch(
+  window: Window_Base | undefined,
+  canvasX = TouchInput.x,
+  canvasY = TouchInput.y,
+): boolean {
+  if (!window?.visible) {
+    return false;
+  }
+  const { x, y } = window.toLocal({ x: canvasX, y: canvasY });
+  return x >= 0 && y >= 0 && x < window.width && y < window.height;
+}
+
+export function wrapDebugText(bitmap: Bitmap, text: string, width: number): Array<string> {
+  const lines: Array<string> = [];
+  for (const paragraph of text.split('\n')) {
+    let line = '';
+    for (const char of paragraph) {
+      while (line && bitmap.measureTextWidth(line + char) > width) {
+        const slash = line.lastIndexOf('/');
+        const end = slash >= 0 && line[slash - 1] !== '/' ? slash + 1 : line.length;
+        lines.push(line.slice(0, end));
+        line = line.slice(end);
+      }
+      line += char;
+    }
+    lines.push(line);
+  }
+  return lines;
 }
 
 export class Window_MapDebug extends Window_Base {
@@ -22,14 +52,6 @@ export class Window_MapDebug extends Window_Base {
   constructor(rect: Rectangle, title: string) {
     super(rect);
     this.#title = title;
-  }
-
-  containsTouch(): boolean {
-    if (!this.visible) {
-      return false;
-    }
-    const { x, y } = this.toLocal({ x: TouchInput.x, y: TouchInput.y });
-    return x >= 0 && y >= 0 && x < this.width && y < this.height;
   }
 
   refresh(summary: string, { icon, badges = [], details = '', blockedSides }: DebugWindowOptions = {}): void {
@@ -44,19 +66,18 @@ export class Window_MapDebug extends Window_Base {
     const diagramSize = blockedSides === undefined ? 0 : Math.min(52, Math.floor(this.innerWidth / 3));
     const summaryWidth = diagramSize ? this.innerWidth - diagramSize - windowMargin : this.innerWidth;
     const summaryIndent = icon ? iconSize + iconGap : 0;
-    const summaryLines = this.#wrapText(summary, summaryWidth - summaryIndent);
-    const detailLines = details ? this.#wrapText(details, this.innerWidth) : [];
+    const summaryLines = wrapDebugText(this.contents, summary, summaryWidth - summaryIndent);
+    const detailLines = details ? wrapDebugText(this.contents, details, this.innerWidth) : [];
     const summaryY = lineHeight + 4;
     let badgeX = 0;
     let badgeY = summaryY + lineHeight * summaryLines.length;
     const badgeLayout = badges.map((badge) => {
-      const indent = badge.icon ? iconSize + iconGap : 0;
-      const width = Math.min(summaryWidth, Math.ceil(this.textWidth(badge.text)) + 2 * badgePadding + indent);
+      const width = Math.min(summaryWidth, Math.ceil(this.textWidth(badge.text)) + 2 * badgePadding);
       if (badgeX > 0 && badgeX + width > summaryWidth) {
         badgeX = 0;
         badgeY += lineHeight + iconGap;
       }
-      const position = { ...badge, x: badgeX, y: badgeY, width, indent };
+      const position = { ...badge, x: badgeX, y: badgeY, width };
       badgeX += width + iconGap;
       return position;
     });
@@ -95,17 +116,7 @@ export class Window_MapDebug extends Window_Base {
     );
     for (const badge of badgeLayout) {
       drawing.fillRect(badge.x, badge.y + 1, badge.width, lineHeight - 2, 'rgba(14, 24, 34, 0.68)');
-      if (badge.icon) {
-        drawStatusIcon(drawing, badge.icon, badge.x + badgePadding, badge.y + iconOffset);
-      }
-      drawing.drawText(
-        badge.text,
-        badge.x + badgePadding + badge.indent,
-        badge.y,
-        badge.width - 2 * badgePadding - badge.indent,
-        lineHeight,
-        'left',
-      );
+      drawing.drawText(badge.text, badge.x + badgePadding, badge.y, badge.width - 2 * badgePadding, lineHeight, 'left');
     }
     detailLines.forEach((line, index) =>
       drawing.drawText(line, 0, headerHeight + index * lineHeight, this.innerWidth, lineHeight, 'left'),
@@ -121,21 +132,5 @@ export class Window_MapDebug extends Window_Base {
   override destroy(options?: PIXI.DestroyOptions): void {
     this.#drawing.destroy();
     super.destroy(options);
-  }
-
-  #wrapText(text: string, width: number): Array<string> {
-    const lines: Array<string> = [];
-    for (const paragraph of text.split('\n')) {
-      let line = '';
-      for (const char of paragraph) {
-        if (line && this.textWidth(line + char) > width) {
-          lines.push(line);
-          line = '';
-        }
-        line += char;
-      }
-      lines.push(line);
-    }
-    return lines;
   }
 }
