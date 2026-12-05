@@ -138,14 +138,36 @@ export function inspectCell(x: number, y: number) {
   return { regionId, terrainTag, details: lines.join('\n'), blockedSides };
 }
 
-export function inspectNode(node: Node2D): string {
-  const path = [];
-  for (let ancestor: Node | undefined = node; ancestor; ancestor = ancestor.parent) {
-    path.push(ancestor.id);
+export function isSpatialNode(node: Node): node is Node2D {
+  const spatialType = $gameScene.registry.get('Node2D');
+  // oxlint-disable-next-line @nkzw/no-instanceof -- Use the optional scene plugin's registered class.
+  return !!spatialType && node instanceof spatialType;
+}
+
+interface NodeField {
+  label: string;
+  value: string;
+  visible?: boolean;
+}
+
+export function inspectNode(node: Node) {
+  const fields: Array<NodeField> = [];
+  if (isSpatialNode(node)) {
+    fields.push(
+      { label: '局部', value: `(${node.x}, ${node.y}) px`, visible: node.visible },
+      { label: '世界', value: `(${node.worldX}, ${node.worldY}) px`, visible: node.worldVisible },
+    );
   }
-  return [
-    node.type,
-    path.reverse().join('/'),
-    `局部 (${node.x}, ${node.y})    世界 (${node.worldX}, ${node.worldY})`,
-  ].join('\n');
+  if (node.parent) {
+    const path = [];
+    for (let ancestor: Node | undefined = node; ancestor; ancestor = ancestor.parent) {
+      path.push(ancestor.id);
+    }
+    fields.push({ label: '路径', value: path.reverse().join('/') });
+  }
+  const source = $gameScene.getInstanceScene(node);
+  if (source) {
+    fields.push({ label: '来源', value: source });
+  }
+  return { name: node.id, metadata: `${node.type} · ${node.children.length} 个子节点`, fields };
 }

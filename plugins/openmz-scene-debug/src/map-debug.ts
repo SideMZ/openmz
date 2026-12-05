@@ -1,8 +1,9 @@
-import type { Node2D } from '@openmz/plugin-scene-core';
+import type { Node } from '@openmz/plugin-scene-core';
 // Load the optional map plugin's Spriteset_Map declarations at type-check time.
 import type {} from '@openmz/plugin-scene-map-2d';
-import { Window_MapDebug, windowMargin } from './debug-window';
-import { inspectCell, inspectNode } from './inspection';
+import { containsTouch, Window_MapDebug, windowMargin } from './debug-window';
+import { inspectCell, isSpatialNode } from './inspection';
+import { Window_NodeInspector } from './node-tree-window';
 import { Sprite_MapDebug } from './sprite-map-debug';
 
 interface MapDebugCell {
@@ -13,10 +14,10 @@ interface MapDebugCell {
 interface MapDebugState {
   sprite: Sprite_MapDebug;
   mapWindow: Window_MapDebug;
-  nodeWindow?: Window_MapDebug;
+  nodeWindow?: Window_NodeInspector;
   hoveredCell?: MapDebugCell;
   pinnedCell?: MapDebugCell;
-  selectedNode?: Node2D;
+  selectedNode?: Node;
   onPointerMove: (event: PointerEvent) => void;
   onPointerLeave: () => void;
 }
@@ -69,6 +70,9 @@ function createMapDebug(scene: Scene_Map, key: string): MapDebugState {
     onPointerMove: (event) => {
       const x = Graphics.pageToCanvasX(event.pageX);
       const y = Graphics.pageToCanvasY(event.pageY);
+      if (containsTouch(debug.nodeWindow, x, y) || containsTouch(debug.mapWindow, x, y)) {
+        return;
+      }
       debug.hoveredCell = Graphics.isInsideCanvas(x, y) ? mapDebugCellAt(scene._spriteset, x, y) : undefined;
     },
     onPointerLeave: () => {
@@ -105,31 +109,51 @@ function updateMapDebug(scene: Scene_Map, debug: MapDebugState): void {
   const valid = $gameMap.isValid(x, y);
   debug.sprite.updateCursor(origin, x, y, valid);
   refreshMapDebugWindow(debug, x, y, valid);
-  updateMapDebugNodeWindow(scene, debug);
   updateMapDebugWindowPlacement(debug);
 }
 
 function updateMapDebugSelection(scene: Scene_Map, debug: MapDebugState): void {
   const spriteset = scene._spriteset;
+  const root = globalThis.$gameMapScenes?.currentRoot();
+  if (root !== debug.nodeWindow?.tree.root) {
+    debug.nodeWindow?.destroy({ children: true });
+    debug.nodeWindow = undefined;
+    debug.selectedNode = undefined;
+    if (root) {
+      const rect = new Rectangle(windowMargin, windowMargin, debug.mapWindow.width, Math.floor(Graphics.boxHeight / 3));
+      debug.nodeWindow = new Window_NodeInspector(rect, root);
+      scene.addWindow(debug.nodeWindow);
+    }
+  }
+  debug.selectedNode = debug.nodeWindow?.tree.clickedNode() ?? debug.selectedNode;
+  let reveal = false;
   if (
     TouchInput.isTriggered() &&
     !scene.isAnyButtonPressed() &&
-    !debug.mapWindow.containsTouch() &&
-    !debug.nodeWindow?.containsTouch()
+    !containsTouch(debug.mapWindow) &&
+    !containsTouch(debug.nodeWindow)
   ) {
     const cell = mapDebugCellAt(spriteset, TouchInput.x, TouchInput.y);
     debug.hoveredCell = cell;
     debug.selectedNode = spriteset.pickSceneNode?.(TouchInput.x, TouchInput.y);
+    reveal = !!debug.selectedNode;
     if (!debug.selectedNode) {
       const alreadyPinned = debug.pinnedCell?.x === cell.x && debug.pinnedCell.y === cell.y;
       debug.pinnedCell = alreadyPinned || !$gameMap.isValid(cell.x, cell.y) ? undefined : cell;
     }
   }
-  const sprite = debug.selectedNode && spriteset.getSceneNodeSprite?.(debug.selectedNode);
-  debug.sprite.setOutlinedSprite(sprite);
-  if (!sprite) {
+  let ancestor = debug.selectedNode;
+  while (ancestor?.parent) {
+    ancestor = ancestor.parent;
+  }
+  if (ancestor !== root) {
     debug.selectedNode = undefined;
   }
+  const selected = debug.selectedNode;
+  debug.nodeWindow?.sync(selected, reveal);
+  debug.sprite.setOutlinedSprite(
+    selected && isSpatialNode(selected) ? spriteset.getSceneNodeSprite?.(selected) : undefined,
+  );
 }
 
 function refreshMapDebugWindow(debug: MapDebugState, x: number, y: number, valid: boolean): void {
@@ -146,33 +170,14 @@ function refreshMapDebugWindow(debug: MapDebugState, x: number, y: number, valid
   });
 }
 
-function updateMapDebugNodeWindow(scene: Scene_Map, debug: MapDebugState): void {
-  const node = debug.selectedNode;
-  if (!node) {
-    debug.nodeWindow?.hide();
-    return;
-  }
-  const window = (debug.nodeWindow ??= createDebugWindow(scene, '节点属性'));
-  window.refresh(inspectNode(node), {
-    badges: [
-      { text: '自身', icon: node.visible ? 'visible' : 'hidden' },
-      { text: '继承', icon: node.worldVisible ? 'visible' : 'hidden' },
-    ],
-  });
-  window.show();
-}
-
-function updateMapDebugWindowPlacement(debug: MapDebugState): void {
-  const mapWindow = debug.mapWindow;
-  const nodeWindow = debug.nodeWindow?.visible ? debug.nodeWindow : undefined;
-  const mapHeight = mapWindow.height;
+function updateMapDebugWindowPlacement({ mapWindow, nodeWindow }: MapDebugState): void {
+  const height = mapWindow.height + (nodeWindow?.height ?? 0);
   const gap = nodeWindow ? windowMargin : 0;
-  const height = mapHeight + (nodeWindow?.height ?? 0);
   const scale = Math.min(1, (Graphics.boxHeight - windowMargin * 2 - gap) / height);
   mapWindow.scale.set(scale);
   if (nodeWindow) {
-    nodeWindow.y = mapWindow.y + mapHeight * scale + gap;
     nodeWindow.scale.set(scale);
+    nodeWindow.y = mapWindow.y + mapWindow.height * scale + gap;
   }
 }
 
