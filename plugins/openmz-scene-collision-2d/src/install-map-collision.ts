@@ -1,5 +1,5 @@
 import type {} from '@openmz/plugin-scene-map-2d';
-import { MapCollisionWorld } from './world.ts';
+import { MapCollisionWorld } from './collision/world.ts';
 
 declare global {
   var $gameMapCollision: MapCollisionWorld;

@@ -1,5 +1,5 @@
-import { createCircleShape, createRectShape } from './shapes.ts';
-import type { CollisionShape } from './shapes.ts';
+import { createCircleShape, createRectShape } from '../collision/shapes.ts';
+import type { CollisionShape } from '../collision/shapes.ts';
 
 export type CharacterHitboxShape = 'circle' | 'rect';
 
@@ -60,11 +60,7 @@ export function direction8ToVector(dir8: number, normalizeDiagonal = true): Vec2
  * Choose a 4-way RMMZ facing direction (`2 | 4 | 6 | 8`) for a pixel movement vector.
  * Preserves the current facing direction when moving diagonally along a compatible axis.
  */
-export function vectorToFacingDirection(
-  dx: number,
-  dy: number,
-  currentDirection: RMMZ.Direction,
-): RMMZ.Direction {
+export function vectorToFacingDirection(dx: number, dy: number, currentDirection: RMMZ.Direction): RMMZ.Direction {
   const absX = Math.abs(dx);
   const absY = Math.abs(dy);
   if (absX === 0 && absY === 0) {

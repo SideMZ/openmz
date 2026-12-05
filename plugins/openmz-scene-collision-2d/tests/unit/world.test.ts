@@ -1,10 +1,10 @@
 import { Node, Node2D } from '@openmz/plugin-scene-core';
 import { describe, expect, it } from 'vitest';
-import { Collider2D } from '../../src/collider-2d.ts';
-import { createCircleShape, createRectShape } from '../../src/shapes.ts';
-import { SpatialHash } from '../../src/spatial-hash.ts';
-import type { TilePassabilityMap } from '../../src/tile-collider.ts';
-import { MapCollisionWorld } from '../../src/world.ts';
+import { Collider2D } from '../../src/collision/collider-2d.ts';
+import { createCircleShape, createRectShape } from '../../src/collision/shapes.ts';
+import { SpatialHash } from '../../src/collision/spatial-hash.ts';
+import type { TilePassabilityMap } from '../../src/collision/tile-collider.ts';
+import { MapCollisionWorld } from '../../src/collision/world.ts';
 
 function createMockTileMap(options: {
   width: number;
