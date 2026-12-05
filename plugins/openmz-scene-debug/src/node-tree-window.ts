@@ -114,7 +114,7 @@ class Window_NodeTree extends Window_Selectable {
   }
 
   override isScrollEnabled(): boolean {
-    return true;
+    return this.parent?.visible === true;
   }
 
   override drawItem(index: number): void {
