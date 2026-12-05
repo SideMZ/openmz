@@ -37,14 +37,18 @@ restored.deactivateTree();
 
 ## 自定义节点和材质数据
 
-用静态 `type` 声明注册名，静态 `exports` 列出要保存的实例属性。子类要扩充字段时保留 `super.exports`。恢复属性会经过普通 setter，与代码赋值遵循同样的规则。
+使用 `defineNode` 与 `Prop` 声明节点类型和可序列化字段的 TypeBox schema。`defineNode` 会自动合并基类 `exports`、按默认值深拷贝初始化实例、在原型上生成带校验和 `propertyChanged` 通知的 getter/setter，并为 TypeScript 自动推导出完整的实例属性类型：
 
 ```js
-class Surface extends OpenMz.SceneCore.Node2D {
-  static type = 'Surface';
-  static exports = [...super.exports, 'material'];
-  material = { textures: {} };
-}
+const { defineNode, Node2D, Prop, material2DSchema } = OpenMz.SceneCore;
+
+class Surface extends defineNode({
+  type: 'Surface',
+  extends: Node2D,
+  exports: {
+    material: Prop.meta(material2DSchema, { default: { textures: {} }, group: 'Rendering' }),
+  },
+}) {}
 
 $gameScene.register(Surface);
 const surface = new Surface('oak');
@@ -56,7 +60,7 @@ surface.material = {
 const data = $gameScene.serialize(surface);
 ```
 
-`OpenMz.SceneCore.sceneNodeDataSchema` 和 `OpenMz.SceneCore.material2DSchema` 是可复用的 TypeBox schema；`SceneNodeData` 与 `Material2D` 从它们推导。`Material2D` 是纯数据协议：`textures` 保存贴图路径，`model` 和 `params` 可省略。不需要注册材质模型即可往返保存；节点类型则必须注册。未声明的 `props` 和无法表示为 JSON 的导出值会报错。
+`Prop` 提供常用字段原语（`int`、`number`、`bool`、`string`、`resource`、`angle`、`color`、`enum`、`nullable`、`array`、`object`）和通用包装器 `Prop.meta(schema, opts)`，底层均返回标准 TypeBox schema，并支持通过 `'x-editor'` 附加编辑器元信息（可用 `getEditorMeta(schema)` 读取，或用 `$gameScene.getNodeSchema(type)` 获取完整节点对象 schema）。`OpenMz.SceneCore.sceneNodeDataSchema` 和 `OpenMz.SceneCore.material2DSchema` 是可复用的 TypeBox schema；`SceneNodeData` 与 `Material2D` 从它们推导。未声明的 `props`、不满足 schema 约束的值以及无法表示为 JSON 的导出值都会报错。
 
 ## 扩展已注册的节点
 

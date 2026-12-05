@@ -1,7 +1,11 @@
+import { Type } from 'typebox';
 import { Check } from 'typebox/value';
-import { assert, describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { defineNode } from '../../src/nodes/define-node';
 import { Node } from '../../src/nodes/node';
 import { Node2D } from '../../src/nodes/node-2d';
+import { getEditorMeta, Prop } from '../../src/nodes/props';
+import type { ExportedProps } from '../../src/nodes/props';
 import { Game_SceneCore } from '../../src/scene/scene';
 import { material2DSchema } from '../../src/scene/schema';
 import type { Material2D } from '../../src/scene/schema';
@@ -29,7 +33,7 @@ describe('offline scene data', () => {
     expect(sign.worldVisible).toBe(false);
     expect(() => {
       sign.y = 0.5;
-    }).toThrow(/integer pixels/);
+    }).toThrow(/integer/);
     expect(() => {
       // @ts-expect-error -- Verify runtime rejection for non-boolean visible values.
       sign.visible = 0;
@@ -69,10 +73,13 @@ describe('offline scene data', () => {
   });
 
   it('round-trips declared fields and unknown material models by value, without any renderer', () => {
-    class Surface extends Node2D {
-      static override readonly type = 'Surface';
-      static override readonly exports = [...super.exports, 'material'];
-      material: Material2D = { textures: {} };
+    class Surface extends defineNode({
+      type: 'Surface',
+      extends: Node2D,
+      exports: {
+        material: Prop.meta(material2DSchema, { default: { textures: {} }, group: 'Rendering' }),
+      },
+    }) {
       temporary = 'runtime only';
     }
     const scene = new Game_SceneCore();
@@ -97,6 +104,7 @@ describe('offline scene data', () => {
     const first = scene.instantiate(data);
     const second = scene.instantiate(data);
     assert.instanceOf(first, Surface);
+    expectTypeOf(first.material).toEqualTypeOf<Material2D>();
     expect(scene.serialize(first)).toEqual(data);
     first.x++;
     first.material.textures.normal = 'res://other.png';
@@ -129,13 +137,13 @@ describe('offline scene data', () => {
       }),
     ).toThrow(/Duplicate sibling node id "dup"/);
     expect(() => scene.instantiate({ ...root, props: { worldX: 1 } })).toThrow(/worldX: not exported/);
-    expect(() => scene.instantiate({ ...root, props: { x: 0.5 } })).toThrow(/integer pixels/);
+    expect(() => scene.instantiate({ ...root, props: { x: 0.5 } })).toThrow(/integer/);
   });
 
   it('does not silently drop or coerce non-JSON exports', () => {
     class Custom extends Node {
       static override readonly type = 'Custom';
-      static override readonly exports = ['value'];
+      static override readonly exports = { value: Type.Any() };
       value: unknown;
     }
     const scene = new Game_SceneCore();
@@ -149,5 +157,63 @@ describe('offline scene data', () => {
     cyclic.push(cyclic);
     node.value = cyclic;
     expect(() => scene.serialize(node)).toThrow(/circular JSON/);
+  });
+
+  it('auto-generates typed accessors, isolated defaults, editor metadata and propertyChanged signals via defineNode', () => {
+    const PropNode = defineNode({
+      type: 'PropNode',
+      extends: Node2D,
+      exports: {
+        tint: Prop.color({ default: '#ffffff', group: 'Visual', title: 'Tint Color' }),
+        blend: Prop.enum(['normal', 'add', 'multiply'], { default: 'normal', group: 'Visual' }),
+        intensity: Prop.number({ min: 0, max: 1, default: 0.5, widget: 'slider', step: 0.05 }),
+        icon: Prop.resource({ default: '', kind: 'texture', accept: ['.png'] }),
+        tags: Prop.array(Prop.string(), { default: ['default'] }),
+      },
+    });
+
+    type PropNodeProps = ExportedProps<typeof PropNode.exports>;
+    expectTypeOf<PropNodeProps['blend']>().toEqualTypeOf<'normal' | 'add' | 'multiply'>();
+    expectTypeOf<PropNodeProps['x']>().toEqualTypeOf<number>();
+
+    const scene = new Game_SceneCore();
+    scene.register(PropNode);
+    const schema = scene.getNodeSchema('PropNode');
+    assert.isDefined(schema);
+    expect(
+      Check(schema, { x: 0, y: 0, visible: true, tint: '#fff', blend: 'add', intensity: 0.8, icon: '', tags: [] }),
+    ).toBe(true);
+    expect(getEditorMeta(PropNode.exports.intensity)).toEqual({ widget: 'slider', step: 0.05 });
+    expect(getEditorMeta(PropNode.exports.icon)).toEqual({
+      widget: 'resource',
+      resource: { kind: 'texture', accept: ['.png'] },
+    });
+
+    const a = new PropNode('a');
+    const b = new PropNode('b');
+    // Defaults are deep-cloned per instance.
+    a.tags.push('hero');
+    expect(b.tags).toEqual(['default']);
+
+    const changed: Array<string> = [];
+    const disconnect = a.propertyChanged.connect((prop) => changed.push(prop));
+    a.x = 10;
+    a.x = 10;
+    a.blend = 'add';
+    a.intensity = 1;
+    disconnect();
+    a.y = 20;
+    expect(changed).toEqual(['x', 'blend', 'intensity']);
+
+    expect(() => {
+      a.intensity = 1.5;
+    }).toThrow(RangeError);
+    expect(() => {
+      // @ts-expect-error -- Verify runtime rejection for invalid enum value.
+      a.blend = 'screen';
+    }).toThrow(TypeError);
+    expect(() => {
+      a.icon = 'not-res.png';
+    }).toThrow(/res:\/\//);
   });
 });

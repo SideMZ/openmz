@@ -1,7 +1,9 @@
 import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { Node } from '../../src/nodes/node';
 import { Node2D } from '../../src/nodes/node-2d';
+import { Prop } from '../../src/nodes/props';
 import { Game_SceneCore } from '../../src/scene/scene';
+import { material2DSchema } from '../../src/scene/schema';
 import type { Material2D } from '../../src/scene/schema';
 import { installLighting } from '../fixtures/lighting';
 import type { LitSpriteView } from '../fixtures/lighting';
@@ -145,7 +147,7 @@ describe('third-party node extensions', () => {
   it('rejects invalid channels, view binders and member conflicts without partial installation', () => {
     class Surface extends Node2D {
       static override readonly type = 'Surface';
-      static override readonly exports = [...super.exports, 'material'];
+      static override readonly exports = { ...super.exports, material: material2DSchema };
       material: Material2D = { textures: {} };
     }
     const scene = new Game_SceneCore();
@@ -256,7 +258,7 @@ describe('third-party node extensions', () => {
     }
     class Tree extends Surface {
       static override readonly type = 'Tree';
-      static override readonly exports = [...super.exports, 'foliage'];
+      static override readonly exports = { ...super.exports, foliage: Prop.string({ default: 'dense' }) };
       foliage = 'dense';
       sway() {}
     }
@@ -287,7 +289,7 @@ describe('third-party node extensions', () => {
 
     class ConflictingExport extends Surface {
       static override readonly type = 'ConflictingExport';
-      static override readonly exports = [...super.exports, 'glow'];
+      static override readonly exports = { ...super.exports, glow: Prop.number({ default: 0 }) };
       glow = 0;
     }
     class ConflictingMethod extends Surface {
@@ -302,11 +304,11 @@ describe('third-party node extensions', () => {
     }
     class ReservedExport extends Node2D {
       static override readonly type = 'ReservedExport';
-      static override readonly exports = [...super.exports, 'id'];
+      static override readonly exports = { ...super.exports, id: Prop.string() };
     }
     class ValidTree extends Surface {
       static override readonly type = 'ValidTree';
-      static override readonly exports = [...super.exports, 'canopy'];
+      static override readonly exports = { ...super.exports, canopy: Prop.int({ default: 2 }) };
       #canopy = 2;
       get canopy(): number {
         return this.#canopy;

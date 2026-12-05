@@ -13,7 +13,7 @@ const jsonObject = dictionary(jsonRef);
 const json = {
   JsonValue: Type.Union([Type.Null(), Type.Boolean(), Type.Number(), Type.String(), Type.Array(jsonRef), jsonObject]),
 };
-const jsonValueSchema = Type.Cyclic(json, 'JsonValue');
+export const jsonValueSchema = Type.Cyclic(json, 'JsonValue');
 export type JsonValue = Static<typeof jsonValueSchema>;
 export type JsonObject = Record<string, JsonValue>;
 
@@ -45,7 +45,7 @@ export const material2DSchema = Type.Cyclic(
 export type Material2D = Static<typeof material2DSchema>;
 
 // JSON Schema assumes data, whereas plugin properties can contain live JS objects or cycles.
-function checkContainers(value: unknown, path: string, ancestors = new Set<object>()): void {
+export function checkContainers(value: unknown, path: string, ancestors = new Set<object>()): void {
   if (!Guard.IsObject(value)) {
     return;
   }

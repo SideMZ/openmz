@@ -1,10 +1,17 @@
+import type { NodeExports } from './props';
 import { createSignal } from './signal';
 
-export interface NodeConstructor {
-  readonly prototype: Node;
+export interface NodeConstructor<T extends Node = Node, Exports extends NodeExports = NodeExports> {
+  readonly prototype: T;
   readonly type: string;
-  readonly exports: ReadonlyArray<string>;
-  new (id: string): Node;
+  readonly exports: Exports;
+  new (id: string): T;
+}
+
+const propertyEmitters = new WeakMap<Node, (property: string) => void>();
+
+export function emitNodePropertyChanged(node: Node, property: string): void {
+  propertyEmitters.get(node)?.(property);
 }
 
 function validateNodeId(id: string): string {
@@ -16,6 +23,11 @@ function validateNodeId(id: string): string {
 
 function createChildEvent() {
   const { connect, emit } = createSignal<[child: Node]>();
+  return { signal: Object.freeze({ connect }), emit };
+}
+
+function createPropertyEvent() {
+  const { connect, emit } = createSignal<[property: string]>();
   return { signal: Object.freeze({ connect }), emit };
 }
 
@@ -52,7 +64,7 @@ function publishChange(change: TreeChange): void {
 
 export class Node {
   static readonly type: string = 'Node';
-  static readonly exports: ReadonlyArray<string> = [];
+  static readonly exports: Readonly<Record<never, never>> = Object.freeze({});
   readonly type: string;
   readonly id: string;
 
@@ -61,6 +73,7 @@ export class Node {
   #childrenView = new Proxy(this.#children, readonlyChildren);
   #added = createChildEvent();
   #removed = createChildEvent();
+  #propertyChanged = createPropertyEvent();
   #activeRoot = false;
   #inTree = false;
   #ready = false;
@@ -68,6 +81,7 @@ export class Node {
   constructor(id: string) {
     this.type = new.target.type;
     this.id = validateNodeId(id);
+    propertyEmitters.set(this, this.#propertyChanged.emit);
   }
 
   get parent(): Node | undefined {
@@ -84,6 +98,10 @@ export class Node {
 
   get childRemoved() {
     return this.#removed.signal;
+  }
+
+  get propertyChanged() {
+    return this.#propertyChanged.signal;
   }
 
   /** Activate this root and its subtree; detaching a child never turns it into an active root. */

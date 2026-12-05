@@ -1,4 +1,4 @@
-import { createSignal, Node2D, ResourceManager } from '@openmz/plugin-scene-core';
+import { defineNode, Node2D, Prop, Type } from '@openmz/plugin-scene-core';
 
 export interface Sprite2DRegion {
   readonly x: number;
@@ -7,176 +7,50 @@ export interface Sprite2DRegion {
   readonly height: number;
 }
 
-interface Appearance {
-  texture: string;
-  atlas: string;
-  opacity: number;
-  scaleX: number;
-  scaleY: number;
-  rotation: number;
-  columns: number;
-  rows: number;
-  frame: number | string;
-  region: Sprite2DRegion | null;
-}
+export const sprite2DRegionSchema = Prop.object(
+  {
+    x: Prop.int({ min: 0 }),
+    y: Prop.int({ min: 0 }),
+    width: Prop.int({ min: 1 }),
+    height: Prop.int({ min: 1 }),
+  },
+  {
+    normalize: (value) => Object.freeze({ x: value.x, y: value.y, width: value.width, height: value.height }),
+  },
+);
 
-function resourceUri(value: string, name: string): string {
-  if (typeof value !== 'string') {
-    throw new TypeError(`Sprite2D.${name} must be a string.`);
-  }
-  if (value !== '') {
-    ResourceManager.resolve(value, '');
-  }
-  return value;
-}
-
-function finite(value: number, name: string): number {
-  if (!Number.isFinite(value)) {
-    throw new TypeError(`Sprite2D.${name} must be finite.`);
-  }
-  return value;
-}
-
-function integer(value: number, name: string, minimum: number): number {
-  if (!Number.isSafeInteger(value) || value < minimum) {
-    throw new RangeError(`Sprite2D.${name} must be an integer of at least ${minimum}.`);
-  }
-  return value;
-}
-
-export class Sprite2D extends Node2D {
-  static override readonly type = 'Sprite2D';
-  static override readonly exports = [
-    ...super.exports,
-    'texture',
-    'atlas',
-    'opacity',
-    'scaleX',
-    'scaleY',
-    'rotation',
-    'columns',
-    'rows',
-    'frame',
-    'region',
-  ];
-
-  readonly #appearance: Appearance = {
-    texture: '',
-    atlas: '',
-    opacity: 255,
-    scaleX: 1,
-    scaleY: 1,
-    rotation: 0,
-    columns: 1,
-    rows: 1,
-    frame: 0,
-    region: null,
-  };
-  readonly #changed = createSignal<[property: keyof Appearance]>();
-  readonly appearanceChanged = Object.freeze({ connect: this.#changed.connect });
-
-  #set<K extends keyof Appearance>(key: K, value: Appearance[K]): void {
-    if (this.#appearance[key] !== value) {
-      this.#appearance[key] = value;
-      this.#changed.emit(key);
-    }
-  }
-
-  get texture(): string {
-    return this.#appearance.texture;
-  }
-
-  set texture(value: string) {
-    this.#set('texture', resourceUri(value, 'texture'));
-  }
-
-  get atlas(): string {
-    return this.#appearance.atlas;
-  }
-
-  set atlas(value: string) {
-    this.#set('atlas', resourceUri(value, 'atlas'));
-  }
-
-  get opacity(): number {
-    return this.#appearance.opacity;
-  }
-
-  set opacity(value: number) {
-    if (!Number.isFinite(value) || value < 0 || value > 255) {
-      throw new RangeError('Sprite2D.opacity must be between 0 and 255.');
-    }
-    this.#set('opacity', value);
-  }
-
-  get scaleX(): number {
-    return this.#appearance.scaleX;
-  }
-
-  set scaleX(value: number) {
-    this.#set('scaleX', finite(value, 'scaleX'));
-  }
-
-  get scaleY(): number {
-    return this.#appearance.scaleY;
-  }
-
-  set scaleY(value: number) {
-    this.#set('scaleY', finite(value, 'scaleY'));
-  }
-
-  get rotation(): number {
-    return this.#appearance.rotation;
-  }
-
-  set rotation(value: number) {
-    this.#set('rotation', finite(value, 'rotation'));
-  }
-
-  get columns(): number {
-    return this.#appearance.columns;
-  }
-
-  set columns(value: number) {
-    this.#set('columns', integer(value, 'columns', 1));
-  }
-
-  get rows(): number {
-    return this.#appearance.rows;
-  }
-
-  set rows(value: number) {
-    this.#set('rows', integer(value, 'rows', 1));
-  }
-
-  get frame(): number | string {
-    return this.#appearance.frame;
-  }
-
-  set frame(value: number | string) {
-    this.#set('frame', typeof value === 'string' ? value : integer(value, 'frame', 0));
-  }
-
+export class Sprite2D extends defineNode({
+  type: 'Sprite2D',
+  extends: Node2D,
+  exports: {
+    texture: Prop.resource({ default: '', group: 'Appearance', kind: 'texture' }),
+    atlas: Prop.resource({ default: '', group: 'Appearance', kind: 'atlas' }),
+    opacity: Prop.number({ min: 0, max: 255, default: 255, group: 'Appearance', widget: 'slider', step: 1 }),
+    scaleX: Prop.number({ default: 1, group: 'Transform', step: 0.1 }),
+    scaleY: Prop.number({ default: 1, group: 'Transform', step: 0.1 }),
+    rotation: Prop.angle({ default: 0, group: 'Transform', unit: 'rad' }),
+    columns: Prop.int({ min: 1, default: 1, group: 'SpriteSheet' }),
+    rows: Prop.int({ min: 1, default: 1, group: 'SpriteSheet' }),
+    frame: Prop.meta(Type.Union([Type.Integer({ minimum: 0 }), Type.String()]), {
+      default: 0,
+      group: 'SpriteSheet',
+      validate(value, propertyName, nodeType) {
+        if (typeof value === 'string') {
+          return;
+        }
+        if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+          throw new RangeError(`${nodeType}.${propertyName} must be a non-negative integer or string.`);
+        }
+      },
+    }),
+    region: Prop.nullable(sprite2DRegionSchema, {
+      default: null,
+      group: 'Appearance',
+      widget: 'rect',
+    }),
+  },
+}) {
   get gridFrameCount(): number {
     return this.columns * this.rows;
-  }
-
-  get region(): Sprite2DRegion | null {
-    return this.#appearance.region;
-  }
-
-  set region(value: Sprite2DRegion | null) {
-    if (value === null) {
-      this.#set('region', null);
-      return;
-    }
-    if (typeof value !== 'object') {
-      throw new TypeError('Sprite2D.region must be a pixel rectangle or null.');
-    }
-    const { x, y, width, height } = value;
-    if (![x, y, width, height].every(Number.isSafeInteger) || x < 0 || y < 0 || width <= 0 || height <= 0) {
-      throw new RangeError('Sprite2D.region requires non-negative integer x/y and positive integer width/height.');
-    }
-    this.#set('region', Object.freeze({ x, y, width, height }));
   }
 }

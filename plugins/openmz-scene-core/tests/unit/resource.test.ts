@@ -67,9 +67,7 @@ describe('res:// resource resolution and ResourceManager', () => {
 
     await expect(ResourceManager.loadJson('res://data/scenes/Map001.json')).resolves.toEqual({ ok: true });
     await expect(ResourceManager.loadOptionalJson('res://data/scenes/Map404.json')).resolves.toBeUndefined();
-    await expect(ResourceManager.loadJson('res://data/scenes/Map404.json')).rejects.toSatisfy(
-      ResourceNotFoundError.is,
-    );
+    await expect(ResourceManager.loadJson('res://data/scenes/Map404.json')).rejects.toSatisfy(ResourceNotFoundError.is);
     await expect(ResourceManager.loadOptionalJson('res://data/scenes/Map500.json')).rejects.toThrow(/HTTP 500/);
     await expect(ResourceManager.loadOptionalJson('res://data/scenes/Broken.json')).rejects.toThrow(SyntaxError);
   });
