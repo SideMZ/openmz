@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 import { Node2D } from '@openmz/plugin-scene-core';
 import { afterEach, expect, it, vi } from 'vitest';
-import { Collider2D } from '../../src/collision/collider-2d.ts';
+import { SolidBody2D, TriggerArea2D } from '../../src/collision/collision-object.ts';
+import { RectShape2D } from '../../src/collision/shape-nodes.ts';
 import { installEventCollisionAndTriggers } from '../../src/movement/event.ts';
 import { installPixelMoveTasks } from '../../src/movement/pixel-move-task.ts';
 import { defaultPixelMovementOptions } from '../../src/movement/options.ts';
@@ -272,13 +273,15 @@ it('replans a click route when a scene collider blocks it mid-walk', () => {
   walk(0, 6);
 
   const root = new Node2D('map');
-  const wall = new Collider2D('wall');
+  const wall = new SolidBody2D('wall');
   wall.x = 168;
   wall.y = 72;
-  wall.width = 24;
-  wall.height = 132;
-  wall.anchorX = 0;
-  wall.anchorY = 0;
+  const wallShape = new RectShape2D('box');
+  wallShape.width = 24;
+  wallShape.height = 132;
+  wallShape.anchorX = 0;
+  wallShape.anchorY = 0;
+  wall.addChild(wallShape);
   root.addChild(wall);
   world.setRoot(root);
 
@@ -322,14 +325,15 @@ it('stops in interaction range of a clicked solid event and activates it', () =>
 it('updates player trigger enter/exit on setPixelPosition, MoveToPixel, and dynamic trigger motion', () => {
   const { player, world, walk } = createParty();
   const root = new Node2D('map');
-  const zone = new Collider2D('zone');
+  const zone = new TriggerArea2D('zone');
   zone.x = 200;
   zone.y = 120;
-  zone.width = 48;
-  zone.height = 48;
-  zone.anchorX = 0;
-  zone.anchorY = 0;
-  zone.isTrigger = true;
+  const zoneShape = new RectShape2D('box');
+  zoneShape.width = 48;
+  zoneShape.height = 48;
+  zoneShape.anchorX = 0;
+  zoneShape.anchorY = 0;
+  zone.addChild(zoneShape);
   root.addChild(zone);
   world.setRoot(root);
 
@@ -356,20 +360,22 @@ it('updates player trigger enter/exit on setPixelPosition, MoveToPixel, and dyna
   expect(entered).toHaveBeenCalledTimes(2);
 });
 
-it('prevents grid-based canPass from tunneling through thin Collider2D walls', () => {
+it('prevents grid-based canPass from tunneling through thin SolidBody2D walls', () => {
   const { player, world } = createParty(false, false);
   player.setThrough(false);
   player.setPosition(2, 2);
 
   const root = new Node2D('map');
-  const thinWall = new Collider2D('thin');
+  const thinWall = new SolidBody2D('thin');
   // Tile 2 center is x=120, tile 3 center is x=168; place a 2px thin wall right at the seam x=144.
   thinWall.x = 143;
   thinWall.y = 96;
-  thinWall.width = 2;
-  thinWall.height = 48;
-  thinWall.anchorX = 0;
-  thinWall.anchorY = 0;
+  const thinShape = new RectShape2D('box');
+  thinShape.width = 2;
+  thinShape.height = 48;
+  thinShape.anchorX = 0;
+  thinShape.anchorY = 0;
+  thinWall.addChild(thinShape);
   root.addChild(thinWall);
   world.setRoot(root);
 

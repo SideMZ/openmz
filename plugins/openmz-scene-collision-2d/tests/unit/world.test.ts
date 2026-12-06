@@ -1,6 +1,13 @@
 import { Node, Node2D } from '@openmz/plugin-scene-core';
 import { describe, expect, it, vi } from 'vitest';
-import { Collider2D } from '../../src/collision/collider-2d.ts';
+import { SolidBody2D, TriggerArea2D } from '../../src/collision/collision-object.ts';
+import {
+  CapsuleShape2D,
+  CircleShape2D,
+  PolygonShape2D,
+  PolylineShape2D,
+  RectShape2D,
+} from '../../src/collision/shape-nodes.ts';
 import { createCircleShape, createRectShape } from '../../src/collision/shapes.ts';
 import { SpatialHash } from '../../src/collision/spatial-hash.ts';
 import { collectTileObstacles } from '../../src/collision/tile-collider.ts';
@@ -30,6 +37,48 @@ function createMockTileMap(options: {
       return !edges.has(`${x},${y},${d}`);
     },
   };
+}
+
+function makeSolidRect(
+  id: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  anchorX = 0,
+  anchorY = 0,
+): SolidBody2D {
+  const body = new SolidBody2D(id);
+  body.x = x;
+  body.y = y;
+  const shape = new RectShape2D('shape');
+  shape.width = width;
+  shape.height = height;
+  shape.anchorX = anchorX;
+  shape.anchorY = anchorY;
+  body.addChild(shape);
+  return body;
+}
+
+function makeTriggerRect(
+  id: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  anchorX = 0,
+  anchorY = 0,
+): TriggerArea2D {
+  const area = new TriggerArea2D(id);
+  area.x = x;
+  area.y = y;
+  const shape = new RectShape2D('shape');
+  shape.width = width;
+  shape.height = height;
+  shape.anchorX = anchorX;
+  shape.anchorY = anchorY;
+  area.addChild(shape);
+  return area;
 }
 
 describe('SpatialHash', () => {
@@ -72,12 +121,8 @@ describe('MapCollisionWorld', () => {
     const prop = new Node2D('crate');
     prop.x = 100;
     prop.y = 100;
-    const collider = new Collider2D('body');
-    collider.width = 40;
-    collider.height = 40;
-    collider.anchorX = 0.5;
-    collider.anchorY = 0.5;
-    prop.addChild(collider);
+    const body = makeSolidRect('body', 0, 0, 40, 40, 0.5, 0.5);
+    prop.addChild(body);
     root.addChild(prop);
 
     const world = new MapCollisionWorld();
@@ -85,12 +130,12 @@ describe('MapCollisionWorld', () => {
     expect(world.activeColliderCount).toBe(1);
 
     const probe = createRectShape(90, 90, 110, 110);
-    expect(world.queryColliders(probe)).toEqual([collider]);
+    expect(world.queryColliders(probe)).toEqual([body]);
 
     // Move parent node -> collider world bounds update incrementally.
     prop.x = 300;
     expect(world.queryColliders(probe)).toEqual([]);
-    expect(world.queryColliders(createRectShape(290, 90, 310, 110))).toEqual([collider]);
+    expect(world.queryColliders(createRectShape(290, 90, 310, 110))).toEqual([body]);
 
     // Hide parent -> removed from spatial index.
     prop.visible = false;
@@ -100,36 +145,23 @@ describe('MapCollisionWorld', () => {
     prop.visible = true;
     expect(world.activeColliderCount).toBe(1);
 
-    // Disable collider -> removed from spatial index.
-    collider.disabled = true;
+    // Disable SolidBody2D -> all child shapes removed from spatial index.
+    body.disabled = true;
     expect(world.activeColliderCount).toBe(0);
 
-    collider.disabled = false;
+    body.disabled = false;
     root.removeChild(prop);
     expect(world.activeColliderCount).toBe(0);
     world.dispose();
   });
 
-  it('filters by layer mask and separates triggers from solid obstacles', () => {
+  it('filters by layer mask and separates TriggerArea2D from SolidBody2D obstacles', () => {
     const root = new Node2D('root');
-    const wall = new Collider2D('wall');
-    wall.x = 50;
-    wall.y = 50;
-    wall.width = 20;
-    wall.height = 20;
-    wall.anchorX = 0.5;
-    wall.anchorY = 0.5;
+    const wall = makeSolidRect('wall', 50, 50, 20, 20, 0.5, 0.5);
     wall.layer = 0b0001;
 
-    const sensor = new Collider2D('sensor');
-    sensor.x = 50;
-    sensor.y = 50;
-    sensor.width = 30;
-    sensor.height = 30;
-    sensor.anchorX = 0.5;
-    sensor.anchorY = 0.5;
+    const sensor = makeTriggerRect('sensor', 50, 50, 30, 30, 0.5, 0.5);
     sensor.layer = 0b0010;
-    sensor.isTrigger = true;
 
     root.addChild(wall);
     root.addChild(sensor);
@@ -146,24 +178,10 @@ describe('MapCollisionWorld', () => {
     world.dispose();
   });
 
-  it('slides diagonally along solid colliders and detects triggers at resting position', () => {
+  it('slides diagonally along SolidBody2D obstacles and detects TriggerArea2D at resting position', () => {
     const root = new Node2D('root');
-    const wall = new Collider2D('wall');
-    wall.x = 100;
-    wall.y = 100;
-    wall.width = 20;
-    wall.height = 100;
-    wall.anchorX = 0;
-    wall.anchorY = 0;
-
-    const trigger = new Collider2D('zone');
-    trigger.x = 60;
-    trigger.y = 130;
-    trigger.width = 40;
-    trigger.height = 40;
-    trigger.anchorX = 0;
-    trigger.anchorY = 0;
-    trigger.isTrigger = true;
+    const wall = makeSolidRect('wall', 100, 100, 20, 100);
+    const trigger = makeTriggerRect('zone', 60, 130, 40, 40);
 
     root.addChild(wall);
     root.addChild(trigger);
@@ -186,16 +204,60 @@ describe('MapCollisionWorld', () => {
     world.dispose();
   });
 
+  it('supports composite SolidBody2D with capsule, convex polygon, and polyline shapes', () => {
+    const root = new Node2D('root');
+    const terrain = new SolidBody2D('terrain');
+
+    const slope = new PolygonShape2D('slope');
+    slope.points = [
+      { x: 100, y: 100 },
+      { x: 160, y: 100 },
+      { x: 160, y: 160 },
+    ];
+    terrain.addChild(slope);
+
+    const fence = new PolylineShape2D('fence');
+    fence.points = [
+      { x: 0, y: 200 },
+      { x: 120, y: 200 },
+    ];
+    fence.thickness = 4;
+    terrain.addChild(fence);
+
+    const table = new CapsuleShape2D('table');
+    table.x = 60;
+    table.y = 80;
+    table.width = 48;
+    table.height = 24;
+    table.anchorX = 0.5;
+    table.anchorY = 0.5;
+    terrain.addChild(table);
+
+    root.addChild(terrain);
+
+    const world = new MapCollisionWorld();
+    world.setRoot(root);
+
+    expect(world.activeColliderCount).toBe(1);
+    expect(world.activeShapeCount).toBe(3);
+
+    // Slide against the polyline fence at y = 200.
+    const actor = createCircleShape(60, 184, 10);
+    const hitFence = world.moveAndSlide(actor, 0, 30);
+    expect(hitFence.hitY).toBe(true);
+    expect(hitFence.hitColliders).toEqual([terrain]);
+    expect(hitFence.shape.kind === 'circle' ? hitFence.shape.cy : 0).toBeCloseTo(188, 3);
+
+    // Disabling the single parent SolidBody2D disables all 3 child shapes at once.
+    terrain.disabled = true;
+    expect(world.activeColliderCount).toBe(0);
+    expect(world.activeShapeCount).toBe(0);
+    world.dispose();
+  });
+
   it('prevents tunneling through thin walls via substepping', () => {
     const root = new Node2D('root');
-    const thinWall = new Collider2D('thin');
-    thinWall.x = 60;
-    thinWall.y = 0;
-    thinWall.width = 4;
-    thinWall.height = 100;
-    thinWall.anchorX = 0;
-    thinWall.anchorY = 0;
-    root.addChild(thinWall);
+    root.addChild(makeSolidRect('thin', 60, 0, 4, 100));
 
     const world = new MapCollisionWorld();
     world.setRoot(root);
@@ -211,14 +273,7 @@ describe('MapCollisionWorld', () => {
 
   it('supports corner nudging when grazed by a doorway edge', () => {
     const root = new Node2D('root');
-    const wall = new Collider2D('doorframe');
-    wall.x = 100;
-    wall.y = 0;
-    wall.width = 20;
-    wall.height = 50;
-    wall.anchorX = 0;
-    wall.anchorY = 0;
-    root.addChild(wall);
+    root.addChild(makeSolidRect('doorframe', 100, 0, 20, 50));
 
     const world = new MapCollisionWorld();
     world.setRoot(root);
@@ -269,10 +324,7 @@ describe('MapCollisionWorld', () => {
 
   it('tracks root switches lazily via rootProvider', () => {
     const mapA = new Node2D('mapA');
-    const boxA = new Collider2D('boxA');
-    boxA.x = 20;
-    boxA.y = 20;
-    mapA.addChild(boxA);
+    mapA.addChild(makeSolidRect('boxA', 20, 20, 32, 24));
 
     const mapB = new Node2D('mapB');
     let currentRoot: Node | undefined = mapA;
@@ -284,15 +336,9 @@ describe('MapCollisionWorld', () => {
     world.dispose();
   });
 
-  it('honors Collider2D.mask against query layer', () => {
+  it('honors CollisionObject2D.mask against query layer', () => {
     const root = new Node2D('root');
-    const playerOnly = new Collider2D('playerOnly');
-    playerOnly.x = 50;
-    playerOnly.y = 50;
-    playerOnly.width = 20;
-    playerOnly.height = 20;
-    playerOnly.anchorX = 0.5;
-    playerOnly.anchorY = 0.5;
+    const playerOnly = makeSolidRect('playerOnly', 50, 50, 20, 20, 0.5, 0.5);
     playerOnly.layer = 0b0001;
     playerOnly.mask = 0b0010;
     root.addChild(playerOnly);
@@ -321,29 +367,15 @@ describe('MapCollisionWorld', () => {
     expect(obstacles).toHaveLength(1);
   });
 
-  it('wraps Collider2D obstacles and triggers across looping map seams', () => {
+  it('wraps SolidBody2D obstacles and TriggerArea2D sensors across looping map seams', () => {
     const tileMap: TilePassabilityMap = {
       ...createMockTileMap({ width: 10, height: 10, tileSize: 48 }),
       isLoopHorizontal: () => true,
       isLoopVertical: () => false,
     };
     const root = new Node2D('root');
-    const wall = new Collider2D('seamWall');
-    wall.x = 4;
-    wall.y = 100;
-    wall.width = 16;
-    wall.height = 48;
-    wall.anchorX = 0;
-    wall.anchorY = 0;
-
-    const zone = new Collider2D('seamZone');
-    zone.x = 0;
-    zone.y = 200;
-    zone.width = 20;
-    zone.height = 48;
-    zone.anchorX = 0;
-    zone.anchorY = 0;
-    zone.isTrigger = true;
+    const wall = makeSolidRect('seamWall', 4, 100, 16, 48);
+    const zone = makeTriggerRect('seamZone', 0, 200, 20, 48);
 
     root.addChild(wall);
     root.addChild(zone);
@@ -365,25 +397,8 @@ describe('MapCollisionWorld', () => {
 
   it('does not clip into an adjacent wall during corner nudge', () => {
     const root = new Node2D('root');
-    const doorframe = new Collider2D('doorframe');
-    doorframe.x = 100;
-    doorframe.y = 0;
-    doorframe.width = 20;
-    doorframe.height = 50;
-    doorframe.anchorX = 0;
-    doorframe.anchorY = 0;
-
-    // A narrow corridor ceiling/floor directly below the player blocks sideways nudging.
-    const floorWall = new Collider2D('floorWall');
-    floorWall.x = 70;
-    floorWall.y = 68;
-    floorWall.width = 25;
-    floorWall.height = 20;
-    floorWall.anchorX = 0;
-    floorWall.anchorY = 0;
-
-    root.addChild(doorframe);
-    root.addChild(floorWall);
+    root.addChild(makeSolidRect('doorframe', 100, 0, 20, 50));
+    root.addChild(makeSolidRect('floorWall', 70, 68, 25, 20));
 
     const world = new MapCollisionWorld();
     world.setRoot(root);
@@ -397,14 +412,7 @@ describe('MapCollisionWorld', () => {
 
   it('detects thin walls and open paths via lightweight canSweep', () => {
     const root = new Node2D('root');
-    const thinWall = new Collider2D('thin');
-    thinWall.x = 60;
-    thinWall.y = 0;
-    thinWall.width = 4;
-    thinWall.height = 100;
-    thinWall.anchorX = 0;
-    thinWall.anchorY = 0;
-    root.addChild(thinWall);
+    root.addChild(makeSolidRect('thin', 60, 0, 4, 100));
 
     const world = new MapCollisionWorld();
     world.setRoot(root);
@@ -415,7 +423,7 @@ describe('MapCollisionWorld', () => {
     world.dispose();
   });
 
-  it('casts rays against colliders, triggers, and blocked tiles returning the closest hit', () => {
+  it('casts rays against SolidBody2D, TriggerArea2D, and blocked tiles returning the closest hit', () => {
     const tileMap = createMockTileMap({
       width: 10,
       height: 5,
@@ -423,22 +431,16 @@ describe('MapCollisionWorld', () => {
       blockedTiles: [[4, 1]],
     });
     const root = new Node2D('root');
-    const trigger = new Collider2D('sensor');
-    trigger.x = 80;
-    trigger.y = 50;
-    trigger.width = 20;
-    trigger.height = 40;
-    trigger.anchorX = 0;
-    trigger.anchorY = 0;
-    trigger.isTrigger = true;
+    const trigger = makeTriggerRect('sensor', 80, 50, 20, 40);
 
-    const pillar = new Collider2D('pillar');
+    const pillar = new SolidBody2D('pillar');
     pillar.x = 140;
     pillar.y = 72;
-    pillar.shape = 'circle';
-    pillar.radius = 12;
-    pillar.anchorX = 0.5;
-    pillar.anchorY = 0.5;
+    const pillarShape = new CircleShape2D('circle');
+    pillarShape.radius = 12;
+    pillarShape.anchorX = 0.5;
+    pillarShape.anchorY = 0.5;
+    pillar.addChild(pillarShape);
 
     root.addChild(trigger);
     root.addChild(pillar);
@@ -450,6 +452,7 @@ describe('MapCollisionWorld', () => {
     // Default ray ignores triggers and hits the closer pillar before the blocked tile at x=192.
     const hitSolid = world.raycast(20, 72, 1, 0, 300);
     expect(hitSolid?.collider).toBe(pillar);
+    expect(hitSolid?.shapeNode).toBe(pillarShape);
     expect(hitSolid?.isTile).toBe(false);
     expect(hitSolid?.distance).toBeCloseTo(108, 4);
 

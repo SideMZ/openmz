@@ -1,6 +1,6 @@
 import { createSignal } from '@openmz/plugin-scene-core';
 import type { Node } from '@openmz/plugin-scene-core';
-import type { Collider2D } from './collider-2d.ts';
+import type { TriggerArea2D } from './collision-object.ts';
 import { computeOverlap, createRectShape, expandAabb, shapeBounds } from './shapes.ts';
 import type { CollisionShape, RectShape } from './shapes.ts';
 
@@ -14,8 +14,8 @@ export interface TriggerEventCandidate<T = unknown> {
 }
 
 export interface TriggerUpdateResult {
-  readonly entered: ReadonlyArray<Collider2D>;
-  readonly exited: ReadonlyArray<Collider2D>;
+  readonly entered: ReadonlyArray<TriggerArea2D>;
+  readonly exited: ReadonlyArray<TriggerArea2D>;
 }
 
 /**
@@ -84,35 +84,36 @@ export function findOverlappingEvents<T>(
 }
 
 /**
- * Tracks per-body overlapping `Collider2D` trigger zones and emits enter/exit signals.
+ * Tracks per-body overlapping `TriggerArea2D` sensors and emits unified enter/exit signals
+ * even when an area is composed of multiple child `*Shape2D` nodes.
  */
 export class TriggerTracker {
-  readonly #active = new Map<TriggerBody, Set<Collider2D>>();
-  readonly #entered = createSignal<[collider: Collider2D, body: TriggerBody]>();
-  readonly #exited = createSignal<[collider: Collider2D, body: TriggerBody]>();
+  readonly #active = new Map<TriggerBody, Set<TriggerArea2D>>();
+  readonly #entered = createSignal<[area: TriggerArea2D, body: TriggerBody]>();
+  readonly #exited = createSignal<[area: TriggerArea2D, body: TriggerBody]>();
 
   readonly entered = Object.freeze({ connect: this.#entered.connect });
   readonly exited = Object.freeze({ connect: this.#exited.connect });
 
-  activeTriggersFor(body: TriggerBody): ReadonlyArray<Collider2D> {
+  activeTriggersFor(body: TriggerBody): ReadonlyArray<TriggerArea2D> {
     const set = this.#active.get(body);
     return set ? [...set] : [];
   }
 
-  update(body: TriggerBody, overlapping: ReadonlyArray<Collider2D>): TriggerUpdateResult {
-    const prev = this.#active.get(body) ?? new Set<Collider2D>();
-    const next = new Set<Collider2D>(overlapping);
-    const entered: Array<Collider2D> = [];
-    const exited: Array<Collider2D> = [];
+  update(body: TriggerBody, overlapping: ReadonlyArray<TriggerArea2D>): TriggerUpdateResult {
+    const prev = this.#active.get(body) ?? new Set<TriggerArea2D>();
+    const next = new Set<TriggerArea2D>(overlapping);
+    const entered: Array<TriggerArea2D> = [];
+    const exited: Array<TriggerArea2D> = [];
 
-    for (const collider of next) {
-      if (!prev.has(collider)) {
-        entered.push(collider);
+    for (const area of next) {
+      if (!prev.has(area)) {
+        entered.push(area);
       }
     }
-    for (const collider of prev) {
-      if (!next.has(collider)) {
-        exited.push(collider);
+    for (const area of prev) {
+      if (!next.has(area)) {
+        exited.push(area);
       }
     }
 
@@ -122,11 +123,11 @@ export class TriggerTracker {
       this.#active.delete(body);
     }
 
-    for (const collider of entered) {
-      this.#entered.emit(collider, body);
+    for (const area of entered) {
+      this.#entered.emit(area, body);
     }
-    for (const collider of exited) {
-      this.#exited.emit(collider, body);
+    for (const area of exited) {
+      this.#exited.emit(area, body);
     }
 
     return { entered, exited };
@@ -138,15 +139,15 @@ export class TriggerTracker {
       return;
     }
     this.#active.delete(body);
-    for (const collider of prev) {
-      this.#exited.emit(collider, body);
+    for (const area of prev) {
+      this.#exited.emit(area, body);
     }
   }
 
-  removeCollider(collider: Collider2D): void {
+  removeArea(area: TriggerArea2D): void {
     const affected: Array<TriggerBody> = [];
     for (const [body, set] of this.#active) {
-      if (set.delete(collider)) {
+      if (set.delete(area)) {
         if (set.size === 0) {
           this.#active.delete(body);
         }
@@ -154,7 +155,7 @@ export class TriggerTracker {
       }
     }
     for (const body of affected) {
-      this.#exited.emit(collider, body);
+      this.#exited.emit(area, body);
     }
   }
 

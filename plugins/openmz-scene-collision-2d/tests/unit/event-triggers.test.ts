@@ -1,6 +1,7 @@
 import { Node2D } from '@openmz/plugin-scene-core';
 import { describe, expect, it, vi } from 'vitest';
-import { Collider2D } from '../../src/collision/collider-2d.ts';
+import { TriggerArea2D } from '../../src/collision/collision-object.ts';
+import { RectShape2D } from '../../src/collision/shape-nodes.ts';
 import { createCircleShape, createRectShape } from '../../src/collision/shapes.ts';
 import {
   buildActionProbeShape,
@@ -13,7 +14,7 @@ import { MapCollisionWorld } from '../../src/collision/world.ts';
 import { extractPageComments, parseHitboxNote, resolveEventHitbox } from '../../src/movement/event-hitbox.ts';
 
 describe('event-hitbox parser', () => {
-  it('parses circle, rect, and none hitbox tags from notes', () => {
+  it('parses circle, rect, capsule, and none hitbox tags from notes', () => {
     const circle = parseHitboxNote('<hitbox:circle radius=18 offsetX=2 offsetY=-4 mask=3>');
     expect(circle).toEqual({
       kind: 'config',
@@ -34,6 +35,15 @@ describe('event-hitbox parser', () => {
       expect(rect.config.shape).toBe('rect');
       expect(rect.config.width).toBe(36);
       expect(rect.config.height).toBe(20);
+    }
+
+    const capsule = parseHitboxNote('<hitbox:capsule width=28 height=14 offsetY=-2>');
+    expect(capsule?.kind).toBe('config');
+    if (capsule?.kind === 'config') {
+      expect(capsule.config.shape).toBe('capsule');
+      expect(capsule.config.width).toBe(28);
+      expect(capsule.config.height).toBe(14);
+      expect(capsule.config.offsetY).toBe(-2);
     }
 
     expect(parseHitboxNote('some note\n<hitbox:none>')).toEqual({ kind: 'none' });
@@ -95,16 +105,27 @@ describe('pixel event triggers', () => {
     expect(findOverlappingEvents(probe, player, candidates, false)).toEqual(['floor']);
   });
 
-  it('tracks trigger zone enter/exit signals on TriggerTracker and MapCollisionWorld', () => {
+  it('tracks composite TriggerArea2D enter/exit signals without duplicate emissions across child shapes', () => {
     const root = new Node2D('map');
-    const zoneA = new Collider2D('zoneA');
+    const zoneA = new TriggerArea2D('zoneA');
     zoneA.x = 100;
     zoneA.y = 100;
-    zoneA.width = 40;
-    zoneA.height = 40;
-    zoneA.anchorX = 0;
-    zoneA.anchorY = 0;
-    zoneA.isTrigger = true;
+
+    const part1 = new RectShape2D('part1');
+    part1.width = 40;
+    part1.height = 40;
+    part1.anchorX = 0;
+    part1.anchorY = 0;
+
+    const part2 = new RectShape2D('part2');
+    part2.x = 40;
+    part2.width = 40;
+    part2.height = 40;
+    part2.anchorX = 0;
+    part2.anchorY = 0;
+
+    zoneA.addChild(part1);
+    zoneA.addChild(part2);
     root.addChild(zoneA);
 
     const world = new MapCollisionWorld();
@@ -117,7 +138,7 @@ describe('pixel event triggers', () => {
 
     const body = { id: 'player' };
 
-    // Step 1: enter zoneA
+    // Step 1: enter part1 of zoneA
     const enterRes = world.updateBodyTriggers(body, createCircleShape(110, 110, 10));
     expect(enterRes.entered).toEqual([zoneA]);
     expect(enterRes.exited).toEqual([]);
@@ -125,14 +146,15 @@ describe('pixel event triggers', () => {
     expect(entered).toHaveBeenCalledWith(zoneA, body);
     expect(world.activeTriggersFor(body)).toEqual([zoneA]);
 
-    // Step 2: stay inside zoneA -> no duplicate enter
-    const stayRes = world.updateBodyTriggers(body, createCircleShape(120, 120, 10));
+    // Step 2: walk from part1 into part2 of the same TriggerArea2D -> no duplicate enter or exit!
+    const stayRes = world.updateBodyTriggers(body, createCircleShape(160, 110, 10));
     expect(stayRes.entered).toEqual([]);
     expect(stayRes.exited).toEqual([]);
     expect(entered).toHaveBeenCalledTimes(1);
+    expect(exited).toHaveBeenCalledTimes(0);
 
-    // Step 3: leave zoneA -> exit signal emitted
-    const exitRes = world.updateBodyTriggers(body, createCircleShape(200, 200, 10));
+    // Step 3: leave both child shapes -> single exit signal emitted
+    const exitRes = world.updateBodyTriggers(body, createCircleShape(250, 110, 10));
     expect(exitRes.entered).toEqual([]);
     expect(exitRes.exited).toEqual([zoneA]);
     expect(exited).toHaveBeenCalledTimes(1);
@@ -147,7 +169,7 @@ describe('pixel event triggers', () => {
     tracker.removeBody(body);
     expect(standaloneExit).toHaveBeenCalledWith(zoneA, body);
 
-    // Disabling or removing an active trigger zone emits triggerExited on sync
+    // Disabling an active TriggerArea2D emits triggerExited on sync
     exited.mockClear();
     world.updateBodyTriggers(body, createCircleShape(110, 110, 10));
     expect(world.activeTriggersFor(body)).toEqual([zoneA]);
@@ -155,15 +177,6 @@ describe('pixel event triggers', () => {
     world.sync();
     expect(exited).toHaveBeenCalledTimes(1);
     expect(exited).toHaveBeenCalledWith(zoneA, body);
-    expect(world.activeTriggersFor(body)).toEqual([]);
-
-    // Toggling isTrigger to false also emits triggerExited
-    zoneA.disabled = false;
-    world.updateBodyTriggers(body, createCircleShape(110, 110, 10));
-    exited.mockClear();
-    zoneA.isTrigger = false;
-    world.sync();
-    expect(exited).toHaveBeenCalledTimes(1);
     expect(world.activeTriggersFor(body)).toEqual([]);
 
     world.dispose();

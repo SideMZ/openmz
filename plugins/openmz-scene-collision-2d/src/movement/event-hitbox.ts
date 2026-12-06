@@ -6,8 +6,8 @@ export type ParsedHitboxResult =
   | { readonly kind: 'config'; readonly config: CharacterHitboxConfig };
 
 const HITBOX_NONE_RE = /<hitbox\s*:\s*none\s*\/?>/i;
-const HITBOX_TAG_RE = /<hitbox(?:\s*:\s*(circle|rect))?([^>]*)>/i;
-const ATTR_RE = /([a-zA-Z]+)\s*=\s*"?(-?\d+(?:\.\d+)?|circle|rect)"?/g;
+const HITBOX_TAG_RE = /<hitbox(?:\s*:\s*(circle|rect|capsule))?([^>]*)>/i;
+const ATTR_RE = /([a-zA-Z]+)\s*=\s*"?(-?\d+(?:\.\d+)?|circle|rect|capsule)"?/g;
 
 function clampPositive(value: number, fallback: number): number {
   return Number.isFinite(value) && value >= 1 ? value : fallback;
@@ -24,6 +24,7 @@ function clampMask(value: number, fallback: number): number {
  * - `<hitbox:none>`
  * - `<hitbox:circle radius=16 offsetX=0 offsetY=-2 mask=1>`
  * - `<hitbox:rect width=32 height=20 offsetX=0 offsetY=0 mask=1>`
+ * - `<hitbox:capsule width=28 height=14 offsetX=0 offsetY=0 mask=1>`
  * - `<hitbox shape="rect" width="32" height="20" />`
  */
 export function parseHitboxNote(
@@ -41,8 +42,9 @@ export function parseHitboxNote(
     return undefined;
   }
 
+  const tagShape = match[1]?.toLowerCase();
   let shape: CharacterHitboxShape =
-    match[1]?.toLowerCase() === 'rect' ? 'rect' : match[1]?.toLowerCase() === 'circle' ? 'circle' : base.shape;
+    tagShape === 'rect' || tagShape === 'circle' || tagShape === 'capsule' ? tagShape : base.shape;
   let radius = base.radius;
   let width = base.width;
   let height = base.height;
@@ -55,7 +57,7 @@ export function parseHitboxNote(
     const key = attrMatch[1].toLowerCase();
     const raw = attrMatch[2].toLowerCase();
     const num = Number(raw);
-    if (key === 'shape' && (raw === 'circle' || raw === 'rect')) {
+    if (key === 'shape' && (raw === 'circle' || raw === 'rect' || raw === 'capsule')) {
       shape = raw;
     } else if (key === 'radius' || key === 'r') {
       radius = clampPositive(num, radius);

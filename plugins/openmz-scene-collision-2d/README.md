@@ -1,6 +1,6 @@
 # OpenMzSceneCollision2D
 
-为 `OpenMzSceneCore` 与 `OpenMzSceneMap2D` 提供二维节点碰撞体、空间哈希索引、玩家 8 方向像素级移动、事件像素级移动/触发器以及测试游戏调试线框。
+为 `OpenMzSceneCore` 与 `OpenMzSceneMap2D` 提供两层二维碰撞节点体系（语义容器 + 几何形状）、空间哈希索引、射线检测、玩家 8 方向像素级移动、事件像素级移动/触发器以及测试游戏调试线框。
 
 在插件管理器中按以下顺序启用：
 
@@ -10,9 +10,28 @@
 4. `OpenMzSceneCollision2D`
 5. `OpenMzSceneDebug`（可选）
 
-## 在场景树中添加 `Collider2D`
+## 两层碰撞节点体系
 
-`Collider2D` 继承自 `Node2D`，可作为子节点挂在任意 `Node2D` 或 `Sprite2D` 下，自动继承相对偏移、世界坐标和 `worldVisible` 级联，并随 `$gameMapScenes` 自动存入 MZ 存档。
+碰撞节点分为**语义容器**与**纯几何形状**两层，均继承自 `Node2D`，自动继承相对偏移、世界坐标和 `worldVisible` 级联，并随 `$gameMapScenes` 自动存入 MZ 存档。
+
+### 语义容器（`SolidBody2D` / `TriggerArea2D`）
+
+- `SolidBody2D`：实体阻挡体，阻挡角色、事件与射线。
+- `TriggerArea2D`：非阻挡触发区，旗下无论挂多少个子形状，都作为同一个区域触发一次 `triggerEntered` / `triggerExited`。
+
+| 属性       | 默认值  | 用途                                           |
+| ---------- | ------- | ---------------------------------------------- |
+| `layer`    | `1`     | 碰撞层级（位掩码）                             |
+| `mask`     | `1`     | 碰撞过滤掩码（位掩码）                         |
+| `disabled` | `false` | 为 `true` 时整组移出碰撞索引，修改会随存档保存 |
+
+### 几何形状（挂在 `SolidBody2D` 或 `TriggerArea2D` 下）
+
+- `RectShape2D`：`width`、`height`、`anchorX`、`anchorY`、`angle`（非 0 时自动按旋转矩形求解）
+- `CircleShape2D`：`radius`、`anchorX`、`anchorY`
+- `CapsuleShape2D`：`width`、`height`、`anchorX`、`anchorY`、`angle`（适合 3/4 视角扁脚底、圆桌、喷泉、倒木与斜栅栏）
+- `PolygonShape2D`：`points`（≥3 顶点凸多边形，相对节点局部原点）、`angle`
+- `PolylineShape2D`：`points`（≥2 顶点折线）、`closed`、`thickness`（适合视差地图墙体、悬崖与河岸轮廓）
 
 ```json
 {
@@ -21,23 +40,13 @@
   "props": { "x": 168, "y": 144, "texture": "res://img/pictures/Oak.png" },
   "children": [
     {
-      "type": "Collider2D",
+      "type": "SolidBody2D",
       "id": "trunk",
-      "props": { "shape": "circle", "radius": 14, "y": -2 }
+      "children": [{ "type": "CapsuleShape2D", "id": "base", "props": { "width": 32, "height": 18, "y": -2 } }]
     }
   ]
 }
 ```
-
-| 属性                 | 默认值     | 用途                                                            |
-| -------------------- | ---------- | --------------------------------------------------------------- |
-| `shape`              | `'rect'`   | 形状：`'rect'` 或 `'circle'`                                    |
-| `width`、`height`    | `32`、`24` | 矩形碰撞体宽高（像素）                                          |
-| `radius`             | `16`       | 圆形碰撞体半径（像素）                                          |
-| `anchorX`、`anchorY` | `0.5`、`1` | 锚点（0–1），默认脚底中央，与 `MapRenderer` 对齐                |
-| `layer`、`mask`      | `1`、`1`   | 碰撞层级与掩码（位掩码）                                        |
-| `disabled`           | `false`    | 为 `true` 时临时移出碰撞索引，修改会随存档保存                  |
-| `isTrigger`          | `false`    | 为 `true` 时不阻挡移动，改为触发 `triggerEntered`/`Exited` 信号 |
 
 ## 事件备注与页面注释碰撞盒
 
@@ -45,6 +54,7 @@
 
 - `<hitbox:circle radius=16 offsetX=0 offsetY=-2 mask=1>`
 - `<hitbox:rect width=36 height=20 offsetX=0 offsetY=0 mask=1>`
+- `<hitbox:capsule width=28 height=14 offsetX=0 offsetY=0 mask=1>`
 - `<hitbox:none>`（取消该事件的实体碰撞盒）
 
 ## 插件命令（事件/角色像素移动）
@@ -59,15 +69,15 @@
 
 ## 脚本 API
 
-- `$gameMapCollision.triggerEntered.connect((collider, body) => { ... })` / `triggerExited`：监听进入或离开 `isTrigger = true` 的 `Collider2D`。
-- `$gameMapCollision.queryColliders(shape, options)` / `moveAndSlide(shape, dx, dy, options)`：直接查询场景碰撞体与图块通行度。
+- `$gameMapCollision.triggerEntered.connect((area, body) => { ... })` / `triggerExited`：监听进入或离开 `TriggerArea2D`。
+- `$gameMapCollision.queryColliders(shape, options)` / `moveAndSlide(shape, dx, dy, options)` / `canSweep(shape, dx, dy, options)` / `raycast(ox, oy, dx, dy, maxDist, options)`：直接查询场景碰撞体、扫掠探测、射线检测与图块通行度。
 - `character.moveByPixelVector(dx, dy)` / `character.moveTowardPixel(x, y)` / `character.startPixelMoveBy(dx, dy)`：在事件脚本中驱动像素移动。
 
 ## 测试游戏碰撞调试
 
 同时启用 `OpenMzSceneDebug` 时，在测试游戏中按 `F6` 打开地图调试面板会自动叠加显示碰撞线框：
 
-- 红色：实体 `Collider2D`
-- 金色：触发区 `Collider2D`（`isTrigger`）
+- 红色：`SolidBody2D` 下的实体形状
+- 金色：`TriggerArea2D` 下的触发区形状
 - 绿色：活动事件碰撞盒
 - 青色 / 浅绿：玩家碰撞盒与前方确定键交互探测框

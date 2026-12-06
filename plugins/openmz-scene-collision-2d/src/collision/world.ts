@@ -1,6 +1,8 @@
 import { SceneTree2D } from '@openmz/plugin-scene-core';
 import type { Node } from '@openmz/plugin-scene-core';
-import { Collider2D } from './collider-2d.ts';
+import { SolidBody2D, TriggerArea2D } from './collision-object.ts';
+import type { CollisionObject2D } from './collision-object.ts';
+import { CollisionShapeNode2D } from './shape-nodes.ts';
 import {
   aabbIntersects,
   computeOverlap,
@@ -37,17 +39,19 @@ function translateAabb(bounds: AABB, dx: number, dy: number): AABB {
   };
 }
 
-const COLLIDER_PROPS = new Set([
-  'shape',
+const COLLISION_PROPS = new Set([
+  'layer',
+  'mask',
+  'disabled',
   'width',
   'height',
   'radius',
   'anchorX',
   'anchorY',
-  'layer',
-  'mask',
-  'disabled',
-  'isTrigger',
+  'angle',
+  'points',
+  'closed',
+  'thickness',
 ]);
 
 export interface CollisionQueryOptions {
@@ -55,7 +59,7 @@ export interface CollisionQueryOptions {
   readonly layer?: number;
   readonly includeTriggers?: boolean;
   readonly includeTiles?: boolean;
-  readonly exclude?: ReadonlySet<Collider2D>;
+  readonly exclude?: ReadonlySet<CollisionObject2D>;
   readonly extraObstacles?: ReadonlyArray<CollisionShape>;
 }
 
@@ -80,7 +84,8 @@ export interface RaycastHit {
   readonly y: number;
   readonly normalX: number;
   readonly normalY: number;
-  readonly collider?: Collider2D;
+  readonly collider?: CollisionObject2D;
+  readonly shapeNode?: CollisionShapeNode2D;
   readonly isTile: boolean;
 }
 
@@ -91,22 +96,29 @@ export interface MoveResult {
   readonly hitX: boolean;
   readonly hitY: boolean;
   readonly collided: boolean;
-  readonly hitColliders: ReadonlyArray<Collider2D>;
+  readonly hitColliders: ReadonlyArray<SolidBody2D>;
   readonly hitTile: boolean;
-  readonly triggers: ReadonlyArray<Collider2D>;
+  readonly triggers: ReadonlyArray<TriggerArea2D>;
 }
 
-interface ColliderEntry {
-  readonly node: Collider2D;
+interface IndexedShapeEntry {
+  owner: CollisionObject2D;
+  readonly shapeNode: CollisionShapeNode2D;
   shape: CollisionShape;
   bounds: AABB;
-  indexed: boolean;
+}
+
+interface ShapeBinding {
+  readonly node: CollisionShapeNode2D;
+  owner?: CollisionObject2D;
+  readonly entries: Array<IndexedShapeEntry>;
 }
 
 interface ResolvedObstacle {
   readonly shape: CollisionShape;
   readonly bounds: AABB;
-  readonly collider?: Collider2D;
+  readonly collider?: CollisionObject2D;
+  readonly shapeNode?: CollisionShapeNode2D;
   readonly isTile: boolean;
 }
 
@@ -118,37 +130,64 @@ export interface MapCollisionWorldOptions {
 }
 
 export class MapCollisionWorld {
-  readonly #spatialHash: SpatialHash<ColliderEntry>;
+  readonly #spatialHash: SpatialHash<IndexedShapeEntry>;
   readonly #triggers = new TriggerTracker();
   readonly #tileCache = new TilePassabilityCache();
-  readonly #tree = new SceneTree2D<ColliderEntry>({
-    properties: COLLIDER_PROPS,
+  readonly #ownerActiveCounts = new Map<CollisionObject2D, number>();
+  readonly #tree = new SceneTree2D<ShapeBinding>({
+    properties: COLLISION_PROPS,
     bind(node) {
-      // oxlint-disable-next-line @nkzw/no-instanceof -- Only Collider2D nodes enter the spatial hash.
-      if (!(node instanceof Collider2D)) {
+      // oxlint-disable-next-line @nkzw/no-instanceof -- Only *Shape2D leaves enter the spatial hash.
+      if (!(node instanceof CollisionShapeNode2D)) {
         return undefined;
       }
-      const shape = node.getWorldShape(0, 0);
-      return { node, shape, bounds: shapeBounds(shape), indexed: false };
+      return { node, entries: [] };
     },
-    update: (entry, { worldX, worldY, worldVisible }) => {
-      if (!worldVisible || entry.node.disabled) {
-        this.#removeCollider(entry);
+    update: (binding, { worldX, worldY, worldVisible }) => {
+      const owner = binding.node.findCollisionOwner();
+      if (!owner || !worldVisible || owner.disabled) {
+        this.#clearBinding(binding);
         return;
       }
-      if (!entry.node.isTrigger) {
-        this.#triggers.removeCollider(entry.node);
+      const nextShapes = binding.node.getWorldShapes(worldX, worldY);
+      if (nextShapes.length === 0) {
+        this.#clearBinding(binding);
+        return;
       }
-      entry.shape = entry.node.getWorldShape(worldX, worldY);
-      entry.bounds = shapeBounds(entry.shape);
-      if (entry.indexed) {
-        this.#spatialHash.update(entry, entry.bounds);
+
+      if (binding.owner && binding.owner !== owner) {
+        this.#clearBinding(binding);
+      }
+      const wasActive = binding.entries.length > 0;
+      binding.owner = owner;
+
+      // Update existing entries in place when segment count matches, or rebuild on count change.
+      if (binding.entries.length === nextShapes.length) {
+        for (let i = 0; i < nextShapes.length; i++) {
+          const entry = binding.entries[i];
+          entry.owner = owner;
+          entry.shape = nextShapes[i];
+          entry.bounds = shapeBounds(entry.shape);
+          this.#spatialHash.update(entry, entry.bounds);
+        }
       } else {
-        this.#spatialHash.insert(entry, entry.bounds);
-        entry.indexed = true;
+        for (const entry of binding.entries) {
+          this.#spatialHash.remove(entry);
+        }
+        binding.entries.length = 0;
+        for (const shape of nextShapes) {
+          const bounds = shapeBounds(shape);
+          const entry: IndexedShapeEntry = { owner, shapeNode: binding.node, shape, bounds };
+          binding.entries.push(entry);
+          this.#spatialHash.insert(entry, bounds);
+        }
+      }
+
+      if (!wasActive) {
+        this.#ownerActiveCounts.set(owner, (this.#ownerActiveCounts.get(owner) ?? 0) + 1);
       }
     },
-    release: (entry) => this.#removeCollider(entry),
+    release: (binding) => this.#clearBinding(binding),
   });
   readonly #rootProvider?: () => Node | undefined;
   readonly #tileMapProvider?: () => TilePassabilityMap | undefined;
@@ -160,22 +199,31 @@ export class MapCollisionWorld {
   #root?: Node;
   #tileMap?: TilePassabilityMap;
   constructor(options: MapCollisionWorldOptions = {}) {
-    this.#spatialHash = new SpatialHash<ColliderEntry>(options.cellSize ?? 96);
+    this.#spatialHash = new SpatialHash<IndexedShapeEntry>(options.cellSize ?? 96);
     this.actionReach = options.actionReach ?? 16;
     this.#rootProvider = options.rootProvider;
     this.#tileMapProvider = options.tileMapProvider;
   }
 
+  /** Number of active `CollisionObject2D` containers (`SolidBody2D` / `TriggerArea2D`) currently indexed. */
   get activeColliderCount(): number {
+    this.sync();
+    return this.#ownerActiveCounts.size;
+  }
+
+  /** Number of active primitive shapes currently indexed in the spatial hash. */
+  get activeShapeCount(): number {
     this.sync();
     return this.#spatialHash.size;
   }
 
-  forEachActiveCollider(visitor: (node: Collider2D, shape: CollisionShape) => void): void {
+  forEachActiveCollider(
+    visitor: (owner: CollisionObject2D, shape: CollisionShape, shapeNode: CollisionShapeNode2D) => void,
+  ): void {
     this.sync();
-    this.#tree.forEach((collider) => {
-      if (collider.indexed) {
-        visitor(collider.node, collider.shape);
+    this.#tree.forEach((binding) => {
+      for (const entry of binding.entries) {
+        visitor(entry.owner, entry.shape, entry.shapeNode);
       }
     });
   }
@@ -211,7 +259,7 @@ export class MapCollisionWorld {
     }
   }
 
-  queryColliders(shape: CollisionShape, options: CollisionQueryOptions = {}): Array<Collider2D> {
+  queryColliders(shape: CollisionShape, options: CollisionQueryOptions = {}): Array<CollisionObject2D> {
     this.sync();
     const mask = options.mask ?? ALL_LAYERS;
     const layer = options.layer ?? ALL_LAYERS;
@@ -219,29 +267,29 @@ export class MapCollisionWorld {
     const exclude = options.exclude;
     const bounds = shapeBounds(shape);
     const offsets = this.#loopOffsets();
-    const seen = offsets.length > 1 ? new Set<Collider2D>() : undefined;
-    const hits: Array<Collider2D> = [];
+    const seen = new Set<CollisionObject2D>();
+    const hits: Array<CollisionObject2D> = [];
 
     for (const { ox, oy } of offsets) {
       const queryBounds = translateAabb(bounds, -ox, -oy);
       const queryShape = translateShape(shape, -ox, -oy);
       this.#spatialHash.forEachInBounds(queryBounds, (entry) => {
-        const { node } = entry;
-        if (exclude?.has(node) || seen?.has(node)) {
+        const { owner } = entry;
+        if (exclude?.has(owner) || seen.has(owner)) {
           return;
         }
-        if (!includeTriggers && node.isTrigger) {
+        if (!includeTriggers && owner.isTrigger) {
           return;
         }
-        if (!node.matches(mask, layer)) {
+        if (!owner.matches(mask, layer)) {
           return;
         }
         if (!aabbIntersects(queryBounds, entry.bounds)) {
           return;
         }
         if (computeOverlap(queryShape, entry.shape)) {
-          seen?.add(node);
-          hits.push(node);
+          seen.add(owner);
+          hits.push(owner);
         }
       });
     }
@@ -251,30 +299,34 @@ export class MapCollisionWorld {
   queryTriggers(
     shape: CollisionShape,
     options: Omit<CollisionQueryOptions, 'includeTriggers'> = {},
-  ): Array<Collider2D> {
+  ): Array<TriggerArea2D> {
     this.sync();
     const mask = options.mask ?? ALL_LAYERS;
     const layer = options.layer ?? ALL_LAYERS;
     const exclude = options.exclude;
     const bounds = shapeBounds(shape);
     const offsets = this.#loopOffsets();
-    const seen = offsets.length > 1 ? new Set<Collider2D>() : undefined;
-    const hits: Array<Collider2D> = [];
+    const seen = new Set<TriggerArea2D>();
+    const hits: Array<TriggerArea2D> = [];
 
     for (const { ox, oy } of offsets) {
       const queryBounds = translateAabb(bounds, -ox, -oy);
       const queryShape = translateShape(shape, -ox, -oy);
       this.#spatialHash.forEachInBounds(queryBounds, (entry) => {
-        const { node } = entry;
-        if (!node.isTrigger || exclude?.has(node) || seen?.has(node) || !node.matches(mask, layer)) {
+        const { owner } = entry;
+        // oxlint-disable-next-line @nkzw/no-instanceof -- Narrow trigger container to TriggerArea2D.
+        if (!(owner instanceof TriggerArea2D)) {
+          return;
+        }
+        if (exclude?.has(owner) || seen.has(owner) || !owner.matches(mask, layer)) {
           return;
         }
         if (!aabbIntersects(queryBounds, entry.bounds)) {
           return;
         }
         if (computeOverlap(queryShape, entry.shape)) {
-          seen?.add(node);
-          hits.push(node);
+          seen.add(owner);
+          hits.push(owner);
         }
       });
     }
@@ -290,7 +342,7 @@ export class MapCollisionWorld {
     return this.#triggers.update(body, overlapping);
   }
 
-  activeTriggersFor(body: TriggerBody): ReadonlyArray<Collider2D> {
+  activeTriggersFor(body: TriggerBody): ReadonlyArray<TriggerArea2D> {
     return this.#triggers.activeTriggersFor(body);
   }
 
@@ -340,7 +392,7 @@ export class MapCollisionWorld {
 
   /**
    * Cast a ray from `(originX, originY)` along `(dirX, dirY)` up to `maxDistance` pixels.
-   * Returns the nearest hit (solid collider, tile obstacle, extra obstacle, or trigger if `includeTriggers` is true).
+   * Returns the nearest hit (solid body, tile obstacle, extra obstacle, or trigger area if `includeTriggers` is true).
    */
   raycast(
     originX: number,
@@ -389,6 +441,7 @@ export class MapCollisionWorld {
           normalX: hit.normalX,
           normalY: hit.normalY,
           collider: obstacle.collider,
+          shapeNode: obstacle.shapeNode,
           isTile: obstacle.isTile,
         };
       }
@@ -403,7 +456,7 @@ export class MapCollisionWorld {
     const solverIterations = Math.max(1, options.solverIterations ?? DEFAULT_SOLVER_ITERATIONS);
     const cornerNudge = Math.max(0, options.cornerNudge ?? 0);
 
-    const hitColliderSet = new Set<Collider2D>();
+    const hitColliderSet = new Set<SolidBody2D>();
     let hitTile = false;
     let hitX = false;
     let hitY = false;
@@ -526,7 +579,7 @@ export class MapCollisionWorld {
     initial: CollisionShape,
     obstacles: ReadonlyArray<ResolvedObstacle>,
     iterations: number,
-    hitColliders: Set<Collider2D>,
+    hitColliders: Set<SolidBody2D>,
   ) {
     let current = initial;
     let pushX = 0;
@@ -546,7 +599,8 @@ export class MapCollisionWorld {
         if (!overlap) {
           continue;
         }
-        if (obstacle.collider) {
+        // oxlint-disable-next-line @nkzw/no-instanceof -- Record hit SolidBody2D owners.
+        if (obstacle.collider instanceof SolidBody2D) {
           hitColliders.add(obstacle.collider);
         }
         if (obstacle.isTile) {
@@ -648,14 +702,15 @@ export class MapCollisionWorld {
     for (const { ox, oy } of this.#loopOffsets()) {
       const queryBounds = translateAabb(searchBounds, -ox, -oy);
       this.#spatialHash.forEachInBounds(queryBounds, (entry) => {
-        const { node } = entry;
-        if ((!includeTriggers && node.isTrigger) || exclude?.has(node) || !node.matches(mask, layer)) {
+        const { owner } = entry;
+        if ((!includeTriggers && owner.isTrigger) || exclude?.has(owner) || !owner.matches(mask, layer)) {
           return;
         }
         obstacles.push({
           shape: translateShape(entry.shape, ox, oy),
           bounds: translateAabb(entry.bounds, ox, oy),
-          collider: node,
+          collider: owner,
+          shapeNode: entry.shapeNode,
           isTile: false,
         });
       });
@@ -689,16 +744,32 @@ export class MapCollisionWorld {
     return obstacles;
   }
 
-  #removeCollider(entry: ColliderEntry): void {
-    if (entry.indexed) {
+  #clearBinding(binding: ShapeBinding): void {
+    const hadEntries = binding.entries.length > 0;
+    for (const entry of binding.entries) {
       this.#spatialHash.remove(entry);
-      entry.indexed = false;
     }
-    this.#triggers.removeCollider(entry.node);
+    binding.entries.length = 0;
+
+    const owner = binding.owner;
+    binding.owner = undefined;
+    if (hadEntries && owner) {
+      const nextCount = (this.#ownerActiveCounts.get(owner) ?? 1) - 1;
+      if (nextCount <= 0) {
+        this.#ownerActiveCounts.delete(owner);
+        // oxlint-disable-next-line @nkzw/no-instanceof -- Emit triggerExited when all shapes of a TriggerArea2D deactivate.
+        if (owner instanceof TriggerArea2D) {
+          this.#triggers.removeArea(owner);
+        }
+      } else {
+        this.#ownerActiveCounts.set(owner, nextCount);
+      }
+    }
   }
 
   #unmount(): void {
     this.#triggers.clear();
     this.#tree.clear();
+    this.#ownerActiveCounts.clear();
   }
 }

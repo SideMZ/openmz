@@ -1,11 +1,23 @@
-export { Collider2D } from './collision/collider-2d.ts';
-export type { ColliderShapeKind } from './collision/collider-2d.ts';
+export { CollisionObject2D, SolidBody2D, TriggerArea2D } from './collision/collision-object.ts';
+export {
+  CapsuleShape2D,
+  CircleShape2D,
+  CollisionShapeNode2D,
+  PolygonShape2D,
+  PolylineShape2D,
+  RectShape2D,
+} from './collision/shape-nodes.ts';
 export {
   aabbIntersects,
   computeOverlap,
+  createCapsuleFromBox,
+  createCapsuleShape,
   createCircleShape,
+  createPolygonShape,
   createRectShape,
+  createRotatedRectPolygon,
   expandAabb,
+  isConvexPolygon,
   raycastShape,
   shapeBounds,
   translateShape,
@@ -13,9 +25,12 @@ export {
 } from './collision/shapes.ts';
 export type {
   AABB,
+  CapsuleShape,
   CircleShape,
   CollisionShape,
   OverlapResult,
+  Point2D,
+  PolygonShape,
   RectShape,
   ShapeRaycastHit,
 } from './collision/shapes.ts';

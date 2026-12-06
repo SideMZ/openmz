@@ -1,5 +1,12 @@
 import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
-import { Collider2D } from './collision/collider-2d.ts';
+import { SolidBody2D, TriggerArea2D } from './collision/collision-object.ts';
+import {
+  CapsuleShape2D,
+  CircleShape2D,
+  PolygonShape2D,
+  PolylineShape2D,
+  RectShape2D,
+} from './collision/shape-nodes.ts';
 import { registerCollisionPluginCommands } from './commands.ts';
 import { installSceneCollision2D } from './hooks.ts';
 import { defaultCharacterHitbox } from './movement/character-hitbox.ts';
@@ -54,6 +61,7 @@ const {
     [
       { value: 'circle', option: { default: 'Circle', zh: '圆形' } },
       { value: 'rect', option: { default: 'Rectangle', zh: '矩形' } },
+      { value: 'capsule', option: { default: 'Capsule', zh: '胶囊体' } },
     ],
     {
       default: 'circle',
@@ -70,14 +78,20 @@ const {
   playerHitboxWidth: MZAnnotationType.Number({
     default: defaultCharacterHitbox.width,
     min: 4,
-    text: { default: 'Player rect width (px)', zh: '玩家矩形碰撞宽度（像素）' },
-    desc: { default: 'Width in pixels when using a rectangle hitbox.', zh: '使用矩形碰撞盒时的像素宽度。' },
+    text: { default: 'Player rect/capsule width (px)', zh: '玩家矩形/胶囊体宽度（像素）' },
+    desc: {
+      default: 'Width in pixels when using a rectangle or capsule hitbox.',
+      zh: '使用矩形或胶囊体碰撞盒时的像素宽度。',
+    },
   }),
   playerHitboxHeight: MZAnnotationType.Number({
     default: defaultCharacterHitbox.height,
     min: 4,
-    text: { default: 'Player rect height (px)', zh: '玩家矩形碰撞高度（像素）' },
-    desc: { default: 'Height in pixels when using a rectangle hitbox.', zh: '使用矩形碰撞盒时的像素高度。' },
+    text: { default: 'Player rect/capsule height (px)', zh: '玩家矩形/胶囊体高度（像素）' },
+    desc: {
+      default: 'Height in pixels when using a rectangle or capsule hitbox.',
+      zh: '使用矩形或胶囊体碰撞盒时的像素高度。',
+    },
   }),
   cornerNudge: MZAnnotationType.Number({
     default: 6,
@@ -118,7 +132,8 @@ const {
   }),
 });
 
-const shapeKind: CharacterHitboxShape = playerHitboxShape === 'rect' ? 'rect' : 'circle';
+const shapeKind: CharacterHitboxShape =
+  playerHitboxShape === 'rect' || playerHitboxShape === 'capsule' ? playerHitboxShape : 'circle';
 const playerHitbox: CharacterHitboxConfig = Object.freeze({
   ...defaultCharacterHitbox,
   shape: shapeKind,
@@ -135,7 +150,13 @@ const movementOptions: PixelMovementOptions = {
   normalizeDiagonal,
 };
 
-$gameScene.register(Collider2D);
+$gameScene.register(SolidBody2D);
+$gameScene.register(TriggerArea2D);
+$gameScene.register(RectShape2D);
+$gameScene.register(CircleShape2D);
+$gameScene.register(CapsuleShape2D);
+$gameScene.register(PolygonShape2D);
+$gameScene.register(PolylineShape2D);
 installSceneCollision2D(spatialCellSize, actionReach);
 installPlayerPixelMovement(movementOptions);
 installEventCollisionAndTriggers(movementOptions, actionReach, touchExpand);

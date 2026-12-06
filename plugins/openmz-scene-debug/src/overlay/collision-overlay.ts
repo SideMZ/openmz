@@ -1,4 +1,4 @@
-import type { CollisionShape } from '@openmz/plugin-scene-collision-2d';
+import type { AABB, CollisionShape } from '@openmz/plugin-scene-collision-2d';
 import type { ReadonlyMapCamera2D } from '@openmz/plugin-scene-map-2d';
 
 interface OverlayStyle {
@@ -13,11 +13,49 @@ const EVENT_STYLE: OverlayStyle = { stroke: 0x6b_e6_75, fill: 'rgba(107, 230, 11
 const PLAYER_STYLE: OverlayStyle = { stroke: 0x56_e5_ff, fill: 'rgba(86, 229, 255, 0.2)', width: 2 };
 const ACTION_PROBE_STYLE: OverlayStyle = { stroke: 0xa6_ff_78, fill: 'rgba(166, 255, 120, 0.08)', width: 1 };
 
+function boundsOf(shape: CollisionShape): AABB {
+  if (shape.kind === 'rect') {
+    return { minX: shape.minX, minY: shape.minY, maxX: shape.maxX, maxY: shape.maxY };
+  }
+  if (shape.kind === 'circle') {
+    return {
+      minX: shape.cx - shape.radius,
+      minY: shape.cy - shape.radius,
+      maxX: shape.cx + shape.radius,
+      maxY: shape.cy + shape.radius,
+    };
+  }
+  if (shape.kind === 'capsule') {
+    return {
+      minX: Math.min(shape.ax, shape.bx) - shape.radius,
+      minY: Math.min(shape.ay, shape.by) - shape.radius,
+      maxX: Math.max(shape.ax, shape.bx) + shape.radius,
+      maxY: Math.max(shape.ay, shape.by) + shape.radius,
+    };
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const v of shape.vertices) {
+    if (v.x < minX) {
+      minX = v.x;
+    }
+    if (v.y < minY) {
+      minY = v.y;
+    }
+    if (v.x > maxX) {
+      maxX = v.x;
+    }
+    if (v.y > maxY) {
+      maxY = v.y;
+    }
+  }
+  return { minX, minY, maxX, maxY };
+}
+
 function actionProbe(actorShape: CollisionShape, direction: RMMZ.Direction, reachPx: number): CollisionShape {
-  const minX = actorShape.kind === 'rect' ? actorShape.minX : actorShape.cx - actorShape.radius;
-  const minY = actorShape.kind === 'rect' ? actorShape.minY : actorShape.cy - actorShape.radius;
-  const maxX = actorShape.kind === 'rect' ? actorShape.maxX : actorShape.cx + actorShape.radius;
-  const maxY = actorShape.kind === 'rect' ? actorShape.maxY : actorShape.cy + actorShape.radius;
+  const { minX, minY, maxX, maxY } = boundsOf(actorShape);
   const reach = Math.max(1, reachPx);
 
   if (direction === 8) {
@@ -34,9 +72,7 @@ function actionProbe(actorShape: CollisionShape, direction: RMMZ.Direction, reac
 
 interface ShapeView {
   readonly graphics: PIXI.Graphics;
-  kind: CollisionShape['kind'];
-  width: number;
-  height: number;
+  key: string;
   style: OverlayStyle;
 }
 
@@ -54,8 +90,8 @@ export class CollisionOverlay {
     }
 
     this.#shapeCount = 0;
-    world.forEachActiveCollider((node, shape) => {
-      this.#drawShape(shape, camera, node.isTrigger ? TRIGGER_STYLE : SOLID_STYLE);
+    world.forEachActiveCollider((owner, shape) => {
+      this.#drawShape(shape, camera, owner.isTrigger ? TRIGGER_STYLE : SOLID_STYLE);
     });
 
     for (const event of $gameMap.events()) {
@@ -81,38 +117,89 @@ export class CollisionOverlay {
 
   #drawShape(shape: CollisionShape, camera: ReadonlyMapCamera2D, style: OverlayStyle): void {
     if (shape.kind === 'circle') {
+      const key = `c:${shape.radius}`;
       camera.forEachProjectedCircle(shape.cx, shape.cy, shape.radius, (sx, sy) => {
-        this.#drawGraphic('circle', sx, sy, shape.radius, shape.radius, style);
+        this.#drawGraphic(key, sx, sy, style, (g) => {
+          g.circle(0, 0, shape.radius);
+        });
       });
       return;
     }
-    const width = shape.maxX - shape.minX;
-    const height = shape.maxY - shape.minY;
-    camera.forEachProjectedBounds(shape.minX, shape.minY, shape, (sx, sy) => {
-      this.#drawGraphic('rect', sx, sy, width, height, style);
+
+    if (shape.kind === 'rect') {
+      const width = shape.maxX - shape.minX;
+      const height = shape.maxY - shape.minY;
+      const key = `r:${width},${height}`;
+      camera.forEachProjectedBounds(shape.minX, shape.minY, shape, (sx, sy) => {
+        this.#drawGraphic(key, sx, sy, style, (g) => {
+          g.rect(0, 0, width, height);
+        });
+      });
+      return;
+    }
+
+    if (shape.kind === 'capsule') {
+      const bounds = boundsOf(shape);
+      const ax = shape.ax - bounds.minX;
+      const ay = shape.ay - bounds.minY;
+      const bx = shape.bx - bounds.minX;
+      const by = shape.by - bounds.minY;
+      const r = shape.radius;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len = Math.hypot(dx, dy);
+      const key = `k:${ax.toFixed(1)},${ay.toFixed(1)},${bx.toFixed(1)},${by.toFixed(1)},${r.toFixed(1)}`;
+      camera.forEachProjectedBounds(bounds.minX, bounds.minY, bounds, (sx, sy) => {
+        this.#drawGraphic(key, sx, sy, style, (g) => {
+          if (len <= 1e-6) {
+            g.circle(ax, ay, Math.max(0.5, r));
+          } else if (r <= 0.5) {
+            g.moveTo(ax, ay).lineTo(bx, by);
+          } else {
+            const angle = Math.atan2(dy, dx);
+            const nx = (-dy / len) * r;
+            const ny = (dx / len) * r;
+            g.moveTo(ax + nx, ay + ny)
+              .lineTo(bx + nx, by + ny)
+              .arc(bx, by, r, angle + Math.PI * 0.5, angle - Math.PI * 0.5, true)
+              .lineTo(ax - nx, ay - ny)
+              .arc(ax, ay, r, angle - Math.PI * 0.5, angle + Math.PI * 0.5, true)
+              .closePath();
+          }
+        });
+      });
+      return;
+    }
+
+    // Convex polygon
+    const bounds = boundsOf(shape);
+    const localPts: Array<number> = [];
+    for (const v of shape.vertices) {
+      localPts.push(v.x - bounds.minX, v.y - bounds.minY);
+    }
+    const key = `p:${localPts.map((n) => n.toFixed(1)).join(',')}`;
+    camera.forEachProjectedBounds(bounds.minX, bounds.minY, bounds, (sx, sy) => {
+      this.#drawGraphic(key, sx, sy, style, (g) => {
+        g.poly(localPts, true);
+      });
     });
   }
 
   #drawGraphic(
-    kind: CollisionShape['kind'],
+    key: string,
     screenX: number,
     screenY: number,
-    width: number,
-    height: number,
     style: OverlayStyle,
+    drawPath: (graphics: PIXI.Graphics) => void,
   ): void {
     const index = this.#shapeCount++;
     const current = this.#shapes[index];
     const graphics = current?.graphics ?? this.container.addChild(new PIXI.Graphics());
-    if (current?.kind !== kind || current.width !== width || current.height !== height || current.style !== style) {
+    if (current?.key !== key || current.style !== style) {
       graphics.clear();
-      if (kind === 'circle') {
-        graphics.circle(0, 0, width);
-      } else {
-        graphics.rect(0, 0, width, height);
-      }
+      drawPath(graphics);
       graphics.fill(style.fill).stroke({ color: style.stroke, width: style.width, alpha: 0.9 });
-      this.#shapes[index] = { graphics, kind, width, height, style };
+      this.#shapes[index] = { graphics, key, style };
     }
     graphics.position.set(screenX, screenY);
   }

@@ -1,7 +1,7 @@
-import { createCircleShape, createRectShape } from '../collision/shapes.ts';
+import { createCapsuleFromBox, createCircleShape, createRectShape } from '../collision/shapes.ts';
 import type { CollisionShape } from '../collision/shapes.ts';
 
-export type CharacterHitboxShape = 'circle' | 'rect';
+export type CharacterHitboxShape = 'circle' | 'rect' | 'capsule';
 
 export interface CharacterHitboxConfig {
   readonly shape: CharacterHitboxShape;
@@ -119,6 +119,9 @@ export function getCharacterCollisionShape(
 
   if (config.shape === 'circle') {
     return createCircleShape(fx, fy - config.radius, config.radius);
+  }
+  if (config.shape === 'capsule') {
+    return createCapsuleFromBox(fx, fy - config.height * 0.5, config.width, config.height, 0);
   }
   const halfW = config.width * 0.5;
   return createRectShape(fx - halfW, fy - config.height, fx + halfW, fy);

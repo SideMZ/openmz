@@ -1,23 +1,27 @@
 import { Game_SceneCore, Node2D } from '@openmz/plugin-scene-core';
 import type { Node } from '@openmz/plugin-scene-core';
 import { describe, expect, it, vi } from 'vitest';
-import { Collider2D } from '../../src/collision/collider-2d.ts';
+import { SolidBody2D, TriggerArea2D } from '../../src/collision/collision-object.ts';
+import { RectShape2D } from '../../src/collision/shape-nodes.ts';
 import { createCircleShape } from '../../src/collision/shapes.ts';
 import { MapCollisionWorld } from '../../src/collision/world.ts';
 
 describe('collision lifecycle and save/load persistence', () => {
-  it('preserves runtime Collider2D mutations across JSON serialize/instantiate round-trips', () => {
+  it('preserves runtime SolidBody2D mutations across JSON serialize/instantiate round-trips', () => {
     const scene = new Game_SceneCore();
-    scene.register(Collider2D);
+    scene.register(SolidBody2D);
+    scene.register(RectShape2D);
 
     const root = new Node2D('map001');
     const door = new Node2D('door');
     door.x = 120;
     door.y = 100;
-    const doorBox = new Collider2D('blocker');
+    const doorBody = new SolidBody2D('blocker');
+    const doorBox = new RectShape2D('box');
     doorBox.width = 48;
     doorBox.height = 24;
-    door.addChild(doorBox);
+    doorBody.addChild(doorBox);
+    door.addChild(doorBody);
     root.addChild(door);
 
     const world = new MapCollisionWorld();
@@ -26,8 +30,8 @@ describe('collision lifecycle and save/load persistence', () => {
     const player = createCircleShape(120, 90, 10);
     expect(world.testOverlap(player)).toBe(true);
 
-    // Open the door at runtime by disabling its collider, then serialize like a save file.
-    doorBox.disabled = true;
+    // Open the door at runtime by disabling its SolidBody2D, then serialize like a save file.
+    doorBody.disabled = true;
     expect(world.testOverlap(player)).toBe(false);
 
     const savedJson = JSON.stringify(scene.serialize(root));
@@ -39,12 +43,12 @@ describe('collision lifecycle and save/load persistence', () => {
     expect(loadedWorld.testOverlap(player)).toBe(false);
 
     // Re-enabling after load restores the exact world-space blocking shape.
-    const restoredBox = restoredRoot.getNode('door/blocker');
-    // oxlint-disable-next-line @nkzw/no-instanceof -- Narrow restored collider node.
-    expect(restoredBox instanceof Collider2D).toBe(true);
-    // oxlint-disable-next-line @nkzw/no-instanceof -- Narrow restored collider node.
-    if (restoredBox instanceof Collider2D) {
-      restoredBox.disabled = false;
+    const restoredBody = restoredRoot.getNode('door/blocker');
+    // oxlint-disable-next-line @nkzw/no-instanceof -- Narrow restored node to SolidBody2D.
+    expect(restoredBody instanceof SolidBody2D).toBe(true);
+    // oxlint-disable-next-line @nkzw/no-instanceof -- Narrow restored node to SolidBody2D.
+    if (restoredBody instanceof SolidBody2D) {
+      restoredBody.disabled = false;
     }
     expect(loadedWorld.activeColliderCount).toBe(1);
     expect(loadedWorld.testOverlap(player)).toBe(true);
@@ -55,14 +59,15 @@ describe('collision lifecycle and save/load persistence', () => {
 
   it('clears trigger state on map switch and re-emits enter when returning to the map', () => {
     const map1 = new Node2D('map1');
-    const zone1 = new Collider2D('zone1');
+    const zone1 = new TriggerArea2D('zone1');
     zone1.x = 100;
     zone1.y = 100;
-    zone1.width = 40;
-    zone1.height = 40;
-    zone1.anchorX = 0.5;
-    zone1.anchorY = 0.5;
-    zone1.isTrigger = true;
+    const zone1Box = new RectShape2D('box');
+    zone1Box.width = 40;
+    zone1Box.height = 40;
+    zone1Box.anchorX = 0.5;
+    zone1Box.anchorY = 0.5;
+    zone1.addChild(zone1Box);
     map1.addChild(zone1);
 
     const map2 = new Node2D('map2');
@@ -89,10 +94,10 @@ describe('collision lifecycle and save/load persistence', () => {
     world.updateBodyTriggers(body, inside);
     expect(entered).toHaveBeenCalledTimes(2);
 
-    // Verify forEachActiveCollider visits active colliders accurately.
+    // Verify forEachActiveCollider visits active collision owners accurately.
     const visited: Array<string> = [];
-    world.forEachActiveCollider((node) => {
-      visited.push(node.id);
+    world.forEachActiveCollider((owner) => {
+      visited.push(owner.id);
     });
     expect(visited).toEqual(['zone1']);
 

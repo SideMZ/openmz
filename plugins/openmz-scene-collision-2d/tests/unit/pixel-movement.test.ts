@@ -1,5 +1,7 @@
 import { Node2D } from '@openmz/plugin-scene-core';
 import { describe, expect, it, vi } from 'vitest';
+import { SolidBody2D } from '../../src/collision/collision-object.ts';
+import { RectShape2D } from '../../src/collision/shape-nodes.ts';
 import {
   characterFootPosition,
   defaultCharacterHitbox,
@@ -8,7 +10,6 @@ import {
   getCharacterCollisionShape,
   vectorToFacingDirection,
 } from '../../src/movement/character-hitbox.ts';
-import { Collider2D } from '../../src/collision/collider-2d.ts';
 import { stepCharacterPixelMove } from '../../src/movement/pixel-step.ts';
 import type { PixelMapMetrics, PixelMovableCharacter } from '../../src/movement/pixel-step.ts';
 import { createRectShape } from '../../src/collision/shapes.ts';
@@ -116,6 +117,14 @@ describe('character-hitbox', () => {
       height: 16,
     });
     expect(rect).toEqual(createRectShape(108, 176, 132, 192));
+
+    const capsule = getCharacterCollisionShape(2, 3, 48, 48, {
+      ...defaultCharacterHitbox,
+      shape: 'capsule',
+      width: 28,
+      height: 14,
+    });
+    expect(capsule).toEqual({ kind: 'capsule', ax: 113, ay: 185, bx: 127, by: 185, radius: 7 });
   });
 });
 
@@ -153,18 +162,18 @@ describe('stepCharacterPixelMove', () => {
     world.dispose();
   });
 
-  it('slides along Collider2D obstacles and stops flush against them', () => {
+  it('slides along SolidBody2D obstacles and stops flush against them', () => {
     const map = createOpenMap();
     const root = new Node2D('map');
-    const wall = new Collider2D('wall');
-    // Player at tile (2, 2) has foot at (120, 144), circle radius 12 -> center (120, 132), right edge x = 132.
-    // Place a vertical wall at x = 140 spanning y = [80..200].
+    const wall = new SolidBody2D('wall');
     wall.x = 140;
     wall.y = 80;
-    wall.width = 20;
-    wall.height = 120;
-    wall.anchorX = 0;
-    wall.anchorY = 0;
+    const wallShape = new RectShape2D('box');
+    wallShape.width = 20;
+    wallShape.height = 120;
+    wallShape.anchorX = 0;
+    wallShape.anchorY = 0;
+    wall.addChild(wallShape);
     root.addChild(wall);
 
     const world = new MapCollisionWorld();
@@ -191,13 +200,15 @@ describe('stepCharacterPixelMove', () => {
   it('bypasses solid obstacles when through or debugThrough is enabled', () => {
     const map = createOpenMap();
     const root = new Node2D('map');
-    const wall = new Collider2D('wall');
+    const wall = new SolidBody2D('wall');
     wall.x = 136;
     wall.y = 80;
-    wall.width = 20;
-    wall.height = 120;
-    wall.anchorX = 0;
-    wall.anchorY = 0;
+    const wallShape = new RectShape2D('box');
+    wallShape.width = 20;
+    wallShape.height = 120;
+    wallShape.anchorX = 0;
+    wallShape.anchorY = 0;
+    wall.addChild(wallShape);
     root.addChild(wall);
 
     const world = new MapCollisionWorld();
