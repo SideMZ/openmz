@@ -2,6 +2,7 @@ import { SceneTree2D } from '@openmz/plugin-scene-core';
 import type { Game_SceneCore, Node, Node2D, ResolvedRenderLayer } from '@openmz/plugin-scene-core';
 
 const channel = 'openmz-scene-map/2d';
+const CAMERA_SNAP_EPSILON = 1e-9;
 
 const RENDER_LAYER_Z: Readonly<Record<ResolvedRenderLayer, number>> = Object.freeze({
   below: 1,
@@ -105,7 +106,7 @@ export class MapRenderer {
   readonly #base: PIXI.Container;
   readonly #map: Game_Map;
   readonly #sprites = new WeakMap<Node2D, Sprite_MapNode>();
-  #camera = { x: 0, y: 0, width: 0, height: 0, screenWidth: 0, screenHeight: 0 };
+  #camera = { x: 0, y: 0, pixelX: 0, pixelY: 0, width: 0, height: 0, screenWidth: 0, screenHeight: 0 };
   #tree?: MountedTree;
 
   constructor(scene: Game_SceneCore, tilemap: PIXI.Container, base: PIXI.Container, map: Game_Map) {
@@ -220,16 +221,27 @@ export class MapRenderer {
     ) {
       return false;
     }
-    this.#camera = { x, y, width, height, screenWidth, screenHeight };
+    const pixelX = Math.ceil(x * width - CAMERA_SNAP_EPSILON) + 0;
+    const pixelY = Math.ceil(y * height - CAMERA_SNAP_EPSILON) + 0;
+    this.#camera = { x, y, pixelX, pixelY, width, height, screenWidth, screenHeight };
     return true;
   }
 
   #project(x: number, y: number, sortWorldY: number | undefined, sprite: Sprite_MapNode): void {
-    // Match Game_CharacterBase.screenX/screenY when the camera is between pixels.
-    const { width, height } = this.#camera;
-    sprite.x = Math.floor(this.#map.adjustX(x / width) * width);
-    sprite.y = Math.floor(this.#map.adjustY(y / height) * height);
-    sprite._sceneSortY = sortWorldY === undefined ? 0 : Math.floor(this.#map.adjustY(sortWorldY / height) * height);
+    // Quantize the camera once per frame (matching Game_CharacterBase.screenX/screenY between pixels)
+    // so adjacent sprites at different anchors never split by 1px due to floating-point rounding.
+    const { x: displayX, y: displayY, pixelX, pixelY, width, height } = this.#camera;
+    sprite.x = this.#projectAxis(x, width, displayX, pixelX, this.#map.adjustX(x / width));
+    sprite.y = this.#projectAxis(y, height, displayY, pixelY, this.#map.adjustY(y / height));
+    sprite._sceneSortY =
+      sortWorldY === undefined
+        ? 0
+        : this.#projectAxis(sortWorldY, height, displayY, pixelY, this.#map.adjustY(sortWorldY / height));
+  }
+
+  #projectAxis(coord: number, tileSize: number, display: number, cameraPixel: number, adjustedTile: number): number {
+    const wrapTiles = Math.round(adjustedTile - (coord / tileSize - display));
+    return Math.floor(coord) + wrapTiles * tileSize - cameraPixel;
   }
 
   unmount(): void {

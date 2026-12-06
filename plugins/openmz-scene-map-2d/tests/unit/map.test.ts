@@ -794,3 +794,37 @@ it('sorts scene sprites with vanilla characters by renderLayer, worldZIndex, ySo
 
   map.destroy();
 });
+
+it('keeps adjacent building sprites seam-free when camera display coordinates land on repeating tile fractions', () => {
+  const { Oak, scene, MapScene, camera, getGameMap, restoreRoot } = setup();
+  scene.extendNode('Oak', { views: { 'openmz-scene-map/2d': vi.fn() } });
+  vi.spyOn(getGameMap(), 'tileHeight').mockReturnValue(48);
+
+  const root = restoreRoot('Node2D', 'inn');
+  const roof = root.addChild(new Oak('roof'));
+  roof.y = 624;
+  const eaves = root.addChild(new Oak('eaves'));
+  eaves.y = 672;
+  const wall = root.addChild(new Oak('wall'));
+  wall.y = 720;
+
+  const map = new MapScene();
+  map.createSpriteset();
+
+  const roofSprite = map._spriteset.getSceneNodeSprite?.(roof);
+  const eavesSprite = map._spriteset.getSceneNodeSprite?.(eaves);
+  const wallSprite = map._spriteset.getSceneNodeSprite?.(wall);
+  assert.isDefined(roofSprite);
+  assert.isDefined(eavesSprite);
+  assert.isDefined(wallSprite);
+
+  // Reproduces pushing up against the inn wall collider (foot y = 742 => displayY = 406 / 48).
+  for (let pixelY = 380; pixelY <= 430; pixelY++) {
+    camera.y = pixelY / 48;
+    map.update();
+    expect(eavesSprite.y - roofSprite.y).toBe(48);
+    expect(wallSprite.y - roofSprite.y).toBe(96);
+  }
+
+  map.destroy();
+});
