@@ -147,6 +147,25 @@ describe('pixel event triggers', () => {
     tracker.removeBody(body);
     expect(standaloneExit).toHaveBeenCalledWith(zoneA, body);
 
+    // Disabling or removing an active trigger zone emits triggerExited on sync
+    exited.mockClear();
+    world.updateBodyTriggers(body, createCircleShape(110, 110, 10));
+    expect(world.activeTriggersFor(body)).toEqual([zoneA]);
+    zoneA.disabled = true;
+    world.sync();
+    expect(exited).toHaveBeenCalledTimes(1);
+    expect(exited).toHaveBeenCalledWith(zoneA, body);
+    expect(world.activeTriggersFor(body)).toEqual([]);
+
+    // Toggling isTrigger to false also emits triggerExited
+    zoneA.disabled = false;
+    world.updateBodyTriggers(body, createCircleShape(110, 110, 10));
+    exited.mockClear();
+    zoneA.isTrigger = false;
+    world.sync();
+    expect(exited).toHaveBeenCalledTimes(1);
+    expect(world.activeTriggersFor(body)).toEqual([]);
+
     world.dispose();
   });
 });

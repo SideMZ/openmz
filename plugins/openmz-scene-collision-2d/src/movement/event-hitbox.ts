@@ -51,8 +51,7 @@ export function parseHitboxNote(
   let mask = base.mask;
 
   const attrs = match[2] ?? '';
-  let attrMatch = ATTR_RE.exec(attrs);
-  while (attrMatch) {
+  for (const attrMatch of attrs.matchAll(ATTR_RE)) {
     const key = attrMatch[1].toLowerCase();
     const raw = attrMatch[2].toLowerCase();
     const num = Number(raw);
@@ -75,9 +74,7 @@ export function parseHitboxNote(
     } else if (key === 'mask') {
       mask = clampMask(num, mask);
     }
-    attrMatch = ATTR_RE.exec(attrs);
   }
-  ATTR_RE.lastIndex = 0;
 
   return {
     kind: 'config',

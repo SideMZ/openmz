@@ -13,6 +13,21 @@ const ALL_LAYERS = 2_147_483_647;
 const DEFAULT_MAX_STEP = 8;
 const DEFAULT_SOLVER_ITERATIONS = 4;
 const EPSILON = 1e-6;
+const ZERO_LOOP_OFFSETS: ReadonlyArray<{ readonly ox: number; readonly oy: number }> = Object.freeze([
+  { ox: 0, oy: 0 },
+]);
+
+function translateAabb(bounds: AABB, dx: number, dy: number): AABB {
+  if (dx === 0 && dy === 0) {
+    return bounds;
+  }
+  return {
+    minX: bounds.minX + dx,
+    minY: bounds.minY + dy,
+    maxX: bounds.maxX + dx,
+    maxY: bounds.maxY + dy,
+  };
+}
 
 const COLLIDER_PROPS = new Set([
   'shape',
@@ -29,6 +44,7 @@ const COLLIDER_PROPS = new Set([
 
 export interface CollisionQueryOptions {
   readonly mask?: number;
+  readonly layer?: number;
   readonly includeTriggers?: boolean;
   readonly includeTiles?: boolean;
   readonly exclude?: ReadonlySet<Collider2D>;
@@ -91,6 +107,9 @@ export class MapCollisionWorld {
       if (!worldVisible || entry.node.disabled) {
         this.#removeCollider(entry);
         return;
+      }
+      if (!entry.node.isTrigger) {
+        this.#triggers.removeCollider(entry.node);
       }
       entry.shape = entry.node.getWorldShape(worldX, worldY);
       entry.bounds = shapeBounds(entry.shape);
@@ -160,28 +179,35 @@ export class MapCollisionWorld {
   queryColliders(shape: CollisionShape, options: CollisionQueryOptions = {}): Array<Collider2D> {
     this.sync();
     const mask = options.mask ?? ALL_LAYERS;
+    const layer = options.layer ?? ALL_LAYERS;
     const includeTriggers = options.includeTriggers ?? false;
     const exclude = options.exclude;
     const bounds = shapeBounds(shape);
-    const candidates = this.#spatialHash.query(bounds);
+    const offsets = this.#loopOffsets();
+    const seen = offsets.length > 1 ? new Set<Collider2D>() : undefined;
     const hits: Array<Collider2D> = [];
 
-    for (const entry of candidates) {
-      const { node } = entry;
-      if (exclude?.has(node)) {
-        continue;
-      }
-      if (!includeTriggers && node.isTrigger) {
-        continue;
-      }
-      if (!node.matchesMask(mask)) {
-        continue;
-      }
-      if (!aabbIntersects(bounds, entry.bounds)) {
-        continue;
-      }
-      if (computeOverlap(shape, entry.shape)) {
-        hits.push(node);
+    for (const { ox, oy } of offsets) {
+      const queryBounds = translateAabb(bounds, -ox, -oy);
+      const queryShape = translateShape(shape, -ox, -oy);
+      for (const entry of this.#spatialHash.query(queryBounds)) {
+        const { node } = entry;
+        if (exclude?.has(node) || seen?.has(node)) {
+          continue;
+        }
+        if (!includeTriggers && node.isTrigger) {
+          continue;
+        }
+        if (!node.matches(mask, layer)) {
+          continue;
+        }
+        if (!aabbIntersects(queryBounds, entry.bounds)) {
+          continue;
+        }
+        if (computeOverlap(queryShape, entry.shape)) {
+          seen?.add(node);
+          hits.push(node);
+        }
       }
     }
     return hits;
@@ -193,21 +219,28 @@ export class MapCollisionWorld {
   ): Array<Collider2D> {
     this.sync();
     const mask = options.mask ?? ALL_LAYERS;
+    const layer = options.layer ?? ALL_LAYERS;
     const exclude = options.exclude;
     const bounds = shapeBounds(shape);
-    const candidates = this.#spatialHash.query(bounds);
+    const offsets = this.#loopOffsets();
+    const seen = offsets.length > 1 ? new Set<Collider2D>() : undefined;
     const hits: Array<Collider2D> = [];
 
-    for (const entry of candidates) {
-      const { node } = entry;
-      if (!node.isTrigger || exclude?.has(node) || !node.matchesMask(mask)) {
-        continue;
-      }
-      if (!aabbIntersects(bounds, entry.bounds)) {
-        continue;
-      }
-      if (computeOverlap(shape, entry.shape)) {
-        hits.push(node);
+    for (const { ox, oy } of offsets) {
+      const queryBounds = translateAabb(bounds, -ox, -oy);
+      const queryShape = translateShape(shape, -ox, -oy);
+      for (const entry of this.#spatialHash.query(queryBounds)) {
+        const { node } = entry;
+        if (!node.isTrigger || exclude?.has(node) || seen?.has(node) || !node.matches(mask, layer)) {
+          continue;
+        }
+        if (!aabbIntersects(queryBounds, entry.bounds)) {
+          continue;
+        }
+        if (computeOverlap(queryShape, entry.shape)) {
+          seen?.add(node);
+          hits.push(node);
+        }
       }
     }
     return hits;
@@ -410,35 +443,74 @@ export class MapCollisionWorld {
       const negClear = !this.testOverlap(negTest, options);
 
       if (posClear && !negClear) {
-        const nudge = Math.min(offset, stepMag);
-        return moveAlongX ? { dx: 0, dy: nudge } : { dx: nudge, dy: 0 };
+        if (offset <= stepMag) {
+          return moveAlongX ? { dx: stepX, dy: offset } : { dx: offset, dy: stepY };
+        }
+        const sideTest = moveAlongX ? translateShape(current, 0, stepMag) : translateShape(current, stepMag, 0);
+        if (!this.testOverlap(sideTest, options)) {
+          return moveAlongX ? { dx: 0, dy: stepMag } : { dx: stepMag, dy: 0 };
+        }
+        return undefined;
       }
       if (negClear && !posClear) {
-        const nudge = Math.min(offset, stepMag);
-        return moveAlongX ? { dx: 0, dy: -nudge } : { dx: -nudge, dy: 0 };
+        if (offset <= stepMag) {
+          return moveAlongX ? { dx: stepX, dy: -offset } : { dx: -offset, dy: stepY };
+        }
+        const sideTest = moveAlongX ? translateShape(current, 0, -stepMag) : translateShape(current, -stepMag, 0);
+        if (!this.testOverlap(sideTest, options)) {
+          return moveAlongX ? { dx: 0, dy: -stepMag } : { dx: -stepMag, dy: 0 };
+        }
+        return undefined;
       }
     }
     return undefined;
   }
 
+  #loopOffsets(): ReadonlyArray<{ readonly ox: number; readonly oy: number }> {
+    const tileMap = this.#tileMap ?? this.#tileMapProvider?.();
+    if (!tileMap) {
+      return ZERO_LOOP_OFFSETS;
+    }
+    const loopH = tileMap.isLoopHorizontal?.() ?? false;
+    const loopV = tileMap.isLoopVertical?.() ?? false;
+    if (!loopH && !loopV) {
+      return ZERO_LOOP_OFFSETS;
+    }
+    const mapW = loopH ? tileMap.width() * tileMap.tileWidth() : 0;
+    const mapH = loopV ? tileMap.height() * tileMap.tileHeight() : 0;
+    const xs = mapW > 0 ? [-mapW, 0, mapW] : [0];
+    const ys = mapH > 0 ? [-mapH, 0, mapH] : [0];
+    const offsets: Array<{ readonly ox: number; readonly oy: number }> = [];
+    for (const oy of ys) {
+      for (const ox of xs) {
+        offsets.push({ ox, oy });
+      }
+    }
+    return offsets;
+  }
+
   #collectSolidObstacles(bounds: AABB, options: CollisionQueryOptions): Array<ResolvedObstacle> {
     const mask = options.mask ?? ALL_LAYERS;
+    const layer = options.layer ?? ALL_LAYERS;
     const includeTiles = options.includeTiles ?? true;
     const exclude = options.exclude;
     const searchBounds = expandAabb(bounds, 1);
     const obstacles: Array<ResolvedObstacle> = [];
 
-    for (const entry of this.#spatialHash.query(searchBounds)) {
-      const { node } = entry;
-      if (node.isTrigger || exclude?.has(node) || !node.matchesMask(mask)) {
-        continue;
+    for (const { ox, oy } of this.#loopOffsets()) {
+      const queryBounds = translateAabb(searchBounds, -ox, -oy);
+      for (const entry of this.#spatialHash.query(queryBounds)) {
+        const { node } = entry;
+        if (node.isTrigger || exclude?.has(node) || !node.matches(mask, layer)) {
+          continue;
+        }
+        obstacles.push({
+          shape: translateShape(entry.shape, ox, oy),
+          bounds: translateAabb(entry.bounds, ox, oy),
+          collider: node,
+          isTile: false,
+        });
       }
-      obstacles.push({
-        shape: entry.shape,
-        bounds: entry.bounds,
-        collider: node,
-        isTile: false,
-      });
     }
 
     const tileMap = this.#tileMap ?? this.#tileMapProvider?.();
@@ -470,10 +542,11 @@ export class MapCollisionWorld {
       this.#spatialHash.remove(entry);
       entry.indexed = false;
     }
+    this.#triggers.removeCollider(entry.node);
   }
 
   #unmount(): void {
-    this.#tree.clear();
     this.#triggers.clear();
+    this.#tree.clear();
   }
 }

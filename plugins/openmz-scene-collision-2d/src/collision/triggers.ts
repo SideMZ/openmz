@@ -143,6 +143,21 @@ export class TriggerTracker {
     }
   }
 
+  removeCollider(collider: Collider2D): void {
+    const affected: Array<TriggerBody> = [];
+    for (const [body, set] of this.#active) {
+      if (set.delete(collider)) {
+        if (set.size === 0) {
+          this.#active.delete(body);
+        }
+        affected.push(body);
+      }
+    }
+    for (const body of affected) {
+      this.#exited.emit(collider, body);
+    }
+  }
+
   clear(): void {
     this.#active.clear();
   }

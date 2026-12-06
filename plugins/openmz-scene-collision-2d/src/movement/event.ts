@@ -27,7 +27,15 @@ declare global {
   }
 }
 
+function relativeRealPosition(origin: Game_CharacterBase, target: Game_CharacterBase) {
+  return {
+    x: origin._realX + $gameMap.deltaX(target._realX, origin._realX),
+    y: origin._realY + $gameMap.deltaY(target._realY, origin._realY),
+  };
+}
+
 function collectEventCandidates(
+  origin: Game_CharacterBase,
   triggers: Array<number>,
   defaultEventHitbox: CharacterHitboxConfig,
 ): Array<TriggerEventCandidate<Game_Event>> {
@@ -40,9 +48,10 @@ function collectEventCandidates(
       continue;
     }
     const hitbox = event._pixelHitbox ?? defaultEventHitbox;
+    const pos = relativeRealPosition(origin, event);
     candidates.push({
       event,
-      shape: getCharacterCollisionShape(event._realX, event._realY, tw, th, hitbox),
+      shape: getCharacterCollisionShape(pos.x, pos.y, tw, th, hitbox),
       normalPriority: event.isNormalPriority(),
       matchesTrigger: event.isTriggerIn(triggers),
     });
@@ -65,25 +74,20 @@ function collectObstaclesForCharacter(
       continue;
     }
     if (!event.isThrough() && event.isNormalPriority() && event.hasPixelHitbox()) {
-      obstacles.push(getCharacterCollisionShape(event._realX, event._realY, tw, th, event._pixelHitbox ?? eventHitbox));
+      const pos = relativeRealPosition(self, event);
+      obstacles.push(getCharacterCollisionShape(pos.x, pos.y, tw, th, event._pixelHitbox ?? eventHitbox));
     }
   }
 
   if (self !== $gamePlayer && !$gamePlayer.isThrough() && self.isNormalPriority()) {
-    obstacles.push(
-      getCharacterCollisionShape(
-        $gamePlayer._realX,
-        $gamePlayer._realY,
-        tw,
-        th,
-        $gamePlayer._pixelHitbox ?? playerHitbox,
-      ),
-    );
+    const pos = relativeRealPosition(self, $gamePlayer);
+    obstacles.push(getCharacterCollisionShape(pos.x, pos.y, tw, th, $gamePlayer._pixelHitbox ?? playerHitbox));
   }
 
   for (const vehicle of [$gameMap.boat(), $gameMap.ship()]) {
     if (vehicle && vehicle !== self && !vehicle.isThrough() && vehicle._mapId === $gameMap.mapId()) {
-      obstacles.push(getCharacterCollisionShape(vehicle._realX, vehicle._realY, tw, th, eventHitbox));
+      const pos = relativeRealPosition(self, vehicle);
+      obstacles.push(getCharacterCollisionShape(pos.x, pos.y, tw, th, eventHitbox));
     }
   }
 
@@ -128,7 +132,7 @@ export function installEventCollisionAndTriggers(
     return !this._pixelNoHitbox;
   };
 
-  // Ensure grid-based move routes & autonomous movement respect Collider2D nodes.
+  // Ensure grid-based move routes & autonomous movement respect Collider2D nodes (including thin walls).
   Game_CharacterBase.prototype.canPass = function (x, y, d) {
     if (!canPass.call(this, x, y, d)) {
       return false;
@@ -136,22 +140,26 @@ export function installEventCollisionAndTriggers(
     if (this.isThrough() || this.isDebugThrough() || !this.hasPixelHitbox()) {
       return true;
     }
-    const x2 = $gameMap.roundXWithDirection(x, d);
-    const y2 = $gameMap.roundYWithDirection(y, d);
+    const tw = $gameMap.tileWidth();
+    const th = $gameMap.tileHeight();
+    const dx = ($gameMap.xWithDirection(x, d) - x) * tw;
+    const dy = ($gameMap.yWithDirection(y, d) - y) * th;
     const hitbox = this.pixelHitbox();
-    const targetShape = getCharacterCollisionShape(x2, y2, $gameMap.tileWidth(), $gameMap.tileHeight(), hitbox);
-    return !$gameMapCollision.testOverlap(targetShape, {
+    const startShape = getCharacterCollisionShape(x, y, tw, th, hitbox);
+    const result = $gameMapCollision.moveAndSlide(startShape, dx, dy, {
       includeTiles: false,
       mask: hitbox.mask,
+      cornerNudge: 0,
     });
+    return !result.collided;
   };
 
   Game_CharacterBase.prototype.moveTowardPixel = function (targetX, targetY, moveOptions) {
     const tw = $gameMap.tileWidth();
     const th = $gameMap.tileHeight();
     const foot = characterFootPosition(this._realX, this._realY, tw, th);
-    const dx = targetX - foot.x;
-    const dy = targetY - foot.y;
+    const dx = $gameMap.deltaX(targetX / tw, foot.x / tw) * tw;
+    const dy = $gameMap.deltaY(targetY / th, foot.y / th) * th;
     const dist = Math.hypot(dx, dy);
     const maxSpeedPx = this.distancePerFrame() * tw;
     const stepDist = Math.min(dist, maxSpeedPx);
@@ -234,7 +242,7 @@ export function installEventCollisionAndTriggers(
       return;
     }
     const playerShape = this.getCollisionShape();
-    const candidates = collectEventCandidates(triggers, eventHitbox);
+    const candidates = collectEventCandidates(this, triggers, eventHitbox);
     const hits = findOverlappingEvents(playerShape, playerShape, candidates, false);
     for (const event of hits) {
       event.start();
@@ -249,7 +257,7 @@ export function installEventCollisionAndTriggers(
     if (!this.canStartLocalEvents() || $gameMap.isEventRunning()) {
       return;
     }
-    const candidates = collectEventCandidates(triggers, eventHitbox);
+    const candidates = collectEventCandidates(this, triggers, eventHitbox);
     findFrontEvent(this, candidates, actionReach)?.start();
   };
 
@@ -266,7 +274,7 @@ export function installEventCollisionAndTriggers(
       return triggerTouchAction.call(this);
     }
 
-    const candidates = collectEventCandidates([0, 1, 2], eventHitbox).filter(({ event }) => event.pos(x, y));
+    const candidates = collectEventCandidates(this, [0, 1, 2], eventHitbox).filter(({ event }) => event.pos(x, y));
     if (candidates.length === 0) {
       return triggerTouchAction.call(this);
     }
@@ -290,7 +298,7 @@ export function installEventCollisionAndTriggers(
     }
     const playerShape = this.getCollisionShape();
     const touchProbe = buildTouchProbeShape(playerShape, touchExpand);
-    const candidates = collectEventCandidates([1, 2], eventHitbox);
+    const candidates = collectEventCandidates(this, [1, 2], eventHitbox);
     const hits = findOverlappingEvents(touchProbe, playerShape, candidates, true);
     if (hits.length > 0) {
       hits[0].start();

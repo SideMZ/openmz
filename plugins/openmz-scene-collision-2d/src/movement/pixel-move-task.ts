@@ -29,6 +29,7 @@ export interface PixelTaskActor {
   getStepSpeedPx(): number;
   moveByStep(dxPx: number, dyPx: number, ignoreCollision: boolean): MoveResult;
   resolveTargetFoot(targetId: number): Vec2 | undefined;
+  deltaPosition?(from: Vec2, to: Vec2): Vec2;
 }
 
 const ARRIVE_EPSILON = 0.5;
@@ -68,10 +69,12 @@ export function createMoveTowardCharacterTask(
 export function stepPixelMoveTask(task: PixelMoveTask, actor: PixelTaskActor): PixelTaskStepOutcome {
   const foot = actor.getFootPosition();
   const maxStep = Math.max(0.5, actor.getStepSpeedPx());
+  const deltaOf = (from: Vec2, to: Vec2): Vec2 =>
+    actor.deltaPosition ? actor.deltaPosition(from, to) : { x: to.x - from.x, y: to.y - from.y };
 
   if (task.kind === 'toPixel') {
-    const dx = task.targetX - foot.x;
-    const dy = task.targetY - foot.y;
+    const target = { x: task.targetX, y: task.targetY };
+    const { x: dx, y: dy } = deltaOf(foot, target);
     const dist = Math.hypot(dx, dy);
     if (dist <= ARRIVE_EPSILON) {
       return { done: true, moved: false };
@@ -83,7 +86,8 @@ export function stepPixelMoveTask(task: PixelMoveTask, actor: PixelTaskActor): P
     const moved = movedDist > MOVE_EPSILON;
 
     const after = actor.getFootPosition();
-    if (Math.hypot(task.targetX - after.x, task.targetY - after.y) <= ARRIVE_EPSILON) {
+    const afterDelta = deltaOf(after, target);
+    if (Math.hypot(afterDelta.x, afterDelta.y) <= ARRIVE_EPSILON) {
       return { done: true, moved };
     }
     if (!moved && task.skippable) {
@@ -97,8 +101,7 @@ export function stepPixelMoveTask(task: PixelMoveTask, actor: PixelTaskActor): P
     return { done: true, moved: false };
   }
 
-  const dx = targetFoot.x - foot.x;
-  const dy = targetFoot.y - foot.y;
+  const { x: dx, y: dy } = deltaOf(foot, targetFoot);
   const dist = Math.hypot(dx, dy);
   const gap = dist - task.stopDistance;
   if (gap <= ARRIVE_EPSILON) {
@@ -131,7 +134,8 @@ export function stepPixelMoveTask(task: PixelMoveTask, actor: PixelTaskActor): P
   }
 
   const after = actor.getFootPosition();
-  if (Math.hypot(targetFoot.x - after.x, targetFoot.y - after.y) - task.stopDistance <= ARRIVE_EPSILON) {
+  const afterDelta = deltaOf(after, targetFoot);
+  if (Math.hypot(afterDelta.x, afterDelta.y) - task.stopDistance <= ARRIVE_EPSILON) {
     return { done: true, moved: true };
   }
   return { done: false, moved: true, nextTask: task };
@@ -225,6 +229,7 @@ export function installPixelMoveTasks(): void {
     for (const follower of followers.data()) {
       follower.setPixelPosition(footX, footY);
     }
+    $gameMapCollision.updateBodyTriggers(this, this.getCollisionShape(), { mask: this.pixelHitbox().mask });
   };
 
   Game_CharacterBase.prototype.setPosition = function (x, y) {
@@ -240,6 +245,10 @@ export function installPixelMoveTasks(): void {
       const outcome = stepPixelMoveTask(task, {
         getFootPosition: () => characterFootPosition(this._realX, this._realY, tw, th),
         getStepSpeedPx: () => this.distancePerFrame() * tw,
+        deltaPosition: (from, to) => ({
+          x: $gameMap.deltaX(to.x / tw, from.x / tw) * tw,
+          y: $gameMap.deltaY(to.y / th, from.y / th) * th,
+        }),
         moveByStep: (dxPx, dyPx, ignoreCollision) => {
           const prevThrough = this.isThrough();
           if (ignoreCollision) {

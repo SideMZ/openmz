@@ -37,7 +37,7 @@ declare global {
   }
 }
 
-function collectPlayerDynamicObstacles(eventHitbox: CharacterHitboxConfig): Array<CollisionShape> {
+function collectPlayerDynamicObstacles(player: Game_Player, eventHitbox: CharacterHitboxConfig): Array<CollisionShape> {
   const tw = $gameMap.tileWidth();
   const th = $gameMap.tileHeight();
   const obstacles: Array<CollisionShape> = [];
@@ -47,13 +47,17 @@ function collectPlayerDynamicObstacles(eventHitbox: CharacterHitboxConfig): Arra
       continue;
     }
     if (!event.isThrough() && event.isNormalPriority() && !event._pixelNoHitbox) {
-      obstacles.push(getCharacterCollisionShape(event._realX, event._realY, tw, th, event._pixelHitbox ?? eventHitbox));
+      const localX = player._realX + $gameMap.deltaX(event._realX, player._realX);
+      const localY = player._realY + $gameMap.deltaY(event._realY, player._realY);
+      obstacles.push(getCharacterCollisionShape(localX, localY, tw, th, event._pixelHitbox ?? eventHitbox));
     }
   }
 
   for (const vehicle of [$gameMap.boat(), $gameMap.ship()]) {
     if (vehicle && !vehicle.isThrough() && vehicle._mapId === $gameMap.mapId()) {
-      obstacles.push(getCharacterCollisionShape(vehicle._realX, vehicle._realY, tw, th, eventHitbox));
+      const localX = player._realX + $gameMap.deltaX(vehicle._realX, player._realX);
+      const localY = player._realY + $gameMap.deltaY(vehicle._realY, player._realY);
+      obstacles.push(getCharacterCollisionShape(localX, localY, tw, th, eventHitbox));
     }
   }
 
@@ -131,6 +135,14 @@ function installCharacterPixelMovement(options: PixelMovementOptions): void {
       },
     });
   };
+
+  // Keep player trigger enter/exit signals synchronized across all movement modes and dynamic trigger edits.
+  // oxlint-disable-next-line typescript/unbound-method -- Preserve Game_Player.update.
+  const { update: updatePlayer } = Game_Player.prototype;
+  Game_Player.prototype.update = function (sceneActive) {
+    updatePlayer.call(this, sceneActive);
+    $gameMapCollision.updateBodyTriggers(this, this.getCollisionShape(), { mask: this.pixelHitbox().mask });
+  };
 }
 
 export function installPlayerPixelMovement(options: PixelMovementOptions = defaultPixelMovementOptions): void {
@@ -189,7 +201,7 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
     const speedPx = this.distancePerFrame() * $gameMap.tileWidth();
     const moveOptions: MoveOptions = {
       cornerNudge: dir8 > 0 ? options.cornerNudge : 0,
-      extraObstacles: collectPlayerDynamicObstacles(options.eventHitbox),
+      extraObstacles: collectPlayerDynamicObstacles(this, options.eventHitbox),
     };
     let step: Vec2 | undefined;
     if (goal) {

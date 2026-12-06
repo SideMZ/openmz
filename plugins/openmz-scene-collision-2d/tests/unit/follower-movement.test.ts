@@ -18,7 +18,7 @@ const yWithDirection = (y: number, d: number) => y + (d === 2 ? 1 : d === 8 ? -1
 
 function createParty(loop = false, pixelInput = true) {
   const roundX = (x: number) => (loop ? ((x % 10) + 10) % 10 : x);
-  const vehicle = { isThrough: () => true, pos: () => false };
+  const vehicle = { isThrough: () => true, pos: () => false, posNt: () => false };
   const events: Array<
     Pick<
       Game_Event,
@@ -80,6 +80,8 @@ function createParty(loop = false, pixelInput = true) {
       setupStartingEvent: () => false,
       events: () => events,
       eventsXy: (x: number, y: number) => events.filter((event) => event.pos(x, y)),
+      eventsXyNt: (x: number, y: number) => events.filter((event) => event.pos(x, y) && !event.isThrough()),
+      vehicle: () => null,
       boat: () => vehicle,
       ship: () => vehicle,
       airship: () => vehicle,
@@ -315,4 +317,93 @@ it('stops in interaction range of a clicked solid event and activates it', () =>
   expect(player._realY).toBeCloseTo(2);
   expect(start).toHaveBeenCalledTimes(1);
   expect(temp.isDestinationValid()).toBe(false);
+});
+
+it('updates player trigger enter/exit on setPixelPosition, MoveToPixel, and dynamic trigger motion', () => {
+  const { player, world, walk } = createParty();
+  const root = new Node2D('map');
+  const zone = new Collider2D('zone');
+  zone.x = 200;
+  zone.y = 120;
+  zone.width = 48;
+  zone.height = 48;
+  zone.anchorX = 0;
+  zone.anchorY = 0;
+  zone.isTrigger = true;
+  root.addChild(zone);
+  world.setRoot(root);
+
+  const entered = vi.fn();
+  const exited = vi.fn();
+  world.triggerEntered.connect(entered);
+  world.triggerExited.connect(exited);
+
+  // Teleport directly inside via setPixelPosition.
+  player.setPixelPosition(224, 150);
+  expect(entered).toHaveBeenCalledTimes(1);
+  expect(entered).toHaveBeenCalledWith(zone, player);
+
+  // Move out via MoveToPixel task.
+  player.startPixelMoveTo(100, 150);
+  for (let frame = 0; frame < 60 && player.hasActivePixelMoveTask(); frame++) {
+    walk(0, 1);
+  }
+  expect(exited).toHaveBeenCalledTimes(1);
+
+  // Player stands still while the trigger zone moves onto the player.
+  zone.x = 80;
+  walk(0, 1);
+  expect(entered).toHaveBeenCalledTimes(2);
+});
+
+it('prevents grid-based canPass from tunneling through thin Collider2D walls', () => {
+  const { player, world } = createParty(false, false);
+  player.setThrough(false);
+  player.setPosition(2, 2);
+
+  const root = new Node2D('map');
+  const thinWall = new Collider2D('thin');
+  // Tile 2 center is x=120, tile 3 center is x=168; place a 2px thin wall right at the seam x=144.
+  thinWall.x = 143;
+  thinWall.y = 96;
+  thinWall.width = 2;
+  thinWall.height = 48;
+  thinWall.anchorX = 0;
+  thinWall.anchorY = 0;
+  root.addChild(thinWall);
+  world.setRoot(root);
+
+  expect(player.canPass(2, 2, 6)).toBe(false);
+});
+
+it('takes the shortest path across a looping seam for MoveToPixel and collides with seam events', () => {
+  const { player, events, walk } = createParty(true);
+  player.setThrough(false);
+  // Map width = 10 tiles = 480px. Start near right seam at foot x = 468 (tile 9.25).
+  player.setPixelPosition(468, 144);
+
+  // Move to foot x = 24 (tile 0) should travel +36px across the seam, not -444px left.
+  player.startPixelMoveTo(24, 144);
+  walk(0, 2);
+  expect(player._direction).toBe(6);
+  for (let frame = 0; frame < 20 && player.hasActivePixelMoveTask(); frame++) {
+    walk(0, 1);
+  }
+  expect(player._realX).toBeCloseTo(0, 2);
+
+  // Place a solid event at tile (0, 2) and walk right from tile (9.25, 2) across the seam.
+  events.push({
+    _realX: 0,
+    _realY: 2,
+    _erased: false,
+    _pageIndex: 0,
+    isThrough: () => false,
+    isNormalPriority: () => true,
+    isTriggerIn: () => false,
+    pos: (x, y) => x === 0 && y === 2,
+    start: vi.fn(),
+  });
+  player.setPixelPosition(468, 144);
+  walk(6, 12);
+  expect(player._realX).toBeGreaterThan(9);
 });

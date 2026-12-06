@@ -40,4 +40,8 @@ export class Collider2D extends Node.make({
   matchesMask(mask: number): boolean {
     return (this.layer & mask) !== 0;
   }
+
+  matches(queryMask: number, queryLayer = MAX_BITMASK): boolean {
+    return (this.layer & queryMask) !== 0 && (this.mask & queryLayer) !== 0;
+  }
 }

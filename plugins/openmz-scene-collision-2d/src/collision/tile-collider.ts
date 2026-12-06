@@ -81,6 +81,10 @@ export function collectTileObstacles(
 
       // Partially passable tile: emit thin edge barriers for directional blocks against passable neighbors.
       for (const { d, reverse, dx, dy } of DIRECTIONS) {
+        // Avoid emitting duplicate shared edges when the adjacent tile was already visited in this bounds loop.
+        if ((d === 8 && ty > minTy) || (d === 4 && tx > minTx)) {
+          continue;
+        }
         const nx = wrapCoordinate(wrappedTx + dx, mapWidth, loopH);
         const ny = wrapCoordinate(wrappedTy + dy, mapHeight, loopV);
         if (!map.isValid(nx, ny) || isTileFullyBlocked(map, nx, ny)) {

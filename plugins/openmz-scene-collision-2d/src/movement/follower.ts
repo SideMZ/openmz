@@ -40,7 +40,9 @@ function followTrail(followers: ReadonlyArray<Game_Follower>, trail: Array<Trail
     }
     const from = trail[end - 1];
     const to = trail[end];
-    const progress = (targetDistance - from.distance) / (to.distance - from.distance);
+    const span = to.distance - from.distance;
+    const rawProgress = span > EPSILON ? (targetDistance - from.distance) / span : 1;
+    const progress = Math.max(0, Math.min(1, rawProgress));
     const targetX = $gameMap.roundX(from.x + $gameMap.deltaX(to.x, from.x) * progress);
     const targetY = $gameMap.roundY(from.y + $gameMap.deltaY(to.y, from.y) * progress);
     moveFollowerTo(follower, targetX, targetY);

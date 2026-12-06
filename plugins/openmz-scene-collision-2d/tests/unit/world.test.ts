@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Collider2D } from '../../src/collision/collider-2d.ts';
 import { createCircleShape, createRectShape } from '../../src/collision/shapes.ts';
 import { SpatialHash } from '../../src/collision/spatial-hash.ts';
+import { collectTileObstacles } from '../../src/collision/tile-collider.ts';
 import type { TilePassabilityMap } from '../../src/collision/tile-collider.ts';
 import { MapCollisionWorld } from '../../src/collision/world.ts';
 
@@ -264,6 +265,117 @@ describe('MapCollisionWorld', () => {
     expect(world.activeColliderCount).toBe(1);
     currentRoot = mapB;
     expect(world.activeColliderCount).toBe(0);
+    world.dispose();
+  });
+
+  it('honors Collider2D.mask against query layer', () => {
+    const root = new Node2D('root');
+    const playerOnly = new Collider2D('playerOnly');
+    playerOnly.x = 50;
+    playerOnly.y = 50;
+    playerOnly.width = 20;
+    playerOnly.height = 20;
+    playerOnly.anchorX = 0.5;
+    playerOnly.anchorY = 0.5;
+    playerOnly.layer = 0b0001;
+    playerOnly.mask = 0b0010;
+    root.addChild(playerOnly);
+
+    const world = new MapCollisionWorld();
+    world.setRoot(root);
+
+    const probe = createRectShape(45, 45, 55, 55);
+    expect(world.queryColliders(probe, { mask: 0b0001, layer: 0b0010 })).toEqual([playerOnly]);
+    expect(world.queryColliders(probe, { mask: 0b0001, layer: 0b0100 })).toEqual([]);
+    expect(world.testOverlap(probe, { mask: 0b0001, layer: 0b0100 })).toBe(false);
+    world.dispose();
+  });
+
+  it('deduplicates shared directional blocked edges between adjacent passable tiles', () => {
+    const tileMap = createMockTileMap({
+      width: 4,
+      height: 4,
+      tileSize: 48,
+      blockedEdges: [
+        { x: 1, y: 1, d: 6 },
+        { x: 2, y: 1, d: 4 },
+      ],
+    });
+    const obstacles = collectTileObstacles(tileMap, { minX: 48, minY: 48, maxX: 144, maxY: 96 });
+    expect(obstacles).toHaveLength(1);
+  });
+
+  it('wraps Collider2D obstacles and triggers across looping map seams', () => {
+    const tileMap: TilePassabilityMap = {
+      ...createMockTileMap({ width: 10, height: 10, tileSize: 48 }),
+      isLoopHorizontal: () => true,
+      isLoopVertical: () => false,
+    };
+    const root = new Node2D('root');
+    const wall = new Collider2D('seamWall');
+    wall.x = 4;
+    wall.y = 100;
+    wall.width = 16;
+    wall.height = 48;
+    wall.anchorX = 0;
+    wall.anchorY = 0;
+
+    const zone = new Collider2D('seamZone');
+    zone.x = 0;
+    zone.y = 200;
+    zone.width = 20;
+    zone.height = 48;
+    zone.anchorX = 0;
+    zone.anchorY = 0;
+    zone.isTrigger = true;
+
+    root.addChild(wall);
+    root.addChild(zone);
+
+    const world = new MapCollisionWorld();
+    world.setTileMap(tileMap);
+    world.setRoot(root);
+
+    // Map width is 480px. Actor near right edge (x = 472) moves right across seam into wall at x = [4..20].
+    const mover = createCircleShape(472, 124, 10);
+    const res = world.moveAndSlide(mover, 20, 0);
+    expect(res.hitX).toBe(true);
+    expect(res.hitColliders).toEqual([wall]);
+
+    // Trigger query near right seam (x = 475, radius = 10 -> extends to 485 = 5px wrapped) hits zone at [0..20].
+    expect(world.queryTriggers(createCircleShape(475, 224, 10))).toEqual([zone]);
+    world.dispose();
+  });
+
+  it('does not clip into an adjacent wall during corner nudge', () => {
+    const root = new Node2D('root');
+    const doorframe = new Collider2D('doorframe');
+    doorframe.x = 100;
+    doorframe.y = 0;
+    doorframe.width = 20;
+    doorframe.height = 50;
+    doorframe.anchorX = 0;
+    doorframe.anchorY = 0;
+
+    // A narrow corridor ceiling/floor directly below the player blocks sideways nudging.
+    const floorWall = new Collider2D('floorWall');
+    floorWall.x = 70;
+    floorWall.y = 68;
+    floorWall.width = 25;
+    floorWall.height = 20;
+    floorWall.anchorX = 0;
+    floorWall.anchorY = 0;
+
+    root.addChild(doorframe);
+    root.addChild(floorWall);
+
+    const world = new MapCollisionWorld();
+    world.setRoot(root);
+
+    // Player is at y=[45..67], grazing doorframe by 5px (> stepX=2). Floor wall at y=68 blocks +2 nudge.
+    const player = createRectShape(80, 45, 100, 67);
+    const result = world.moveAndSlide(player, 2, 0, { cornerNudge: 6 });
+    expect(world.testOverlap(result.shape)).toBe(false);
     world.dispose();
   });
 });
