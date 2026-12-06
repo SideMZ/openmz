@@ -1,10 +1,10 @@
 import type { Node } from '@openmz/plugin-scene-core';
 // Load the optional map plugin's Spriteset_Map declarations at type-check time.
 import type {} from '@openmz/plugin-scene-map-2d';
-import { containsTouch, Window_DebugTabs, Window_MapDebug, windowMargin } from './debug-window';
 import { inspectCell, isSpatialNode } from './inspection';
-import { Window_NodeInspector } from './node-tree-window';
-import { snapCameraPixel, Sprite_MapDebug } from './sprite-map-debug';
+import { snapCameraPixel, Sprite_MapDebug } from './overlay/map-debug-sprite';
+import { containsTouch, Window_DebugTabs, Window_MapDebug, windowMargin } from './ui/map-debug-window';
+import { Window_NodeInspector } from './ui/node-inspector-window';
 
 interface MapDebugCell {
   x: number;

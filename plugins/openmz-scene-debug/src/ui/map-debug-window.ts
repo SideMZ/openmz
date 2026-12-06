@@ -1,4 +1,4 @@
-import { drawPassage } from './inspection';
+import { drawPassage } from '../inspection';
 import { drawStatusIcon } from './status-icon';
 import type { StatusIcon } from './status-icon';
 

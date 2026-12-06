@@ -3,9 +3,9 @@ import type { MoveOptions, MoveResult } from '../collision/world.ts';
 import { direction8ToVector, getCharacterCollisionShape, vectorToFacingDirection } from './character-hitbox.ts';
 import type { CharacterHitboxConfig, Vec2 } from './character-hitbox.ts';
 import { findClickPath } from './click-pathfinding.ts';
-import { installFollowerPixelMovement } from './follower-movement.ts';
-import { defaultPixelMovementOptions } from './pixel-movement-options.ts';
-import type { PixelMovementOptions } from './pixel-movement-options.ts';
+import { installFollowerPixelMovement } from './follower.ts';
+import { defaultPixelMovementOptions } from './options.ts';
+import type { PixelMovementOptions } from './options.ts';
 import { PIXEL_MOVEMENT_EPSILON, stepCharacterPixelMove } from './pixel-step.ts';
 
 const CLICK_EPSILON = 1e-5;

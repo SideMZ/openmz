@@ -5,7 +5,7 @@ import { Node } from '../nodes/node';
 import type { NodeConstructor } from '../nodes/node';
 import { Node2D } from '../nodes/node-2d';
 import { validateExportedValue } from '../nodes/props';
-import { ResourceManager } from '../resource/resource-manager';
+import { ResourceManager } from '../resource/manager';
 import { resolveResourceUri } from '../resource/uri';
 import { installNodeExtension, NodeViewRegistry, validateNodeRegistration } from './extension';
 import type { NodeExtension, SceneView } from './extension';
@@ -320,9 +320,7 @@ export class Game_SceneCore {
     }
     const template = options.resolveScene ? options.resolveScene(data.scene) : this.#scenes.get(data.scene);
     if (!template) {
-      throw new TypeError(
-        `${path}: scene "${data.scene}" is not loaded. Call loadScene() or registerScene() first.`,
-      );
+      throw new TypeError(`${path}: scene "${data.scene}" is not loaded. Call loadScene() or registerScene() first.`);
     }
     const overriddenTemplate: SceneNodeData = { ...template, id: data.id };
     const root = this.#restore(overriddenTemplate, `${path}<${data.scene}>`, options, [...stack, data.scene]);

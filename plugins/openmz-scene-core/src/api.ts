@@ -1,5 +1,5 @@
 import { Type } from 'typebox';
-import type { ResourceManager as SceneResourceManager } from './resource/resource-manager';
+import type { ResourceManager as SceneResourceManager } from './resource/manager';
 import { Game_SceneCore, PackedScene } from './scene/scene';
 
 export type {
@@ -26,7 +26,7 @@ export type {
 export { SceneTree2D } from './nodes/scene-tree-2d';
 export type { WorldTransform } from './nodes/scene-tree-2d';
 export * from './nodes/signal';
-export { ResourceManager } from './resource/resource-manager';
+export { ResourceManager } from './resource/manager';
 export { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from './resource/uri';
 export type { NodeExtension, NodeViewBinder, NodeViewBindings, SceneView, SceneViewMap } from './scene/extension';
 export { Game_SceneCore, PackedScene };

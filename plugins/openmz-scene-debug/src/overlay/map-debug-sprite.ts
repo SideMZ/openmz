@@ -1,5 +1,5 @@
+import { drawBoundaries } from '../inspection';
 import { CollisionOverlay } from './collision-overlay';
-import { drawBoundaries } from './inspection';
 import { createNodeOutline } from './node-outline';
 
 const CAMERA_SNAP_EPSILON = 1e-9;

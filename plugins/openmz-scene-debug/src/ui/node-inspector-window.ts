@@ -1,5 +1,5 @@
 import type { Node } from '@openmz/plugin-scene-core';
-import { Window_NodeProperties } from './node-properties';
+import { Window_NodeProperties } from './node-properties-window';
 
 export class Window_NodeInspector extends Window_Base {
   readonly tree: Window_NodeTree;

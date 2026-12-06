@@ -6,7 +6,7 @@ import type { MoveOptions, MoveResult } from '../collision/world.ts';
 import { characterFootPosition, defaultCharacterHitbox, getCharacterCollisionShape } from './character-hitbox.ts';
 import type { CharacterHitboxConfig } from './character-hitbox.ts';
 import { extractPageComments, resolveEventHitbox } from './event-hitbox.ts';
-import type { PixelMovementOptions } from './pixel-movement-options.ts';
+import type { PixelMovementOptions } from './options.ts';
 import { stepCharacterPixelMove } from './pixel-step.ts';
 
 export interface EventIntegrationOptions {

@@ -7,7 +7,7 @@ declare global {
   }
 }
 
-export { Game_MapScenes } from './manager.ts';
-export type { MapSceneSaveData } from './manager.ts';
-export { MapRenderer } from './renderer.ts';
-export type { MapSpriteView } from './renderer.ts';
+export { Game_MapScenes } from './map-scenes.ts';
+export type { MapSceneSaveData } from './map-scenes.ts';
+export { MapRenderer } from './map-renderer.ts';
+export type { MapSpriteView } from './map-renderer.ts';

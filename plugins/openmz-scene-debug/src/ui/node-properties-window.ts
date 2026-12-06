@@ -1,6 +1,6 @@
 import type { Node } from '@openmz/plugin-scene-core';
-import { wrapDebugText } from './debug-window';
-import { inspectNode } from './inspection';
+import { inspectNode } from '../inspection';
+import { wrapDebugText } from './map-debug-window';
 import { drawStatusIcon } from './status-icon';
 
 export class Window_NodeProperties extends Window_Base {

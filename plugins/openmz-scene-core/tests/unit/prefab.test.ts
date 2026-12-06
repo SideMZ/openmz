@@ -2,7 +2,7 @@ import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { Node } from '../../src/nodes/node';
 import { Node2D } from '../../src/nodes/node-2d';
 import { Prop } from '../../src/nodes/props';
-import { ResourceManager } from '../../src/resource/resource-manager';
+import { ResourceManager } from '../../src/resource/manager';
 import { Game_SceneCore, PackedScene } from '../../src/scene/scene';
 import { isSceneInstanceData } from '../../src/scene/schema';
 import type { InlineSceneNodeData, JsonValue, SceneNodeData } from '../../src/scene/schema';
@@ -273,14 +273,8 @@ describe('reusable scenes / prefabs', () => {
   it('rejects circular references, missing scenes, malformed instance objects and invalid override paths', async () => {
     const scene = createSceneCore();
     const cyclicFiles = new Map<string, JsonValue>([
-      [
-        'res://a.json',
-        { type: 'Node', id: 'a', props: {}, children: [{ id: 'b', scene: 'res://b.json' }] },
-      ],
-      [
-        'res://b.json',
-        { type: 'Node', id: 'b', props: {}, children: [{ id: 'a', scene: 'res://a.json' }] },
-      ],
+      ['res://a.json', { type: 'Node', id: 'a', props: {}, children: [{ id: 'b', scene: 'res://b.json' }] }],
+      ['res://b.json', { type: 'Node', id: 'b', props: {}, children: [{ id: 'a', scene: 'res://a.json' }] }],
     ]);
     vi.spyOn(ResourceManager, 'loadJson').mockImplementation((uri: string) => {
       const value = cyclicFiles.get(uri);

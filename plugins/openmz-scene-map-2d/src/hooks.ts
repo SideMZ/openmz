@@ -1,5 +1,5 @@
-import { defaultScenePathTemplate, Game_MapScenes } from './manager.ts';
-import { compareTilemapChildren, MapRenderer } from './renderer.ts';
+import { defaultScenePathTemplate, Game_MapScenes } from './map-scenes.ts';
+import { compareTilemapChildren, MapRenderer } from './map-renderer.ts';
 
 declare global {
   interface Spriteset_Map {

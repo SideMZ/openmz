@@ -1,6 +1,6 @@
 import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
 import { installSceneMap2D } from './hooks.ts';
-import { defaultScenePathTemplate } from './manager.ts';
+import { defaultScenePathTemplate } from './map-scenes.ts';
 
 export * from './api.ts';
 

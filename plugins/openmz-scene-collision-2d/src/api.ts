@@ -35,8 +35,8 @@ export {
 export type { CharacterHitboxConfig, CharacterHitboxShape, Vec2 } from './movement/character-hitbox.ts';
 export { extractPageComments, parseHitboxNote, resolveEventHitbox } from './movement/event-hitbox.ts';
 export type { ParsedHitboxResult } from './movement/event-hitbox.ts';
-export { installEventCollisionAndTriggers } from './movement/event-movement.ts';
-export type { EventIntegrationOptions } from './movement/event-movement.ts';
+export { installEventCollisionAndTriggers } from './movement/event.ts';
+export type { EventIntegrationOptions } from './movement/event.ts';
 export {
   createMoveToPixelTask,
   createMoveTowardCharacterTask,
@@ -44,11 +44,11 @@ export {
   stepPixelMoveTask,
 } from './movement/pixel-move-task.ts';
 export type { PixelMoveTask, PixelTaskActor, PixelTaskStepOutcome } from './movement/pixel-move-task.ts';
-export { defaultPixelMovementOptions } from './movement/pixel-movement-options.ts';
-export type { PixelMovementOptions } from './movement/pixel-movement-options.ts';
+export { defaultPixelMovementOptions } from './movement/options.ts';
+export type { PixelMovementOptions } from './movement/options.ts';
 export { stepCharacterPixelMove } from './movement/pixel-step.ts';
 export type { PixelMapMetrics, PixelMovableCharacter, PixelStepContext } from './movement/pixel-step.ts';
-export { installPlayerPixelMovement } from './movement/player-movement.ts';
+export { installPlayerPixelMovement } from './movement/player.ts';
 
 export { registerCollisionPluginCommands } from './commands.ts';
-export { installSceneCollision2D } from './install-map-collision.ts';
+export { installSceneCollision2D } from './hooks.ts';
