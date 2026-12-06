@@ -18,7 +18,7 @@ class MapSpriteView2D {
     this.#node = node;
     this.#sprite = sprite;
     sprite.addChild(this.#display);
-    void this.updateSource();
+    this.loadSource();
     this.updateDisplay();
     this.#disconnect = node.propertyChanged.connect((property) => this.onPropertyChanged(property));
   }
@@ -86,13 +86,39 @@ class MapSpriteView2D {
     this.releaseOwnedFrame();
   }
 
-  async updateSource(): Promise<void> {
+  loadSource(): void {
     const revision = ++this.#revision;
     const { texture, atlas } = this.#node;
     this.#baseTexture = undefined;
     this.#atlasTextures = undefined;
     this.#atlasFrames = undefined;
+    if (atlas) {
+      const cachedSheet = ResourceManager.getAtlas(atlas);
+      if (cachedSheet) {
+        this.#atlasTextures = new Map(Object.entries(cachedSheet.textures));
+        this.#atlasFrames = [...this.#atlasTextures.values()];
+        this.updateFrame();
+        return;
+      }
+      this.clearTexture();
+      void this.updateSource(revision, atlas, '');
+      return;
+    }
+    if (texture) {
+      const cachedTexture = ResourceManager.getTexture(texture);
+      if (cachedTexture) {
+        this.#baseTexture = cachedTexture;
+        this.updateFrame();
+        return;
+      }
+      this.clearTexture();
+      void this.updateSource(revision, '', texture);
+      return;
+    }
     this.clearTexture();
+  }
+
+  async updateSource(revision: number, atlas: string, texture: string): Promise<void> {
     try {
       if (atlas) {
         const sheet = await ResourceManager.loadAtlas(atlas);
@@ -133,7 +159,7 @@ class MapSpriteView2D {
 
   onPropertyChanged(property: string): void {
     if (property === 'atlas' || (property === 'texture' && !this.#node.atlas)) {
-      void this.updateSource();
+      this.loadSource();
     } else if (
       property === 'frame' ||
       (!this.#node.atlas && (property === 'columns' || property === 'rows' || property === 'region'))

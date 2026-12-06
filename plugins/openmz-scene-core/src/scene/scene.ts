@@ -4,7 +4,7 @@ import { Guard } from 'typebox/guard';
 import { Node } from '../nodes/node';
 import type { NodeConstructor } from '../nodes/node';
 import { Node2D } from '../nodes/node-2d';
-import { validateExportedValue } from '../nodes/props';
+import { getEditorMeta, validateExportedValue } from '../nodes/props';
 import { ResourceManager } from '../resource/manager';
 import { resolveResourceUri } from '../resource/uri';
 import { installNodeExtension, NodeViewRegistry, validateNodeRegistration } from './extension';
@@ -110,9 +110,20 @@ export class PackedScene {
   }
 }
 
+interface ResourceExportField {
+  readonly key: string;
+  readonly kind: 'texture' | 'atlas';
+}
+
+export interface NodeResources {
+  readonly textures: Array<string>;
+  readonly atlases: Array<string>;
+}
+
 export class Game_SceneCore {
   readonly registry = new Map<string, NodeConstructor>();
   readonly #schemas = new Map<string, TObject>();
+  readonly #resourceFields = new Map<string, ReadonlyArray<ResourceExportField>>();
   readonly #views = new NodeViewRegistry();
   readonly #scenes = new Map<string, SceneNodeData>();
   readonly #instances = new WeakMap<Node, SceneInstanceRecord>();
@@ -126,6 +137,16 @@ export class Game_SceneCore {
     validateNodeRegistration(node);
     this.registry.set(node.type, node);
     this.#schemas.set(node.type, Type.Object({ ...node.exports }, { additionalProperties: false }));
+    const fields: Array<ResourceExportField> = [];
+    for (const [key, schema] of Object.entries(node.exports)) {
+      const kind = getEditorMeta(schema)?.resource?.kind;
+      if (kind === 'texture') {
+        fields.push({ key, kind: 'texture' });
+      } else if (kind === 'atlas') {
+        fields.push({ key, kind: 'atlas' });
+      }
+    }
+    this.#resourceFields.set(node.type, fields);
   }
 
   getNodeSchema(type: string): TObject | undefined {
@@ -210,6 +231,52 @@ export class Game_SceneCore {
     };
 
     await visit(data, rootUri ? [rootUri] : []);
+  }
+
+  collectNodeResources(root: Node): NodeResources {
+    const textures = new Set<string>();
+    const atlases = new Set<string>();
+    const visit = (node: Node): void => {
+      const fields = this.#resourceFields.get(node.type);
+      if (fields && fields.length > 0) {
+        for (const { key, kind } of fields) {
+          if (!Guard.HasPropertyKey(node, key)) {
+            continue;
+          }
+          const value = node[key];
+          if (typeof value === 'string' && value.length > 0) {
+            if (kind === 'texture') {
+              textures.add(value);
+            } else {
+              atlases.add(value);
+            }
+          }
+        }
+      }
+      for (const child of node.children) {
+        visit(child);
+      }
+    };
+    visit(root);
+    return { textures: [...textures], atlases: [...atlases] };
+  }
+
+  async preloadNodeResources(root: Node): Promise<void> {
+    const { textures, atlases } = this.collectNodeResources(root);
+    const tasks: Array<Promise<unknown>> = [];
+    for (const uri of textures) {
+      if (!ResourceManager.getTexture(uri)) {
+        tasks.push(ResourceManager.loadTexture(uri));
+      }
+    }
+    for (const uri of atlases) {
+      if (!ResourceManager.getAtlas(uri)) {
+        tasks.push(ResourceManager.loadAtlas(uri));
+      }
+    }
+    if (tasks.length > 0) {
+      await Promise.all(tasks);
+    }
   }
 
   getInstanceScene(node: Node): string | undefined {

@@ -122,6 +122,18 @@ export function installSceneMap2D(): void {
     this._spriteset.attachMapScene($gameMap.mapId());
   };
   Scene_Map.prototype.isReady = function () {
-    return isReady.call(this) && $gameMapScenes.isReady($gameMap.mapId());
+    if (!isReady.call(this)) {
+      return false;
+    }
+    const mapId = $gameMap.mapId();
+    if (!$gameMapScenes.isReady(mapId)) {
+      return false;
+    }
+    const mounted = this._spriteset?._mapScene2D;
+    if (mounted && mounted.mapId === mapId) {
+      const cameraMoved = mounted.camera.sync($gameMap);
+      mounted.renderer.update($gameMapScenes.root(mapId), cameraMoved);
+    }
+    return true;
   };
 }

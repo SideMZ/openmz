@@ -112,8 +112,18 @@ function setupView() {
       }),
   );
 
+  const cachedTextures = new Map<string, FakeTexture>();
+  const cachedAtlases = new Map<string, { textures: Record<string, FakeTexture> }>();
+  const getTextureSpy = vi.fn((uri: string) => cachedTextures.get(uri));
+  const getAtlasSpy = vi.fn((uri: string) => cachedAtlases.get(uri));
+
   const catchException = vi.fn();
-  vi.stubGlobal('ResourceManager', { loadTexture: loadTextureSpy, loadAtlas: loadAtlasSpy });
+  vi.stubGlobal('ResourceManager', {
+    getTexture: getTextureSpy,
+    getAtlas: getAtlasSpy,
+    loadTexture: loadTextureSpy,
+    loadAtlas: loadAtlasSpy,
+  });
   vi.stubGlobal('SceneManager', { catchException });
   vi.stubGlobal(
     'Sprite',

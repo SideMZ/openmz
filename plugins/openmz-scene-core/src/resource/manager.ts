@@ -49,6 +49,8 @@ function isSpritesheetData(value: unknown): value is SpritesheetData {
 
 export class ResourceManager {
   static #resourceDir = '';
+  static readonly #loadedTextures = new Map<string, Texture>();
+  static readonly #loadedAtlases = new Map<string, Spritesheet>();
   static readonly #encryptedTextures = new Map<string, Promise<Texture>>();
   static readonly #encryptedAtlases = new Map<string, Promise<Spritesheet>>();
 
@@ -106,31 +108,59 @@ export class ResourceManager {
     }
   }
 
+  static getTexture(uri: string): Texture | undefined {
+    const url = this.resolve(uri);
+    const cached = this.#loadedTextures.get(url);
+    if (!cached) {
+      return undefined;
+    }
+    if (cached.destroyed) {
+      this.#loadedTextures.delete(url);
+      return undefined;
+    }
+    return cached;
+  }
+
+  static getAtlas(uri: string): Spritesheet | undefined {
+    const url = this.resolve(uri);
+    return this.#loadedAtlases.get(url);
+  }
+
   static async loadTexture(uri: string): Promise<Texture> {
     const url = this.resolve(uri);
-    if (!Utils.hasEncryptedImages()) {
-      const texture = await PIXI.Assets.load<Texture>(url);
-      if (!texture) {
-        throw new TypeError(`Resource "${uri}" (${url}) did not resolve to a PixiJS texture.`);
-      }
-      return texture;
+    const cached = this.#loadedTextures.get(url);
+    if (cached && !cached.destroyed) {
+      return cached;
     }
-    return this.#loadEncryptedTexture(url, uri);
+    const texture = Utils.hasEncryptedImages()
+      ? await this.#loadEncryptedTexture(url, uri)
+      : await PIXI.Assets.load<Texture>(url);
+    if (!texture) {
+      throw new TypeError(`Resource "${uri}" (${url}) did not resolve to a PixiJS texture.`);
+    }
+    this.#loadedTextures.set(url, texture);
+    return texture;
   }
 
   static async loadAtlas(uri: string): Promise<Spritesheet> {
     const url = this.resolve(uri);
-    if (!Utils.hasEncryptedImages()) {
-      const sheet = await PIXI.Assets.load<Spritesheet>(url);
-      if (!sheet?.textures) {
-        throw new TypeError(`Resource "${uri}" (${url}) is not a PixiJS spritesheet.`);
-      }
-      return sheet;
+    const cached = this.#loadedAtlases.get(url);
+    if (cached) {
+      return cached;
     }
-    return this.#loadEncryptedAtlas(url, uri);
+    const sheet = Utils.hasEncryptedImages()
+      ? await this.#loadEncryptedAtlas(url, uri)
+      : await PIXI.Assets.load<Spritesheet>(url);
+    if (!sheet?.textures) {
+      throw new TypeError(`Resource "${uri}" (${url}) is not a PixiJS spritesheet.`);
+    }
+    this.#loadedAtlases.set(url, sheet);
+    return sheet;
   }
 
   static clear(): void {
+    this.#loadedTextures.clear();
+    this.#loadedAtlases.clear();
     this.#encryptedTextures.clear();
     this.#encryptedAtlases.clear();
   }

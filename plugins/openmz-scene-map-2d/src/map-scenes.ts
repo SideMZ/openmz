@@ -63,13 +63,47 @@ export class Game_MapScenes {
     return !this.#pendingLoads.has(mapId);
   }
 
-  #mountLoaded(mapId: number, data: SceneNodeData): Node {
-    const root = this.#scene.instantiate(data);
+  #mountRoot(mapId: number, root: Node): Node {
     this.#roots.set(mapId, root);
     if (this.#activeMapId === mapId) {
       root.activateTree();
     }
     return root;
+  }
+
+  #collectUncachedResources(root: Node) {
+    const { textures, atlases } = this.#scene.collectNodeResources(root);
+    return {
+      textures: textures.filter((uri) => !ResourceManager.getTexture(uri)),
+      atlases: atlases.filter((uri) => !ResourceManager.getAtlas(uri)),
+    };
+  }
+
+  #preloadAndMount(mapId: number, root: Node, generation: number): Node | Promise<Node | undefined> {
+    const { textures, atlases } = this.#collectUncachedResources(root);
+    if (textures.length === 0 && atlases.length === 0) {
+      return this.#mountRoot(mapId, root);
+    }
+    return Promise.all([
+      ...textures.map((uri) => ResourceManager.loadTexture(uri)),
+      ...atlases.map((uri) => ResourceManager.loadAtlas(uri)),
+    ]).then(() => {
+      if (generation !== this.#generation) {
+        return undefined;
+      }
+      return this.#mountRoot(mapId, root);
+    });
+  }
+
+  #trackPending(mapId: number, task: Promise<Node | undefined>): Promise<Node | undefined> {
+    this.#pendingLoads.set(mapId, task);
+    const cleanup = () => {
+      if (this.#pendingLoads.get(mapId) === task) {
+        this.#pendingLoads.delete(mapId);
+      }
+    };
+    void task.then(cleanup, cleanup);
+    return task;
   }
 
   activateMap(mapId: number, sceneUri?: string): Promise<Node | undefined> {
@@ -83,8 +117,37 @@ export class Game_MapScenes {
     this.#activeMapId = mapId;
     const existing = this.#roots.get(mapId);
     if (existing) {
-      existing.activateTree();
-      return Promise.resolve(existing);
+      const pending = this.#pendingLoads.get(mapId);
+      if (pending) {
+        return pending;
+      }
+      const { textures, atlases } = this.#collectUncachedResources(existing);
+      if (textures.length === 0 && atlases.length === 0) {
+        existing.activateTree();
+        return Promise.resolve(existing);
+      }
+      const generation = this.#generation;
+      const task = Promise.all([
+        ...textures.map((uri) => ResourceManager.loadTexture(uri)),
+        ...atlases.map((uri) => ResourceManager.loadAtlas(uri)),
+      ]).then(
+        () => {
+          if (generation !== this.#generation) {
+            return undefined;
+          }
+          if (this.#activeMapId === mapId) {
+            existing.activateTree();
+          }
+          return existing;
+        },
+        (error: unknown) => {
+          if (generation === this.#generation) {
+            throw error;
+          }
+          return undefined;
+        },
+      );
+      return this.#trackPending(mapId, task);
     }
     if (!sceneUri) {
       return Promise.resolve(undefined);
@@ -102,13 +165,13 @@ export class Game_MapScenes {
         }
         const data = readSceneData(raw);
         if (collectSceneRefs(data).length === 0) {
-          return this.#mountLoaded(mapId, data);
+          return this.#preloadAndMount(mapId, this.#scene.instantiate(data), generation);
         }
         return this.#scene.preloadSceneRefs(data, sceneUri).then(() => {
           if (generation !== this.#generation) {
             return undefined;
           }
-          return this.#mountLoaded(mapId, data);
+          return this.#preloadAndMount(mapId, this.#scene.instantiate(data), generation);
         });
       },
       (error: unknown) => {
@@ -119,14 +182,7 @@ export class Game_MapScenes {
       },
     );
 
-    this.#pendingLoads.set(mapId, task);
-    const cleanup = () => {
-      if (this.#pendingLoads.get(mapId) === task) {
-        this.#pendingLoads.delete(mapId);
-      }
-    };
-    void task.then(cleanup, cleanup);
-    return task;
+    return this.#trackPending(mapId, task);
   }
 
   reset(): void {

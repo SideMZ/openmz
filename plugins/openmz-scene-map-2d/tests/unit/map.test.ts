@@ -1,4 +1,4 @@
-import { Bounds, Container, Point, RenderLayer } from 'pixi.js';
+import { Bounds, Container, Point, RenderLayer, Texture } from 'pixi.js';
 import { afterEach, assert, expect, expectTypeOf, it, vi } from 'vitest';
 import { Game_SceneCore, Node, Node2D, ResourceManager } from '@openmz/plugin-scene-core';
 import type { JsonValue } from '@openmz/plugin-scene-core';
@@ -532,18 +532,17 @@ it('reports a failed map load once even when the scene mounts its spriteset', as
   map.destroy();
 });
 
-it.each([
-  { scene: true },
-  { scene: '   ' },
-  { scene: 'data/scenes/Map001.json' },
-])('reports invalid <scene:...> map meta tag %o', (meta) => {
-  const { getGameMap, catchException } = setup({ 1: meta });
-  const loadSpy = vi.spyOn(ResourceManager, 'loadJson');
-  getGameMap().setup(1);
-  expect(loadSpy).not.toHaveBeenCalled();
-  expect(catchException).toHaveBeenCalledOnce();
-  expect(catchException.mock.calls[0]?.[0]).toBeInstanceOf(TypeError);
-});
+it.each([{ scene: true }, { scene: '   ' }, { scene: 'data/scenes/Map001.json' }])(
+  'reports invalid <scene:...> map meta tag %o',
+  (meta) => {
+    const { getGameMap, catchException } = setup({ 1: meta });
+    const loadSpy = vi.spyOn(ResourceManager, 'loadJson');
+    getGameMap().setup(1);
+    expect(loadSpy).not.toHaveBeenCalled();
+    expect(catchException).toHaveBeenCalledOnce();
+    expect(catchException.mock.calls[0]?.[0]).toBeInstanceOf(TypeError);
+  },
+);
 
 it('stores loaded scene roots by map ID', () => {
   const { dataManager, restoreRoot } = setup();
@@ -887,4 +886,66 @@ it('keeps adjacent building sprites seam-free when camera display coordinates la
   }
 
   map.destroy();
+});
+
+it('preloads deduplicated texture resources during map activation and mounts synchronously in Scene_Map.isReady', async () => {
+  const { Prop } = await import('@openmz/plugin-scene-core');
+  const { scene, MapScene, getGameMap } = setup({
+    1: { scene: 'res://data/scenes/Map001.json' },
+  });
+  const TexturedProp = Node.make({
+    type: 'TexturedProp',
+    extends: Node2D,
+    exports: {
+      texture: Prop.resource({ default: '', kind: 'texture' }),
+    },
+  });
+  scene.register(TexturedProp);
+
+  let resolveTexture!: (value: Texture) => void;
+  const loadedTexture = Texture.EMPTY;
+  const getTexture = vi.spyOn(ResourceManager, 'getTexture').mockReturnValue(undefined);
+  const loadTexture = vi.spyOn(ResourceManager, 'loadTexture').mockImplementation(
+    () =>
+      new Promise<Texture>((resolve) => {
+        resolveTexture = (value) => {
+          getTexture.mockReturnValue(value);
+          resolve(value);
+        };
+      }),
+  );
+
+  const bound = vi.fn();
+  scene.extendNode('TexturedProp', {
+    views: {
+      'openmz-scene-map/2d'() {
+        bound();
+      },
+    },
+  });
+  vi.spyOn(ResourceManager, 'loadJson').mockResolvedValueOnce({
+    type: 'Node',
+    id: 'map1',
+    props: {},
+    children: [
+      { type: 'TexturedProp', id: 'a', props: { texture: 'res://img/trees/Oak.png' }, children: [] },
+      { type: 'TexturedProp', id: 'b', props: { texture: 'res://img/trees/Oak.png' }, children: [] },
+    ],
+  });
+
+  getGameMap().setup(1);
+  const mapScene = new MapScene();
+  mapScene.createSpriteset();
+
+  // Deduplicated texture load starts before Scene_Map.isReady returns true.
+  await vi.waitFor(() => expect(loadTexture).toHaveBeenCalledExactlyOnceWith('res://img/trees/Oak.png'));
+  expect(mapScene.isReady()).toBe(false);
+  expect(bound).not.toHaveBeenCalled();
+
+  resolveTexture(loadedTexture);
+  await vi.waitFor(() => expect(mapScene.isReady()).toBe(true));
+  // Scene tree is mounted synchronously inside isReady(), before start() or update().
+  expect(bound).toHaveBeenCalledTimes(2);
+  expect(mapScene._spriteset._tilemap.children).toHaveLength(2);
+  mapScene.destroy();
 });
