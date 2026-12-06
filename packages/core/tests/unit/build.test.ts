@@ -121,6 +121,42 @@ test('preserves prototype.initialize on every instantiable vanilla MZ class', as
   }
 });
 
+test('defines Sprite_Name.prototype.name and Window_NameEdit.prototype.name over PIXI.Container', async () => {
+  const runtimeFiles = [
+    'js/libs/pixi.js',
+    'js/rmmz_core.js',
+    'js/rmmz_sprites.js',
+    'js/rmmz_windows.js',
+  ];
+  const context: Record<string, unknown> = {
+    navigator: { userAgent: '' },
+    document: {
+      createElement: () => ({ getContext: () => null, style: {} }),
+      addEventListener: () => {},
+      body: { append: () => {}, getElementsByTagName: () => [] },
+    },
+    performance: { now: () => 0 },
+    console,
+    setTimeout,
+    clearTimeout,
+    URL,
+    Blob,
+  };
+  context.window = context;
+  context.self = context;
+  context.globalThis = context;
+  for (const file of runtimeFiles) {
+    const source = await readFile(join(runtime.outDir, file), 'utf8');
+    runInNewContext(source, context, { filename: file });
+  }
+  const PIXI = context.PIXI as { Container: { prototype: Record<string, unknown> } };
+  const Sprite_Name = context.Sprite_Name as { prototype: Record<string, unknown> };
+  const Window_NameEdit = context.Window_NameEdit as { prototype: Record<string, unknown> };
+  assert.equal(Object.hasOwn(PIXI.Container.prototype, 'name'), false);
+  assert.equal(typeof Object.getOwnPropertyDescriptor(Sprite_Name.prototype, 'name')?.value, 'function');
+  assert.equal(typeof Object.getOwnPropertyDescriptor(Window_NameEdit.prototype, 'name')?.value, 'function');
+});
+
 test('builds a complete prototype runtime', async () => {
   assert(runtime.files.includes('js/libs/pixi.js'));
   assert(runtime.files.includes('js/libs/effekseer.wasm'));

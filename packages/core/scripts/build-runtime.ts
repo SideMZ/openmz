@@ -2,6 +2,7 @@ import type { RuntimeMetadata } from '@openmz-internal/release-spec';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Lang, parse } from '@ast-grep/napi';
 import { bundleScript, formatOutput, restorePixiInitializers, transformClasses } from '@openmz-internal/build-utils';
 import { coreScripts, isVersion, runtimeFormat, statePath } from '@openmz-internal/release-spec';
 import { emitEngineSource } from './emit-engine.ts';
@@ -32,12 +33,45 @@ if (
 }
 const { version: pixiVersion, license: pixiLicense } = pixiPackage;
 
+function stripContainerNameAccessor(code: string) {
+  const root = parse(Lang.JavaScript, code).root();
+  const accessors = root.findAll({
+    rule: {
+      kind: 'method_definition',
+      has: { field: 'name', regex: '^name$' },
+    },
+  });
+  if (accessors.length !== 2) {
+    throw new Error(`Expected 2 Container#name accessors in findMixin.mjs, found ${accessors.length}`);
+  }
+  return root.commitEdits(
+    accessors.map((node) => {
+      const next = node.next();
+      if (next?.text() === ',') {
+        return { startPos: node.range().start.index, endPos: next.range().end.index, insertedText: '' };
+      }
+      return node.replace('');
+    }),
+  );
+}
+
 const libraryProcessors = new Map<string, (sourcePath: string, metadata: RuntimeMetadata) => Promise<string | Buffer>>([
   [
     'pixi.js',
     async (sourcePath, metadata) => {
       const pixi = await bundleScript(sourcePath, {
         name: 'PIXI',
+        plugins: [
+          {
+            name: 'strip-container-name',
+            transform(code, id) {
+              if (!/[\\/]findMixin\.mjs$/.test(id)) {
+                return null;
+              }
+              return stripContainerNameAccessor(code);
+            },
+          },
+        ],
         banner: `/*! PixiJS v${metadata.pixiVersion} | ${pixiLicense} | https://pixijs.com
  * Modified by OpenMZ v${metadata.version} | https://github.com/enpitsuLin/openmz
  * Runtime format: ${metadata.format}; modern JavaScript syntax preserved.
