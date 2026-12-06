@@ -11,15 +11,24 @@ export interface TilePassabilityMap {
   isPassable(x: number, y: number, d: number): boolean;
   isLoopHorizontal?(): boolean;
   isLoopVertical?(): boolean;
+  mapId?(): number;
+  tilesetId?(): number;
+  readonly _tileEvents?: ReadonlyArray<unknown>;
 }
 
 const DEFAULT_EDGE_THICKNESS = 2;
 
+const BIT_DOWN = 1;
+const BIT_LEFT = 2;
+const BIT_RIGHT = 4;
+const BIT_UP = 8;
+const BIT_CACHED = 16;
+
 const DIRECTIONS = [
-  { d: 8, reverse: 2, dx: 0, dy: -1 },
-  { d: 6, reverse: 4, dx: 1, dy: 0 },
-  { d: 2, reverse: 8, dx: 0, dy: 1 },
-  { d: 4, reverse: 6, dx: -1, dy: 0 },
+  { d: 8, bit: BIT_UP, reverseBit: BIT_DOWN, dx: 0, dy: -1 },
+  { d: 6, bit: BIT_RIGHT, reverseBit: BIT_LEFT, dx: 1, dy: 0 },
+  { d: 2, bit: BIT_DOWN, reverseBit: BIT_UP, dx: 0, dy: 1 },
+  { d: 4, bit: BIT_LEFT, reverseBit: BIT_RIGHT, dx: -1, dy: 0 },
 ] as const;
 
 function wrapCoordinate(value: number, size: number, loop: boolean): number {
@@ -30,8 +39,74 @@ function wrapCoordinate(value: number, size: number, loop: boolean): number {
   return mod < 0 ? mod + size : mod;
 }
 
-function isTileFullyBlocked(map: TilePassabilityMap, x: number, y: number): boolean {
-  return !map.isPassable(x, y, 8) && !map.isPassable(x, y, 6) && !map.isPassable(x, y, 2) && !map.isPassable(x, y, 4);
+function readTileFlagsUncached(map: TilePassabilityMap, x: number, y: number): number {
+  let flags = BIT_CACHED;
+  if (map.isPassable(x, y, 2)) {
+    flags |= BIT_DOWN;
+  }
+  if (map.isPassable(x, y, 4)) {
+    flags |= BIT_LEFT;
+  }
+  if (map.isPassable(x, y, 6)) {
+    flags |= BIT_RIGHT;
+  }
+  if (map.isPassable(x, y, 8)) {
+    flags |= BIT_UP;
+  }
+  return flags;
+}
+
+/**
+ * Lazy per-tile 4-direction passability bitmask cache (`Uint8Array`, 1 byte per tile).
+ * Automatically invalidates when map dimensions, map ID, or tileset ID change, and
+ * bypasses caching when dynamic tile events are active on the map.
+ */
+export class TilePassabilityCache {
+  #map?: TilePassabilityMap;
+  #width = 0;
+  #height = 0;
+  #mapId?: number;
+  #tilesetId?: number;
+  #flags?: Uint8Array;
+
+  invalidate(): void {
+    this.#flags = undefined;
+  }
+
+  getTileFlags(map: TilePassabilityMap, x: number, y: number): number {
+    if (map._tileEvents && map._tileEvents.length > 0) {
+      return readTileFlagsUncached(map, x, y);
+    }
+
+    const width = map.width();
+    const height = map.height();
+    const mapId = map.mapId?.();
+    const tilesetId = map.tilesetId?.();
+
+    if (
+      !this.#flags ||
+      this.#map !== map ||
+      this.#width !== width ||
+      this.#height !== height ||
+      this.#mapId !== mapId ||
+      this.#tilesetId !== tilesetId
+    ) {
+      this.#map = map;
+      this.#width = width;
+      this.#height = height;
+      this.#mapId = mapId;
+      this.#tilesetId = tilesetId;
+      this.#flags = new Uint8Array(Math.max(0, width * height));
+    }
+
+    const index = y * width + x;
+    let flags = this.#flags[index];
+    if ((flags & BIT_CACHED) === 0) {
+      flags = readTileFlagsUncached(map, x, y);
+      this.#flags[index] = flags;
+    }
+    return flags;
+  }
 }
 
 /**
@@ -42,6 +117,7 @@ export function collectTileObstacles(
   map: TilePassabilityMap,
   bounds: AABB,
   edgeThickness = DEFAULT_EDGE_THICKNESS,
+  cache?: TilePassabilityCache,
 ): Array<RectShape> {
   const tw = map.tileWidth();
   const th = map.tileHeight();
@@ -61,6 +137,9 @@ export function collectTileObstacles(
 
   const halfEdge = Math.min(edgeThickness * 0.5, tw * 0.25, th * 0.25);
   const obstacles: Array<RectShape> = [];
+  const flagsOf = cache
+    ? (x: number, y: number) => cache.getTileFlags(map, x, y)
+    : (x: number, y: number) => readTileFlagsUncached(map, x, y);
 
   for (let ty = minTy; ty <= maxTy; ty++) {
     const wrappedTy = wrapCoordinate(ty, mapHeight, loopV);
@@ -74,23 +153,28 @@ export function collectTileObstacles(
         continue;
       }
 
-      if (isTileFullyBlocked(map, wrappedTx, wrappedTy)) {
+      const flags = flagsOf(wrappedTx, wrappedTy);
+      if ((flags & 0x0f) === 0) {
         obstacles.push(createRectShape(px, py, px + tw, py + th));
         continue;
       }
 
       // Partially passable tile: emit thin edge barriers for directional blocks against passable neighbors.
-      for (const { d, reverse, dx, dy } of DIRECTIONS) {
+      for (const { d, bit, reverseBit, dx, dy } of DIRECTIONS) {
         // Avoid emitting duplicate shared edges when the adjacent tile was already visited in this bounds loop.
         if ((d === 8 && ty > minTy) || (d === 4 && tx > minTx)) {
           continue;
         }
         const nx = wrapCoordinate(wrappedTx + dx, mapWidth, loopH);
         const ny = wrapCoordinate(wrappedTy + dy, mapHeight, loopV);
-        if (!map.isValid(nx, ny) || isTileFullyBlocked(map, nx, ny)) {
+        if (!map.isValid(nx, ny)) {
           continue;
         }
-        const blocked = !map.isPassable(wrappedTx, wrappedTy, d) || !map.isPassable(nx, ny, reverse);
+        const neighborFlags = flagsOf(nx, ny);
+        if ((neighborFlags & 0x0f) === 0) {
+          continue;
+        }
+        const blocked = (flags & bit) === 0 || (neighborFlags & reverseBit) === 0;
         if (!blocked) {
           continue;
         }

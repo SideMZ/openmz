@@ -173,6 +173,173 @@ function overlapCircleRect(circle: CircleShape, rect: RectShape): OverlapResult 
   return { x: 0, y: depth, depth };
 }
 
+/** Hit information returned by analytical ray-vs-shape intersection tests. */
+export interface ShapeRaycastHit {
+  readonly distance: number;
+  readonly x: number;
+  readonly y: number;
+  readonly normalX: number;
+  readonly normalY: number;
+}
+
+function raycastRect(
+  originX: number,
+  originY: number,
+  dirX: number,
+  dirY: number,
+  maxDistance: number,
+  rect: RectShape,
+): ShapeRaycastHit | undefined {
+  let tMin = 0;
+  let tMax = maxDistance;
+  let hitNormalX = 0;
+  let hitNormalY = 0;
+
+  if (Math.abs(dirX) <= EPSILON) {
+    if (originX < rect.minX || originX > rect.maxX) {
+      return undefined;
+    }
+  } else {
+    const invDx = 1 / dirX;
+    let t1 = (rect.minX - originX) * invDx;
+    let t2 = (rect.maxX - originX) * invDx;
+    let nx = -1;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+      nx = 1;
+    }
+    if (t1 > tMin) {
+      tMin = t1;
+      hitNormalX = nx;
+      hitNormalY = 0;
+    }
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) {
+      return undefined;
+    }
+  }
+
+  if (Math.abs(dirY) <= EPSILON) {
+    if (originY < rect.minY || originY > rect.maxY) {
+      return undefined;
+    }
+  } else {
+    const invDy = 1 / dirY;
+    let t1 = (rect.minY - originY) * invDy;
+    let t2 = (rect.maxY - originY) * invDy;
+    let ny = -1;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+      ny = 1;
+    }
+    if (t1 > tMin) {
+      tMin = t1;
+      hitNormalX = 0;
+      hitNormalY = ny;
+    }
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) {
+      return undefined;
+    }
+  }
+
+  if (tMin < 0 || tMin > maxDistance) {
+    return undefined;
+  }
+
+  // Origin starts inside the rectangle: return distance 0 with opposite ray direction normal.
+  if (hitNormalX === 0 && hitNormalY === 0) {
+    hitNormalX = -dirX;
+    hitNormalY = -dirY;
+  }
+
+  return {
+    distance: tMin,
+    x: originX + dirX * tMin,
+    y: originY + dirY * tMin,
+    normalX: hitNormalX,
+    normalY: hitNormalY,
+  };
+}
+
+function raycastCircle(
+  originX: number,
+  originY: number,
+  dirX: number,
+  dirY: number,
+  maxDistance: number,
+  circle: CircleShape,
+): ShapeRaycastHit | undefined {
+  const ocX = originX - circle.cx;
+  const ocY = originY - circle.cy;
+  const radiusSq = circle.radius * circle.radius;
+  const c = ocX * ocX + ocY * ocY - radiusSq;
+
+  // Origin starts inside or on the boundary of the circle.
+  if (c <= 0) {
+    const dist = Math.hypot(ocX, ocY);
+    return {
+      distance: 0,
+      x: originX,
+      y: originY,
+      normalX: dist > EPSILON ? ocX / dist : -dirX,
+      normalY: dist > EPSILON ? ocY / dist : -dirY,
+    };
+  }
+
+  // Ray is pointing away from the circle center.
+  const b = ocX * dirX + ocY * dirY;
+  if (b > 0) {
+    return undefined;
+  }
+
+  const disc = b * b - c;
+  if (disc < 0) {
+    return undefined;
+  }
+
+  const t = -b - Math.sqrt(disc);
+  if (t < 0 || t > maxDistance) {
+    return undefined;
+  }
+
+  const hitX = originX + dirX * t;
+  const hitY = originY + dirY * t;
+  const nx = (hitX - circle.cx) / circle.radius;
+  const ny = (hitY - circle.cy) / circle.radius;
+  return { distance: t, x: hitX, y: hitY, normalX: nx, normalY: ny };
+}
+
+/**
+ * Intersect a ray starting at `(originX, originY)` along `(dirX, dirY)` up to `maxDistance`
+ * against a `CollisionShape`. The direction vector does not need to be pre-normalized.
+ */
+export function raycastShape(
+  originX: number,
+  originY: number,
+  dirX: number,
+  dirY: number,
+  maxDistance: number,
+  shape: CollisionShape,
+): ShapeRaycastHit | undefined {
+  if (maxDistance < 0) {
+    return undefined;
+  }
+  const len = Math.hypot(dirX, dirY);
+  if (len <= EPSILON) {
+    return undefined;
+  }
+  const ndx = dirX / len;
+  const ndy = dirY / len;
+  return shape.kind === 'rect'
+    ? raycastRect(originX, originY, ndx, ndy, maxDistance, shape)
+    : raycastCircle(originX, originY, ndx, ndy, maxDistance, shape);
+}
+
 /**
  * Compute the minimum translation vector (MTV) to push shape `a` out of shape `b`.
  * Returns `undefined` when the two shapes do not overlap.

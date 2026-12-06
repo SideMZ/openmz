@@ -4,6 +4,7 @@ import {
   computeOverlap,
   createCircleShape,
   createRectShape,
+  raycastShape,
   shapeBounds,
   translateShape,
 } from '../../src/collision/shapes.ts';
@@ -81,5 +82,35 @@ describe('shapes', () => {
     }
     expect(inside.x).toBeCloseTo(-8, 6);
     expect(inside.y).toBeCloseTo(0, 6);
+  });
+
+  it('computes analytical raycast hits against rects and circles', () => {
+    const rect = createRectShape(50, 20, 90, 60);
+    const hitRect = raycastShape(10, 40, 2, 0, 100, rect);
+    expect(hitRect).toBeDefined();
+    expect(hitRect?.distance).toBeCloseTo(40, 5);
+    expect(hitRect?.x).toBeCloseTo(50, 5);
+    expect(hitRect?.y).toBeCloseTo(40, 5);
+    expect(hitRect?.normalX).toBeCloseTo(-1, 5);
+    expect(hitRect?.normalY).toBeCloseTo(0, 5);
+
+    expect(raycastShape(10, 40, 1, 0, 30, rect)).toBeUndefined();
+    expect(raycastShape(10, 40, -1, 0, 100, rect)).toBeUndefined();
+
+    // Origin inside rect returns distance 0.
+    const insideRect = raycastShape(60, 40, 1, 0, 50, rect);
+    expect(insideRect?.distance).toBe(0);
+
+    const circle = createCircleShape(100, 40, 15);
+    const hitCircle = raycastShape(20, 40, 1, 0, 200, circle);
+    expect(hitCircle).toBeDefined();
+    expect(hitCircle?.distance).toBeCloseTo(65, 5);
+    expect(hitCircle?.x).toBeCloseTo(85, 5);
+    expect(hitCircle?.normalX).toBeCloseTo(-1, 5);
+    expect(hitCircle?.normalY).toBeCloseTo(0, 5);
+
+    // Origin inside circle returns distance 0.
+    const insideCircle = raycastShape(100, 40, 0, 1, 50, circle);
+    expect(insideCircle?.distance).toBe(0);
   });
 });

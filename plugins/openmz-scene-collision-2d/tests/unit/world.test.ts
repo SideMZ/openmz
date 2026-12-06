@@ -1,5 +1,5 @@
 import { Node, Node2D } from '@openmz/plugin-scene-core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Collider2D } from '../../src/collision/collider-2d.ts';
 import { createCircleShape, createRectShape } from '../../src/collision/shapes.ts';
 import { SpatialHash } from '../../src/collision/spatial-hash.ts';
@@ -412,6 +412,96 @@ describe('MapCollisionWorld', () => {
     const actor = createRectShape(20, 40, 30, 50);
     expect(world.canSweep(actor, 25, 0, { maxStep: 4 })).toBe(true);
     expect(world.canSweep(actor, 80, 0, { maxStep: 4 })).toBe(false);
+    world.dispose();
+  });
+
+  it('casts rays against colliders, triggers, and blocked tiles returning the closest hit', () => {
+    const tileMap = createMockTileMap({
+      width: 10,
+      height: 5,
+      tileSize: 48,
+      blockedTiles: [[4, 1]],
+    });
+    const root = new Node2D('root');
+    const trigger = new Collider2D('sensor');
+    trigger.x = 80;
+    trigger.y = 50;
+    trigger.width = 20;
+    trigger.height = 40;
+    trigger.anchorX = 0;
+    trigger.anchorY = 0;
+    trigger.isTrigger = true;
+
+    const pillar = new Collider2D('pillar');
+    pillar.x = 140;
+    pillar.y = 72;
+    pillar.shape = 'circle';
+    pillar.radius = 12;
+    pillar.anchorX = 0.5;
+    pillar.anchorY = 0.5;
+
+    root.addChild(trigger);
+    root.addChild(pillar);
+
+    const world = new MapCollisionWorld();
+    world.setTileMap(tileMap);
+    world.setRoot(root);
+
+    // Default ray ignores triggers and hits the closer pillar before the blocked tile at x=192.
+    const hitSolid = world.raycast(20, 72, 1, 0, 300);
+    expect(hitSolid?.collider).toBe(pillar);
+    expect(hitSolid?.isTile).toBe(false);
+    expect(hitSolid?.distance).toBeCloseTo(108, 4);
+
+    // With includeTriggers, the closer trigger at x=80 is hit first.
+    const hitTrigger = world.raycast(20, 72, 1, 0, 300, { includeTriggers: true });
+    expect(hitTrigger?.collider).toBe(trigger);
+    expect(hitTrigger?.distance).toBeCloseTo(60, 4);
+
+    // Excluding the pillar hits the blocked tile (4, 1) at x=192.
+    const hitTile = world.raycast(20, 72, 1, 0, 300, { exclude: new Set([pillar]) });
+    expect(hitTile?.isTile).toBe(true);
+    expect(hitTile?.collider).toBeUndefined();
+    expect(hitTile?.distance).toBeCloseTo(172, 4);
+    world.dispose();
+  });
+
+  it('caches tile passability lookups and refreshes on invalidateTileCache or tileset change', () => {
+    let tilesetId = 1;
+    let blocked = false;
+    const isPassable = vi.fn((x: number, y: number) => !(blocked && x === 2 && y === 1));
+    const tileMap: TilePassabilityMap = {
+      tileWidth: () => 48,
+      tileHeight: () => 48,
+      width: () => 5,
+      height: () => 5,
+      isValid: (x, y) => x >= 0 && y >= 0 && x < 5 && y < 5,
+      isPassable,
+      mapId: () => 1,
+      tilesetId: () => tilesetId,
+    };
+
+    const world = new MapCollisionWorld();
+    world.setTileMap(tileMap);
+
+    const probe = createCircleShape(120, 72, 10);
+    expect(world.testOverlap(probe)).toBe(false);
+    const firstCount = isPassable.mock.calls.length;
+    expect(firstCount).toBeGreaterThan(0);
+
+    // Second query on the same region hits the cache without calling isPassable again.
+    expect(world.testOverlap(probe)).toBe(false);
+    expect(isPassable.mock.calls.length).toBe(firstCount);
+
+    // Manual invalidation picks up mutated passability.
+    blocked = true;
+    world.invalidateTileCache();
+    expect(world.testOverlap(probe)).toBe(true);
+
+    // Tileset ID change auto-invalidates cache.
+    blocked = false;
+    tilesetId = 2;
+    expect(world.testOverlap(probe)).toBe(false);
     world.dispose();
   });
 });

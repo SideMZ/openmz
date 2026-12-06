@@ -1,10 +1,18 @@
 import { SceneTree2D } from '@openmz/plugin-scene-core';
 import type { Node } from '@openmz/plugin-scene-core';
 import { Collider2D } from './collider-2d.ts';
-import { aabbIntersects, computeOverlap, expandAabb, shapeBounds, translateShape, unionAabb } from './shapes.ts';
+import {
+  aabbIntersects,
+  computeOverlap,
+  expandAabb,
+  raycastShape,
+  shapeBounds,
+  translateShape,
+  unionAabb,
+} from './shapes.ts';
 import type { AABB, CollisionShape } from './shapes.ts';
 import { SpatialHash } from './spatial-hash.ts';
-import { collectTileObstacles } from './tile-collider.ts';
+import { collectTileObstacles, TilePassabilityCache } from './tile-collider.ts';
 import type { TilePassabilityMap } from './tile-collider.ts';
 import { TriggerTracker } from './triggers.ts';
 import type { TriggerBody, TriggerUpdateResult } from './triggers.ts';
@@ -62,6 +70,20 @@ export interface SweepOptions extends CollisionQueryOptions {
   readonly skipSync?: boolean;
 }
 
+export interface RaycastOptions extends CollisionQueryOptions {
+  readonly skipSync?: boolean;
+}
+
+export interface RaycastHit {
+  readonly distance: number;
+  readonly x: number;
+  readonly y: number;
+  readonly normalX: number;
+  readonly normalY: number;
+  readonly collider?: Collider2D;
+  readonly isTile: boolean;
+}
+
 export interface MoveResult {
   readonly x: number;
   readonly y: number;
@@ -98,6 +120,7 @@ export interface MapCollisionWorldOptions {
 export class MapCollisionWorld {
   readonly #spatialHash: SpatialHash<ColliderEntry>;
   readonly #triggers = new TriggerTracker();
+  readonly #tileCache = new TilePassabilityCache();
   readonly #tree = new SceneTree2D<ColliderEntry>({
     properties: COLLIDER_PROPS,
     bind(node) {
@@ -166,7 +189,14 @@ export class MapCollisionWorld {
   }
 
   setTileMap(tileMap: TilePassabilityMap | undefined): void {
-    this.#tileMap = tileMap;
+    if (tileMap !== this.#tileMap) {
+      this.#tileMap = tileMap;
+      this.#tileCache.invalidate();
+    }
+  }
+
+  invalidateTileCache(): void {
+    this.#tileCache.invalidate();
   }
 
   sync(): void {
@@ -308,6 +338,65 @@ export class MapCollisionWorld {
     return true;
   }
 
+  /**
+   * Cast a ray from `(originX, originY)` along `(dirX, dirY)` up to `maxDistance` pixels.
+   * Returns the nearest hit (solid collider, tile obstacle, extra obstacle, or trigger if `includeTriggers` is true).
+   */
+  raycast(
+    originX: number,
+    originY: number,
+    dirX: number,
+    dirY: number,
+    maxDistance: number,
+    options: RaycastOptions = {},
+  ): RaycastHit | undefined {
+    if (maxDistance < 0) {
+      return undefined;
+    }
+    const len = Math.hypot(dirX, dirY);
+    if (len <= EPSILON) {
+      return undefined;
+    }
+    if (!options.skipSync) {
+      this.sync();
+    }
+    const ndx = dirX / len;
+    const ndy = dirY / len;
+    const endX = originX + ndx * maxDistance;
+    const endY = originY + ndy * maxDistance;
+    const rayBounds: AABB = {
+      minX: Math.min(originX, endX),
+      minY: Math.min(originY, endY),
+      maxX: Math.max(originX, endX),
+      maxY: Math.max(originY, endY),
+    };
+
+    const obstacles = this.#collectObstacles(rayBounds, options, options.includeTriggers ?? false);
+    let best: RaycastHit | undefined;
+    let bestDist = maxDistance;
+
+    for (const obstacle of obstacles) {
+      if (!aabbIntersects(rayBounds, obstacle.bounds)) {
+        continue;
+      }
+      const hit = raycastShape(originX, originY, ndx, ndy, bestDist, obstacle.shape);
+      if (hit && (!best || hit.distance < bestDist)) {
+        bestDist = hit.distance;
+        best = {
+          distance: hit.distance,
+          x: hit.x,
+          y: hit.y,
+          normalX: hit.normalX,
+          normalY: hit.normalY,
+          collider: obstacle.collider,
+          isTile: obstacle.isTile,
+        };
+      }
+    }
+
+    return best;
+  }
+
   moveAndSlide(shape: CollisionShape, dx: number, dy: number, options: MoveOptions = {}): MoveResult {
     this.sync();
     const maxStep = Math.max(1, options.maxStep ?? DEFAULT_MAX_STEP);
@@ -418,6 +507,7 @@ export class MapCollisionWorld {
 
   dispose(): void {
     this.#unmount();
+    this.#tileCache.invalidate();
     this.#root = undefined;
     this.#tileMap = undefined;
   }
@@ -544,6 +634,10 @@ export class MapCollisionWorld {
   }
 
   #collectSolidObstacles(bounds: AABB, options: CollisionQueryOptions): Array<ResolvedObstacle> {
+    return this.#collectObstacles(bounds, options, false);
+  }
+
+  #collectObstacles(bounds: AABB, options: CollisionQueryOptions, includeTriggers: boolean): Array<ResolvedObstacle> {
     const mask = options.mask ?? ALL_LAYERS;
     const layer = options.layer ?? ALL_LAYERS;
     const includeTiles = options.includeTiles ?? true;
@@ -555,7 +649,7 @@ export class MapCollisionWorld {
       const queryBounds = translateAabb(searchBounds, -ox, -oy);
       this.#spatialHash.forEachInBounds(queryBounds, (entry) => {
         const { node } = entry;
-        if (node.isTrigger || exclude?.has(node) || !node.matches(mask, layer)) {
+        if ((!includeTriggers && node.isTrigger) || exclude?.has(node) || !node.matches(mask, layer)) {
           return;
         }
         obstacles.push({
@@ -569,7 +663,7 @@ export class MapCollisionWorld {
 
     const tileMap = this.#tileMap ?? this.#tileMapProvider?.();
     if (includeTiles && tileMap) {
-      for (const rect of collectTileObstacles(tileMap, searchBounds)) {
+      for (const rect of collectTileObstacles(tileMap, searchBounds, undefined, this.#tileCache)) {
         obstacles.push({
           shape: rect,
           bounds: shapeBounds(rect),

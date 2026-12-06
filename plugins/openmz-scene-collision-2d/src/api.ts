@@ -6,13 +6,21 @@ export {
   createCircleShape,
   createRectShape,
   expandAabb,
+  raycastShape,
   shapeBounds,
   translateShape,
   unionAabb,
 } from './collision/shapes.ts';
-export type { AABB, CircleShape, CollisionShape, OverlapResult, RectShape } from './collision/shapes.ts';
+export type {
+  AABB,
+  CircleShape,
+  CollisionShape,
+  OverlapResult,
+  RectShape,
+  ShapeRaycastHit,
+} from './collision/shapes.ts';
 export { SpatialHash } from './collision/spatial-hash.ts';
-export { collectTileObstacles } from './collision/tile-collider.ts';
+export { collectTileObstacles, TilePassabilityCache } from './collision/tile-collider.ts';
 export type { TilePassabilityMap } from './collision/tile-collider.ts';
 export {
   buildActionProbeShape,
@@ -27,6 +35,8 @@ export type {
   MapCollisionWorldOptions,
   MoveOptions,
   MoveResult,
+  RaycastHit,
+  RaycastOptions,
   SweepOptions,
 } from './collision/world.ts';
 
