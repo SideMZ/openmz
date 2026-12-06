@@ -1,9 +1,11 @@
+import { MapCamera2D } from './map-camera.ts';
+import { MapLayerHost } from './map-layers.ts';
 import { defaultScenePathTemplate, Game_MapScenes } from './map-scenes.ts';
 import { compareTilemapChildren, MapRenderer } from './map-renderer.ts';
 
 declare global {
   interface Spriteset_Map {
-    _mapScene2D?: { mapId: number; renderer: MapRenderer };
+    _mapScene2D?: { mapId: number; camera: MapCamera2D; layers: MapLayerHost; renderer: MapRenderer };
     attachMapScene(mapId: number): void;
   }
 }
@@ -39,6 +41,18 @@ export function installSceneMap2D(scenePathTemplate = defaultScenePathTemplate):
     });
   };
 
+  Object.defineProperty(Spriteset_Map.prototype, 'mapCamera', {
+    configurable: true,
+    get(this: Spriteset_Map) {
+      return this._mapScene2D?.camera;
+    },
+  });
+  Spriteset_Map.prototype.getMapLayer = function (id) {
+    return this._mapScene2D?.layers.get(id);
+  };
+  Spriteset_Map.prototype.ensureMapLayer = function (id, order) {
+    return this._mapScene2D?.layers.ensure(id, order);
+  };
   Spriteset_Map.prototype.getSceneNodeSprite = function (node) {
     return this._mapScene2D?.renderer.getNodeSprite(node);
   };
@@ -46,26 +60,43 @@ export function installSceneMap2D(scenePathTemplate = defaultScenePathTemplate):
     return this._mapScene2D?.renderer.pickNode(x, y);
   };
   Spriteset_Map.prototype.attachMapScene = function (mapId) {
-    this._mapScene2D?.renderer.unmount();
-    const renderer = new MapRenderer($gameScene, this._tilemap, this._baseSprite, $gameMap);
-    this._mapScene2D = { mapId, renderer };
-    renderer.update($gameMapScenes.root(mapId));
+    const previous = this._mapScene2D;
+    if (previous) {
+      this._mapScene2D = undefined;
+      try {
+        previous.renderer.unmount();
+      } finally {
+        previous.layers.destroy();
+      }
+    }
+    const camera = new MapCamera2D($gameMap);
+    camera.sync($gameMap);
+    const layers = new MapLayerHost(this._baseSprite, this._tilemap);
+    const renderer = new MapRenderer($gameScene, this._tilemap, layers.promptLayer, camera);
+    this._mapScene2D = { mapId, camera, layers, renderer };
+    renderer.update($gameMapScenes.root(mapId), true);
   };
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the spriteset receiver and earlier plugins.
   const { update, destroy } = Spriteset_Map.prototype;
   Spriteset_Map.prototype.update = function () {
     update.call(this);
     if (this._mapScene2D) {
-      const { renderer, mapId } = this._mapScene2D;
-      renderer.update($gameMapScenes.root(mapId));
+      const { camera, renderer, mapId } = this._mapScene2D;
+      const cameraMoved = camera.sync($gameMap);
+      renderer.update($gameMapScenes.root(mapId), cameraMoved);
     }
   };
   Spriteset_Map.prototype.destroy = function (options) {
+    const mounted = this._mapScene2D;
+    this._mapScene2D = undefined;
     try {
-      this._mapScene2D?.renderer.unmount();
+      mounted?.renderer.unmount();
     } finally {
-      this._mapScene2D = undefined;
-      destroy.call(this, options);
+      try {
+        mounted?.layers.destroy();
+      } finally {
+        destroy.call(this, options);
+      }
     }
   };
 

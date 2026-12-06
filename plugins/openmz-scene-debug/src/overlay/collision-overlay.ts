@@ -1,12 +1,11 @@
 import type { CollisionShape } from '@openmz/plugin-scene-collision-2d';
+import type { ReadonlyMapCamera2D } from '@openmz/plugin-scene-map-2d';
 
 interface OverlayStyle {
   readonly stroke: number;
   readonly fill: string;
   readonly width: number;
 }
-
-const CAMERA_SNAP_EPSILON = 1e-9;
 
 const SOLID_STYLE: OverlayStyle = { stroke: 0xff_5c_5c, fill: 'rgba(255, 92, 92, 0.16)', width: 1.5 };
 const TRIGGER_STYLE: OverlayStyle = { stroke: 0xff_c8_45, fill: 'rgba(255, 200, 69, 0.16)', width: 1.5 };
@@ -41,42 +40,18 @@ interface ShapeView {
   style: OverlayStyle;
 }
 
-interface CameraProjection {
-  readonly displayX: number;
-  readonly displayY: number;
-  readonly pixelX: number;
-  readonly pixelY: number;
-  readonly tw: number;
-  readonly th: number;
-}
-
-function projectAxis(coord: number, tileSize: number, display: number, cameraPixel: number, adjustedTile: number): number {
-  const wrapTiles = Math.round(adjustedTile - (coord / tileSize - display));
-  return Math.floor(coord) + wrapTiles * tileSize - cameraPixel;
-}
-
 export class CollisionOverlay {
   readonly container = new PIXI.Container({ eventMode: 'none' });
   readonly #shapes: Array<ShapeView> = [];
   #shapeCount = 0;
 
-  update(tw: number, th: number): void {
+  update(camera?: ReadonlyMapCamera2D): void {
     const world = globalThis.$gameMapCollision;
-    this.container.visible = Boolean(world);
-    if (!world) {
+    const active = Boolean(world && camera);
+    this.container.visible = active;
+    if (!world || !camera) {
       return;
     }
-
-    const displayX = $gameMap.displayX();
-    const displayY = $gameMap.displayY();
-    const camera: CameraProjection = {
-      displayX,
-      displayY,
-      pixelX: Math.ceil(displayX * tw - CAMERA_SNAP_EPSILON) + 0,
-      pixelY: Math.ceil(displayY * th - CAMERA_SNAP_EPSILON) + 0,
-      tw,
-      th,
-    };
 
     this.#shapeCount = 0;
     world.forEachActiveCollider((node, shape) => {
@@ -104,34 +79,41 @@ export class CollisionOverlay {
     }
   }
 
-  #drawShape(shape: CollisionShape, camera: CameraProjection, style: OverlayStyle): void {
-    const circle = shape.kind === 'circle';
-    const x = circle ? shape.cx : shape.minX;
-    const y = circle ? shape.cy : shape.minY;
-    const width = circle ? shape.radius : shape.maxX - shape.minX;
-    const height = circle ? shape.radius : shape.maxY - shape.minY;
+  #drawShape(shape: CollisionShape, camera: ReadonlyMapCamera2D, style: OverlayStyle): void {
+    if (shape.kind === 'circle') {
+      camera.forEachProjectedCircle(shape.cx, shape.cy, shape.radius, (sx, sy) => {
+        this.#drawGraphic('circle', sx, sy, shape.radius, shape.radius, style);
+      });
+      return;
+    }
+    const width = shape.maxX - shape.minX;
+    const height = shape.maxY - shape.minY;
+    camera.forEachProjectedBounds(shape.minX, shape.minY, shape, (sx, sy) => {
+      this.#drawGraphic('rect', sx, sy, width, height, style);
+    });
+  }
+
+  #drawGraphic(
+    kind: CollisionShape['kind'],
+    screenX: number,
+    screenY: number,
+    width: number,
+    height: number,
+    style: OverlayStyle,
+  ): void {
     const index = this.#shapeCount++;
     const current = this.#shapes[index];
     const graphics = current?.graphics ?? this.container.addChild(new PIXI.Graphics());
-    if (
-      current?.kind !== shape.kind ||
-      current.width !== width ||
-      current.height !== height ||
-      current.style !== style
-    ) {
+    if (current?.kind !== kind || current.width !== width || current.height !== height || current.style !== style) {
       graphics.clear();
-      if (circle) {
-        graphics.circle(0, 0, shape.radius);
+      if (kind === 'circle') {
+        graphics.circle(0, 0, width);
       } else {
         graphics.rect(0, 0, width, height);
       }
       graphics.fill(style.fill).stroke({ color: style.stroke, width: style.width, alpha: 0.9 });
-      this.#shapes[index] = { graphics, kind: shape.kind, width, height, style };
+      this.#shapes[index] = { graphics, kind, width, height, style };
     }
-    const { displayX, displayY, pixelX, pixelY, tw, th } = camera;
-    graphics.position.set(
-      projectAxis(x, tw, displayX, pixelX, $gameMap.adjustX(x / tw)),
-      projectAxis(y, th, displayY, pixelY, $gameMap.adjustY(y / th)),
-    );
+    graphics.position.set(screenX, screenY);
   }
 }

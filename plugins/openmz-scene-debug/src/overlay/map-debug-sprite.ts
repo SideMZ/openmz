@@ -1,3 +1,4 @@
+import type { ReadonlyMapCamera2D } from '@openmz/plugin-scene-map-2d';
 import { drawBoundaries } from '../inspection';
 import { CollisionOverlay } from './collision-overlay';
 import { createNodeOutline } from './node-outline';
@@ -25,11 +26,11 @@ export class Sprite_MapDebug extends Sprite {
     this.addChild(this.#boundaries, this.#collision.container, this.#cursor);
   }
 
-  updatePassage(origin: Point): void {
-    const tileWidth = $gameMap.tileWidth();
-    const tileHeight = $gameMap.tileHeight();
-    const originX = snapCameraPixel(origin.x);
-    const originY = snapCameraPixel(origin.y);
+  updatePassage(origin: Point, camera?: ReadonlyMapCamera2D): void {
+    const tileWidth = camera?.tileWidth ?? $gameMap.tileWidth();
+    const tileHeight = camera?.tileHeight ?? $gameMap.tileHeight();
+    const originX = camera?.pixelX ?? snapCameraPixel(origin.x);
+    const originY = camera?.pixelY ?? snapCameraPixel(origin.y);
     const start = this.toLocal({ x: 0, y: 0 });
     const end = this.toLocal({ x: Graphics.width, y: Graphics.height });
     const left = Math.floor((start.x + originX) / tileWidth);
@@ -44,7 +45,7 @@ export class Sprite_MapDebug extends Sprite {
       this.#redrawAt = Graphics.frameCount + 12;
     }
     this.#boundaries.position.set(left * tileWidth - originX, top * tileHeight - originY);
-    this.#collision.update(tileWidth, tileHeight);
+    this.#collision.update(camera);
   }
 
   updateCursor(origin: Point, x: number, y: number, valid: boolean): void {

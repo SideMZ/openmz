@@ -62,9 +62,12 @@ export function installMapDebug(key: string): void {
   };
 }
 
+const DEBUG_LAYER_ORDER = 400;
+
 function createMapDebug(scene: Scene_Map, key: string): MapDebugState {
   const sprite = new Sprite_MapDebug();
-  scene._spriteset._baseSprite.addChild(sprite);
+  const host = scene._spriteset.ensureMapLayer?.('debug', DEBUG_LAYER_ORDER) ?? scene._spriteset._baseSprite;
+  host.addChild(sprite);
   const width = Math.min(354, Graphics.boxWidth - windowMargin * 2);
   const tabHeight = Window_DebugTabs.prototype.fittingHeight(1);
   const tabs = new Window_DebugTabs(new Rectangle(windowMargin, windowMargin, Math.min(240, width), tabHeight));
@@ -101,8 +104,11 @@ function isOverDebugWindow(debug: MapDebugState, x: number, y: number): boolean 
 }
 
 function mapDebugCellAt(spriteset: Spriteset_Map, canvasX: number, canvasY: number): MapDebugCell {
-  const { _baseSprite, _tilemap } = spriteset;
+  const { _baseSprite, _tilemap, mapCamera } = spriteset;
   const local = _baseSprite.toLocal({ x: canvasX, y: canvasY });
+  if (mapCamera) {
+    return mapCamera.screenToTile(local.x, local.y);
+  }
   return {
     x: $gameMap.roundX(Math.floor((local.x + snapCameraPixel(_tilemap.origin.x)) / $gameMap.tileWidth())),
     y: $gameMap.roundY(Math.floor((local.y + snapCameraPixel(_tilemap.origin.y)) / $gameMap.tileHeight())),
@@ -111,7 +117,7 @@ function mapDebugCellAt(spriteset: Spriteset_Map, canvasX: number, canvasY: numb
 
 function updateMapDebug(scene: Scene_Map, debug: MapDebugState): void {
   const origin = scene._spriteset._tilemap.origin;
-  debug.sprite.updatePassage(origin);
+  debug.sprite.updatePassage(origin, scene._spriteset.mapCamera);
   updateMapDebugSelection(scene, debug);
   const { x, y } = debug.pinnedCell ?? debug.hoveredCell ?? $gamePlayer;
   const valid = $gameMap.isValid(x, y);

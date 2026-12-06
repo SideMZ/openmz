@@ -34,6 +34,9 @@ function setup(scenePathTemplate = '') {
   const catchException = vi.fn();
 
   class MapSpriteset {
+    declare readonly mapCamera: Spriteset_Map['mapCamera'];
+    declare getMapLayer: Spriteset_Map['getMapLayer'];
+    declare ensureMapLayer: Spriteset_Map['ensureMapLayer'];
     declare getSceneNodeSprite: Spriteset_Map['getSceneNodeSprite'];
     declare pickSceneNode: Spriteset_Map['pickSceneNode'];
     _baseSprite = new Container();
@@ -56,6 +59,12 @@ function setup(scenePathTemplate = '') {
     mapId() {
       return currentMapId;
     }
+    width() {
+      return 20;
+    }
+    height() {
+      return 15;
+    }
     tileWidth() {
       return 48;
     }
@@ -73,6 +82,18 @@ function setup(scenePathTemplate = '') {
     }
     adjustY(y: number) {
       return y - camera.y;
+    }
+    isLoopHorizontal() {
+      return false;
+    }
+    isLoopVertical() {
+      return false;
+    }
+    roundX(x: number) {
+      return x;
+    }
+    roundY(y: number) {
+      return y;
     }
   }
 
@@ -120,7 +141,7 @@ function setup(scenePathTemplate = '') {
       }
     },
   );
-  vi.stubGlobal('PIXI', { RenderLayer });
+  vi.stubGlobal('PIXI', { Container, RenderLayer });
   vi.stubGlobal('Graphics', { width: 816, height: 624 });
   vi.stubGlobal('Spriteset_Map', MapSpriteset);
   vi.stubGlobal('Game_Map', FakeGameMap);
@@ -207,7 +228,10 @@ it('binds registered subtypes, projects foot positions and worldVisible, and reb
     3,
     true,
   ]);
-  expect(map._spriteset._baseSprite.children).toEqual([map._spriteset._tilemap, promptLayer]);
+  const layersRoot = map._spriteset._baseSprite.children[1];
+  expect(map._spriteset._baseSprite.children).toEqual([map._spriteset._tilemap, layersRoot]);
+  expect(map._spriteset.getMapLayer?.('prompt')).toBe(promptLayer);
+  expect(layersRoot.children).toEqual([promptLayer]);
   expect([sprite.x, sprite.y]).toEqual([120, 83]);
 
   // Parent Node2D visibility propagates through logical Node groups.
@@ -548,7 +572,8 @@ it('rebinds a mounted spriteset when the game objects are recreated', () => {
   scene.extendNode('Oak', { views: { 'openmz-scene-map/2d': () => clean } });
   const map = new MapScene();
   map.createSpriteset();
-  expect(map._spriteset._baseSprite.children).toEqual([map._spriteset._tilemap]);
+  const layersRoot = map._spriteset._baseSprite.children[1];
+  expect(map._spriteset._baseSprite.children).toEqual([map._spriteset._tilemap, layersRoot]);
   restoreRoot('Oak', 'a');
   map.update();
   const first = map._spriteset._tilemap.children[0];
@@ -560,7 +585,7 @@ it('rebinds a mounted spriteset when the game objects are recreated', () => {
   dataManager.createGameObjects();
   map.update();
   expect(map._spriteset._tilemap.children).toEqual([]);
-  expect(map._spriteset._baseSprite.children).toEqual([map._spriteset._tilemap]);
+  expect(map._spriteset._baseSprite.children).toEqual([map._spriteset._tilemap, layersRoot]);
   expect(clean).toHaveBeenCalledTimes(2);
   map.destroy();
 });
@@ -612,7 +637,7 @@ it('releases partially bound views on failure and still runs engine destruction 
   });
   const map = new MapScene();
   expect(() => map.createSpriteset()).toThrow('bind failed');
-  expect(map._spriteset._baseSprite.children).toEqual([map._spriteset._tilemap]);
+  expect(map._spriteset._baseSprite.children).toHaveLength(2);
   expect(map._spriteset._tilemap.children).toHaveLength(0);
   expect(released).toEqual(['a']);
   fail = false;
