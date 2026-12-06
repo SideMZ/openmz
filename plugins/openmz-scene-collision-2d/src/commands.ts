@@ -42,7 +42,10 @@ export function registerCollisionPluginCommands(): void {
       wait: MZAnnotationType.Boolean({
         default: false,
         text: { default: 'Wait for completion', zh: '等待移动完成' },
-        desc: { default: 'Pause the event interpreter until the move completes.', zh: '等待本次像素移动完成后再执行后续指令。' },
+        desc: {
+          default: 'Pause the event interpreter until the move completes.',
+          zh: '等待本次像素移动完成后再执行后续指令。',
+        },
       }),
     },
     handler(args) {
@@ -97,7 +100,10 @@ export function registerCollisionPluginCommands(): void {
       wait: MZAnnotationType.Boolean({
         default: false,
         text: { default: 'Wait for completion', zh: '等待移动完成' },
-        desc: { default: 'Pause the event interpreter until the move completes.', zh: '等待本次像素移动完成后再执行后续指令。' },
+        desc: {
+          default: 'Pause the event interpreter until the move completes.',
+          zh: '等待本次像素移动完成后再执行后续指令。',
+        },
       }),
     },
     handler(args) {
@@ -139,7 +145,10 @@ export function registerCollisionPluginCommands(): void {
         default: 24,
         min: 0,
         text: { default: 'Stop distance (px)', zh: '停止距离（像素）' },
-        desc: { default: 'Stop once within this pixel distance of the target.', zh: '与目标脚底距离小于等于该像素时停止。' },
+        desc: {
+          default: 'Stop once within this pixel distance of the target.',
+          zh: '与目标脚底距离小于等于该像素时停止。',
+        },
       }),
       maxDistance: MZAnnotationType.Number({
         default: 0,
@@ -155,7 +164,10 @@ export function registerCollisionPluginCommands(): void {
       wait: MZAnnotationType.Boolean({
         default: false,
         text: { default: 'Wait for completion', zh: '等待移动完成' },
-        desc: { default: 'Pause the event interpreter until the move completes.', zh: '等待移动完成后再执行后续指令。' },
+        desc: {
+          default: 'Pause the event interpreter until the move completes.',
+          zh: '等待移动完成后再执行后续指令。',
+        },
       }),
     },
     handler(args) {
