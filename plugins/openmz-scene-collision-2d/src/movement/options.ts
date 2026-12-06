@@ -7,6 +7,7 @@ export interface PixelMovementOptions {
   readonly eventHitbox: CharacterHitboxConfig;
   readonly cornerNudge: number;
   readonly normalizeDiagonal: boolean;
+  readonly followerSpacing: number;
 }
 
 export const defaultPixelMovementOptions: PixelMovementOptions = Object.freeze({
@@ -15,4 +16,5 @@ export const defaultPixelMovementOptions: PixelMovementOptions = Object.freeze({
   eventHitbox: defaultCharacterHitbox,
   cornerNudge: 6,
   normalizeDiagonal: true,
+  followerSpacing: 1,
 });

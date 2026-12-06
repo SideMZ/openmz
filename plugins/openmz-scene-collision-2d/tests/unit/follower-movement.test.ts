@@ -17,7 +17,7 @@ afterEach(() => vi.unstubAllGlobals());
 const xWithDirection = (x: number, d: number) => x + (d === 6 ? 1 : d === 4 ? -1 : 0);
 const yWithDirection = (y: number, d: number) => y + (d === 2 ? 1 : d === 8 ? -1 : 0);
 
-function createParty(loop = false, pixelInput = true) {
+function createParty(loop = false, pixelInput = true, overrides: Partial<typeof defaultPixelMovementOptions> = {}) {
   const roundX = (x: number) => (loop ? ((x % 10) + 10) % 10 : x);
   const vehicle = { isThrough: () => true, pos: () => false, posNt: () => false };
   const events: Array<
@@ -117,7 +117,7 @@ function createParty(loop = false, pixelInput = true) {
   ]) {
     vi.stubGlobal(key, context[key]);
   }
-  const options = { ...defaultPixelMovementOptions, enabled: pixelInput };
+  const options = { ...defaultPixelMovementOptions, enabled: pixelInput, ...overrides };
   installPlayerPixelMovement(options);
   installEventCollisionAndTriggers(options);
   installPixelMoveTasks();
@@ -412,4 +412,35 @@ it('takes the shortest path across a looping seam for MoveToPixel and collides w
   player.setPixelPosition(468, 144);
   walk(6, 12);
   expect(player._realX).toBeGreaterThan(9);
+});
+
+it('respects custom followerSpacing and default eventHitbox options', () => {
+  const { player, first, second, walk } = createParty(false, true, {
+    followerSpacing: 0.5,
+    eventHitbox: {
+      shape: 'rect',
+      radius: 12,
+      width: 30,
+      height: 18,
+      offsetX: 2,
+      offsetY: -4,
+      mask: 3,
+    },
+  });
+  player.setPixelPosition(120, 144);
+  walk(6, 32);
+
+  expect(player._realX).toBeCloseTo(4);
+  expect(first._realX).toBeCloseTo(3.5);
+  expect(second._realX).toBeCloseTo(3);
+
+  const event = new Game_Event(1, 1);
+  expect(event.pixelHitbox()).toMatchObject({
+    shape: 'rect',
+    width: 30,
+    height: 18,
+    offsetX: 2,
+    offsetY: -4,
+    mask: 3,
+  });
 });

@@ -21,7 +21,7 @@ function moveFollowerTo(follower: Game_Follower, x: number, y: number, maxDistan
   follower.moveByPixelVector(dx * scale * $gameMap.tileWidth(), dy * scale * $gameMap.tileHeight());
 }
 
-function followTrail(followers: ReadonlyArray<Game_Follower>, trail: Array<TrailPoint>): void {
+function followTrail(followers: ReadonlyArray<Game_Follower>, trail: Array<TrailPoint>, spacing: number): void {
   let end = trail.length - 1;
   const last = trail[end];
   const x = $gamePlayer._realX;
@@ -34,7 +34,7 @@ function followTrail(followers: ReadonlyArray<Game_Follower>, trail: Array<Trail
 
   const headDistance = trail[end].distance;
   for (const [index, follower] of followers.entries()) {
-    const targetDistance = headDistance - index - 1;
+    const targetDistance = headDistance - (index + 1) * spacing;
     while (end > 1 && trail[end - 1].distance > targetDistance) {
       end--;
     }
@@ -50,7 +50,8 @@ function followTrail(followers: ReadonlyArray<Game_Follower>, trail: Array<Trail
   trail.splice(0, end - 1);
 }
 
-export function installFollowerPixelMovement(): void {
+export function installFollowerPixelMovement(followerSpacing = 1): void {
+  const spacing = Number.isFinite(followerSpacing) && followerSpacing > 0 ? followerSpacing : 1;
   const trails = new WeakMap<Game_Followers, Array<TrailPoint>>();
   let frameStart: Vec2 | undefined;
   // oxlint-disable-next-line typescript/unbound-method -- Preserve Game_Player.update.
@@ -113,15 +114,15 @@ export function installFollowerPixelMovement(): void {
 
     let trail = trails.get(this);
     if (!trail) {
-      // Seed one tile of trail per follower from the current formation after grid movement or a transfer.
+      // Seed trail points spaced per follower from the current formation after grid movement or a transfer.
       trail = followers
-        .map((follower, index) => ({ x: follower._realX, y: follower._realY, distance: -index - 1 }))
+        .map((follower, index) => ({ x: follower._realX, y: follower._realY, distance: -(index + 1) * spacing }))
         .reverse();
       const start = frameStart ?? { x: $gamePlayer._realX, y: $gamePlayer._realY };
       trail.push({ ...start, distance: 0 });
       trails.set(this, trail);
     }
-    followTrail(followers, trail);
+    followTrail(followers, trail, spacing);
     update.call(this);
   };
 }

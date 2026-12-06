@@ -28,19 +28,88 @@ definePlugin({
   author: 'OpenMZ',
 });
 
+const characterHitboxFields = {
+  shape: MZAnnotationType.Select(
+    [
+      { value: 'circle', option: { default: 'Circle', zh: '圆形' } },
+      { value: 'rect', option: { default: 'Rectangle', zh: '矩形' } },
+      { value: 'capsule', option: { default: 'Capsule', zh: '胶囊体' } },
+    ],
+    {
+      default: defaultCharacterHitbox.shape,
+      text: { default: 'Shape', zh: '碰撞盒形状' },
+      desc: { default: 'Collision shape anchored at the character feet.', zh: '锚定在角色脚底的碰撞盒形状。' },
+    },
+  ),
+  radius: MZAnnotationType.Number({
+    default: defaultCharacterHitbox.radius,
+    min: 4,
+    text: { default: 'Circle radius (px)', zh: '圆形半径（像素）' },
+    desc: { default: 'Radius in pixels when using a circle hitbox.', zh: '使用圆形碰撞盒时的像素半径。' },
+  }),
+  width: MZAnnotationType.Number({
+    default: defaultCharacterHitbox.width,
+    min: 4,
+    text: { default: 'Rect/capsule width (px)', zh: '矩形/胶囊体宽度（像素）' },
+    desc: {
+      default: 'Width in pixels when using a rectangle or capsule hitbox.',
+      zh: '使用矩形或胶囊体碰撞盒时的像素宽度。',
+    },
+  }),
+  height: MZAnnotationType.Number({
+    default: defaultCharacterHitbox.height,
+    min: 4,
+    text: { default: 'Rect/capsule height (px)', zh: '矩形/胶囊体高度（像素）' },
+    desc: {
+      default: 'Height in pixels when using a rectangle or capsule hitbox.',
+      zh: '使用矩形或胶囊体碰撞盒时的像素高度。',
+    },
+  }),
+  offsetX: MZAnnotationType.Number({
+    default: defaultCharacterHitbox.offsetX,
+    text: { default: 'Offset X (px)', zh: '水平偏移 X（像素）' },
+    desc: {
+      default: 'Horizontal offset in pixels relative to the character foot center.',
+      zh: '相对角色脚底中央的水平像素偏移。',
+    },
+  }),
+  offsetY: MZAnnotationType.Number({
+    default: defaultCharacterHitbox.offsetY,
+    text: { default: 'Offset Y (px)', zh: '垂直偏移 Y（像素）' },
+    desc: {
+      default: 'Vertical offset in pixels relative to the character foot center.',
+      zh: '相对角色脚底中央的垂直像素偏移。',
+    },
+  }),
+  mask: MZAnnotationType.Number({
+    default: defaultCharacterHitbox.mask,
+    min: 0,
+    max: 2_147_483_647,
+    decimals: 0,
+    text: { default: 'Collision mask', zh: '碰撞掩码' },
+    desc: {
+      default: 'Bitmask of collision layers this character interacts with (2147483647 = all layers).',
+      zh: '角色交互的碰撞层级位掩码（2147483647 表示全部层级）。',
+    },
+  }),
+};
+
 const {
   spatialCellSize,
   enablePixelMovement,
-  playerHitboxShape,
-  playerHitboxRadius,
-  playerHitboxWidth,
-  playerHitboxHeight,
   cornerNudge,
   normalizeDiagonal,
+  followerSpacing,
+  playerHitbox: rawPlayerHitbox,
+  eventHitbox: rawEventHitbox,
   actionReach,
   touchExpand,
 } = defineParameters({
+  collision: MZAnnotationType.Group({
+    text: { default: 'Collision World', zh: '碰撞世界' },
+  }),
   spatialCellSize: MZAnnotationType.Number({
+    parent: 'collision',
     default: 96,
     min: 16,
     text: { default: 'Spatial hash cell size (px)', zh: '空间网格单元尺寸（像素）' },
@@ -49,7 +118,11 @@ const {
       zh: '二维碰撞空间哈希网格的单元像素大小。',
     },
   }),
+  movement: MZAnnotationType.Group({
+    text: { default: 'Pixel Movement', zh: '像素移动' },
+  }),
   enablePixelMovement: MZAnnotationType.Boolean({
+    parent: 'movement',
     default: true,
     text: { default: 'Enable pixel movement', zh: '启用玩家像素级移动' },
     desc: {
@@ -57,43 +130,8 @@ const {
       zh: '为玩家启用支持碰撞贴墙滑动的 8 方向像素级移动。',
     },
   }),
-  playerHitboxShape: MZAnnotationType.Select(
-    [
-      { value: 'circle', option: { default: 'Circle', zh: '圆形' } },
-      { value: 'rect', option: { default: 'Rectangle', zh: '矩形' } },
-      { value: 'capsule', option: { default: 'Capsule', zh: '胶囊体' } },
-    ],
-    {
-      default: 'circle',
-      text: { default: 'Player hitbox shape', zh: '玩家碰撞盒形状' },
-      desc: { default: 'Collision shape anchored at the player feet.', zh: '锚定在玩家脚底的碰撞盒形状。' },
-    },
-  ),
-  playerHitboxRadius: MZAnnotationType.Number({
-    default: defaultCharacterHitbox.radius,
-    min: 4,
-    text: { default: 'Player circle radius (px)', zh: '玩家圆形碰撞半径（像素）' },
-    desc: { default: 'Radius in pixels when using a circle hitbox.', zh: '使用圆形碰撞盒时的像素半径。' },
-  }),
-  playerHitboxWidth: MZAnnotationType.Number({
-    default: defaultCharacterHitbox.width,
-    min: 4,
-    text: { default: 'Player rect/capsule width (px)', zh: '玩家矩形/胶囊体宽度（像素）' },
-    desc: {
-      default: 'Width in pixels when using a rectangle or capsule hitbox.',
-      zh: '使用矩形或胶囊体碰撞盒时的像素宽度。',
-    },
-  }),
-  playerHitboxHeight: MZAnnotationType.Number({
-    default: defaultCharacterHitbox.height,
-    min: 4,
-    text: { default: 'Player rect/capsule height (px)', zh: '玩家矩形/胶囊体高度（像素）' },
-    desc: {
-      default: 'Height in pixels when using a rectangle or capsule hitbox.',
-      zh: '使用矩形或胶囊体碰撞盒时的像素高度。',
-    },
-  }),
   cornerNudge: MZAnnotationType.Number({
+    parent: 'movement',
     default: 6,
     min: 0,
     max: 24,
@@ -104,6 +142,7 @@ const {
     },
   }),
   normalizeDiagonal: MZAnnotationType.Boolean({
+    parent: 'movement',
     default: true,
     text: { default: 'Normalize diagonal speed', zh: '斜向移动速度归一化' },
     desc: {
@@ -111,7 +150,41 @@ const {
       zh: '保持斜向移动速度与四向移动速度一致。',
     },
   }),
+  followerSpacing: MZAnnotationType.Number({
+    parent: 'movement',
+    default: 1,
+    min: 0.1,
+    max: 4,
+    decimals: 2,
+    text: { default: 'Follower spacing (tiles)', zh: '跟随者间距（图块）' },
+    desc: {
+      default: 'Trail distance in tiles between consecutive followers in pixel-movement mode.',
+      zh: '像素移动模式下相邻跟随者之间的路径间距（单位：图块）。',
+    },
+  }),
+  hitboxes: MZAnnotationType.Group({
+    text: { default: 'Character Hitboxes & Triggers', zh: '角色碰撞盒与触发' },
+  }),
+  playerHitbox: MZAnnotationType.Struct('CharacterHitbox', characterHitboxFields, {
+    parent: 'hitboxes',
+    default: { ...defaultCharacterHitbox },
+    text: { default: 'Player hitbox', zh: '玩家碰撞盒' },
+    desc: {
+      default: 'Default collision hitbox anchored at the player feet.',
+      zh: '锚定在玩家脚底的默认碰撞盒配置。',
+    },
+  }),
+  eventHitbox: MZAnnotationType.Struct('CharacterHitbox', characterHitboxFields, {
+    parent: 'hitboxes',
+    default: { ...defaultCharacterHitbox },
+    text: { default: 'Default event hitbox', zh: '事件默认碰撞盒' },
+    desc: {
+      default: 'Default collision hitbox for map events without a <hitbox:...> tag.',
+      zh: '未设置 <hitbox:...> 标签的地图事件默认使用的碰撞盒配置。',
+    },
+  }),
   actionReach: MZAnnotationType.Number({
+    parent: 'hitboxes',
     default: 16,
     min: 2,
     text: { default: 'Action interaction reach (px)', zh: '按键交互前方探测距离（像素）' },
@@ -121,6 +194,7 @@ const {
     },
   }),
   touchExpand: MZAnnotationType.Number({
+    parent: 'hitboxes',
     default: 2,
     min: 0,
     max: 16,
@@ -132,22 +206,26 @@ const {
   }),
 });
 
-const shapeKind: CharacterHitboxShape =
-  playerHitboxShape === 'rect' || playerHitboxShape === 'capsule' ? playerHitboxShape : 'circle';
-const playerHitbox: CharacterHitboxConfig = Object.freeze({
-  ...defaultCharacterHitbox,
-  shape: shapeKind,
-  radius: playerHitboxRadius,
-  width: playerHitboxWidth,
-  height: playerHitboxHeight,
-});
+function toHitboxConfig(raw: typeof rawPlayerHitbox): CharacterHitboxConfig {
+  const shape: CharacterHitboxShape = raw.shape === 'rect' || raw.shape === 'capsule' ? raw.shape : 'circle';
+  return Object.freeze({
+    shape,
+    radius: raw.radius,
+    width: raw.width,
+    height: raw.height,
+    offsetX: raw.offsetX,
+    offsetY: raw.offsetY,
+    mask: raw.mask,
+  });
+}
 
 const movementOptions: PixelMovementOptions = {
   enabled: enablePixelMovement,
-  playerHitbox,
-  eventHitbox: defaultCharacterHitbox,
+  playerHitbox: toHitboxConfig(rawPlayerHitbox),
+  eventHitbox: toHitboxConfig(rawEventHitbox),
   cornerNudge,
   normalizeDiagonal,
+  followerSpacing,
 };
 
 $gameScene.register(SolidBody2D);

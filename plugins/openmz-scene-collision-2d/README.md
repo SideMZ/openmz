@@ -48,9 +48,17 @@
 }
 ```
 
+## 插件参数
+
+参数按功能分为三组：
+
+- **碰撞世界**：`spatialCellSize`（空间哈希网格单元像素大小）。
+- **像素移动**：`enablePixelMovement`（启用玩家像素移动）、`cornerNudge`（拐角自动偏移）、`normalizeDiagonal`（斜向速度归一化）、`followerSpacing`（像素移动模式下相邻跟随者的图块间距，默认 `1`）。
+- **角色碰撞盒与触发**：`playerHitbox`（玩家碰撞盒结构体）、`eventHitbox`（未配置 `<hitbox:...>` 标签的事件默认碰撞盒结构体）、`actionReach`（确定键前方探测距离）、`touchExpand`（接触事件外扩像素）。其中 `CharacterHitbox` 结构体包含 `shape`、`radius`、`width`、`height`、`offsetX`、`offsetY` 与 `mask`。
+
 ## 事件备注与页面注释碰撞盒
 
-事件默认使用统一脚底碰撞盒，可在事件备注或当前活动页的「注释」指令中通过标签覆写（活动页注释优先于事件备注）：
+事件默认使用插件参数 `eventHitbox` 配置的脚底碰撞盒，可在事件备注或当前活动页的「注释」指令中通过标签覆写（活动页注释优先于事件备注）：
 
 - `<hitbox:circle radius=16 offsetX=0 offsetY=-2 mask=1>`
 - `<hitbox:rect width=36 height=20 offsetX=0 offsetY=0 mask=1>`

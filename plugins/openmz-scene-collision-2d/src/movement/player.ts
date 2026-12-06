@@ -319,5 +319,5 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
     }
   };
 
-  installFollowerPixelMovement();
+  installFollowerPixelMovement(options.followerSpacing);
 }
