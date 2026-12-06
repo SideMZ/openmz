@@ -4,6 +4,7 @@ import { emitNodePropertyChanged, Node } from './node';
 import type { NodeConstructor } from './node';
 import { cloneExportDefault, validateExportedValue } from './props';
 import type { ExportedProps, NodeExports } from './props';
+import type { ActionMapOf, NODE_ACTIONS, NODE_SIGNALS, NodeActions, NodeSignals, SignalMapOf } from './signal';
 
 const RESERVED_NODE_KEYS = new Set<string>([
   'id',
@@ -13,6 +14,19 @@ const RESERVED_NODE_KEYS = new Set<string>([
   'childAdded',
   'childRemoved',
   'propertyChanged',
+  'connections',
+  'getNodeConstructor',
+  'hasSignal',
+  'getSignal',
+  'connect',
+  'disconnect',
+  'emitSignal',
+  'waitFor',
+  'hasAction',
+  'invokeAction',
+  'connectAction',
+  'disconnectAction',
+  'clearConnections',
   'activateTree',
   'deactivateTree',
   'addSibling',
@@ -25,36 +39,73 @@ const RESERVED_NODE_KEYS = new Set<string>([
   'onExitTree',
 ]);
 
+type DefinedNodeActionTarget<
+  Base extends NodeConstructor,
+  Own extends NodeExports,
+  OwnSignals extends NodeSignals,
+> = InstanceType<Base> &
+  ExportedProps<Own> & {
+    readonly [NODE_SIGNALS]: InstanceType<Base>[typeof NODE_SIGNALS] & SignalMapOf<OwnSignals>;
+  };
+
 export interface DefineNodeOptions<
   Base extends NodeConstructor = typeof Node,
   Own extends NodeExports = Record<never, never>,
+  OwnSignals extends NodeSignals = Record<never, never>,
+  OwnActions extends NodeActions<NoInfer<DefinedNodeActionTarget<Base, Own, OwnSignals>>> = Record<never, never>,
 > {
   readonly type: string;
   readonly extends?: Base;
   readonly exports?: Own;
+  readonly signals?: OwnSignals;
+  readonly actions?: OwnActions & NodeActions<NoInfer<DefinedNodeActionTarget<Base, Own, OwnSignals>>>;
 }
-
-export type DefinedNodeInstance<Base extends NodeConstructor, Own extends NodeExports> = InstanceType<Base> &
-  ExportedProps<Own>;
 
 export type DefinedNodeExports<Base extends NodeConstructor, Own extends NodeExports> = Readonly<
   Omit<Base['exports'], keyof Own> & Own
 >;
 
+export type DefinedNodeSignals<Base extends NodeConstructor, OwnSignals extends NodeSignals> = Readonly<
+  Omit<Base['signals'], keyof OwnSignals> & OwnSignals
+>;
+
+export type DefinedNodeActions<Base extends NodeConstructor, OwnActions extends NodeActions<never>> = Readonly<
+  Omit<Base['actions'], keyof OwnActions> & OwnActions
+>;
+
+export type DefinedNodeInstance<
+  Base extends NodeConstructor,
+  Own extends NodeExports,
+  OwnSignals extends NodeSignals = Record<never, never>,
+  OwnActions extends NodeActions<never> = Record<never, never>,
+> = InstanceType<Base> &
+  ExportedProps<Own> & {
+    readonly [NODE_SIGNALS]: InstanceType<Base>[typeof NODE_SIGNALS] & SignalMapOf<OwnSignals>;
+    readonly [NODE_ACTIONS]: InstanceType<Base>[typeof NODE_ACTIONS] & ActionMapOf<OwnActions>;
+  };
+
 export interface DefinedNodeConstructor<
   Base extends NodeConstructor = typeof Node,
   Own extends NodeExports = Record<never, never>,
+  OwnSignals extends NodeSignals = Record<never, never>,
+  OwnActions extends NodeActions<never> = Record<never, never>,
 > {
-  readonly prototype: DefinedNodeInstance<Base, Own>;
+  readonly prototype: DefinedNodeInstance<Base, Own, OwnSignals, OwnActions>;
   readonly type: string;
   readonly exports: DefinedNodeExports<Base, Own>;
-  new (id: string): DefinedNodeInstance<Base, Own>;
+  readonly signals: DefinedNodeSignals<Base, OwnSignals>;
+  readonly actions: DefinedNodeActions<Base, OwnActions>;
+  new (id: string): DefinedNodeInstance<Base, Own, OwnSignals, OwnActions>;
 }
 
 export function defineNode<
   Base extends NodeConstructor = typeof Node,
   const Own extends NodeExports = Record<never, never>,
->(options: DefineNodeOptions<Base, Own>): DefinedNodeConstructor<Base, Own>;
+  const OwnSignals extends NodeSignals = Record<never, never>,
+  const OwnActions extends NodeActions<NoInfer<DefinedNodeActionTarget<Base, Own, OwnSignals>>> = Record<never, never>,
+>(
+  options: DefineNodeOptions<Base, Own, OwnSignals, OwnActions>,
+): DefinedNodeConstructor<Base, Own, OwnSignals, OwnActions>;
 export function defineNode(options: DefineNodeOptions): NodeConstructor {
   if (!Guard.IsString(options.type) || options.type.trim().length === 0) {
     throw new TypeError('Node.make requires a non-empty string type.');
@@ -72,9 +123,36 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
     }
   }
 
+  const ownSignals: NodeSignals = options.signals ?? {};
+  for (const key of Object.keys(ownSignals)) {
+    if (key.trim().length === 0) {
+      throw new TypeError(`Cannot define ${options.type}: signal name must be a non-empty string.`);
+    }
+  }
+
+  const ownActions: NodeActions<Node> = options.actions ?? {};
+  for (const [key, def] of Object.entries(ownActions)) {
+    if (key.trim().length === 0) {
+      throw new TypeError(`Cannot define ${options.type}: action name must be a non-empty string.`);
+    }
+    if (typeof def.invoke !== 'function') {
+      throw new TypeError(`Cannot define ${options.type}: action "${key}" requires an invoke function.`);
+    }
+  }
+
   const mergedExports: NodeExports = Object.freeze({
     ...BaseClass.exports,
     ...own,
+  });
+
+  const mergedSignals: NodeSignals = Object.freeze({
+    ...BaseClass.signals,
+    ...ownSignals,
+  });
+
+  const mergedActions: NodeActions<Node> = Object.freeze({
+    ...BaseClass.actions,
+    ...ownActions,
   });
 
   const ownDefaults = ownEntries.map(([key, schema]) => {
@@ -88,6 +166,8 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
   class DefinedNode extends BaseClass {
     static override readonly type: string = options.type;
     static override readonly exports: NodeExports = mergedExports;
+    static override readonly signals: NodeSignals = mergedSignals;
+    static override readonly actions: NodeActions<Node> = mergedActions;
 
     constructor(id: string) {
       super(id);

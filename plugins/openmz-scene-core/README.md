@@ -144,6 +144,12 @@ declare module './surface' {
 }
 ```
 
+## 信号、动作与可序列化连线（Godot 风格）
+
+- **声明元信息**：`Node.make` 支持 `signals` 与 `actions` 字段，与 `exports` 一样自动沿继承链合并。`Node` 内置 `childAdded` / `childRemoved` / `propertyChanged` 信号和 `setProp` / `toggleProp` / `removeSelf` 动作，`Node2D` 额外提供 `show` / `hide` / `toggleVisible` 动作。
+- **节点级信号 API**：支持 `node.connect(signal, listener, { oneShot, deferred })`、`node.disconnect(...)`、`node.emitSignal(signal, ...args)` 与 `await node.waitFor(signal)`；延迟派发可通过 `flushDeferredSignals()` 同步刷新。
+- **声明式连线与存档持久化**：在节点上调用 `owner.connectAction({ from, signal, to, action, args, oneShot, deferred })` 或直接在场景 JSON 的 `connections` 字段中声明，按相对路径（`getNode`）绑定节点；支持随 `serialize()` 存入存档、支持 `SceneInstance` 预制体隔离与差量保存，`oneShot` 触发后会自动从活跃连线中移除。
+
 ## 生命周期
 
 1. 离线组树只改变父子关系。激活后父节点先进入、子节点先就绪；退出时子节点先退出。重新激活会再次进入，但每个节点的 `onReady` 只调用一次。

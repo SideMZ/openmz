@@ -1,4 +1,6 @@
-import { Node, Node2D, Prop } from '@openmz/plugin-scene-core';
+import { defineSignal, Node, Node2D, Prop } from '@openmz/plugin-scene-core';
+import type { ReadonlySignal } from '@openmz/plugin-scene-core';
+import type { TriggerBody } from './triggers.ts';
 
 const MAX_BITMASK = 2_147_483_647;
 
@@ -13,6 +15,29 @@ export class CollisionObject2D extends Node.make({
     layer: Prop.int({ min: 0, max: MAX_BITMASK, default: 1, group: 'Collision' }),
     mask: Prop.int({ min: 0, max: MAX_BITMASK, default: 1, group: 'Collision' }),
     disabled: Prop.bool({ default: false, group: 'Collision' }),
+  },
+  actions: {
+    enable: {
+      params: [],
+      description: 'Enable this collision object (sets disabled = false).',
+      invoke(target) {
+        target.disabled = false;
+      },
+    },
+    disable: {
+      params: [],
+      description: 'Disable this collision object (sets disabled = true).',
+      invoke(target) {
+        target.disabled = true;
+      },
+    },
+    toggleDisabled: {
+      params: [],
+      description: 'Toggle the disabled state of this collision object.',
+      invoke(target) {
+        target.disabled = !target.disabled;
+      },
+    },
   },
 }) {
   get isTrigger(): boolean {
@@ -38,8 +63,28 @@ export class SolidBody2D extends Node.make({
 export class TriggerArea2D extends Node.make({
   type: 'TriggerArea2D',
   extends: CollisionObject2D,
+  signals: {
+    bodyEntered: defineSignal<[body: TriggerBody]>({
+      args: ['body'],
+      description: 'Emitted when a body enters this trigger area.',
+    }),
+    bodyExited: defineSignal<[body: TriggerBody]>({
+      args: ['body'],
+      description: 'Emitted when a body exits this trigger area.',
+    }),
+  },
 }) {
   override get isTrigger(): boolean {
     return true;
+  }
+
+  get bodyEntered(): ReadonlySignal<[body: TriggerBody]> {
+    const self: TriggerArea2D = this;
+    return self.getSignal('bodyEntered');
+  }
+
+  get bodyExited(): ReadonlySignal<[body: TriggerBody]> {
+    const self: TriggerArea2D = this;
+    return self.getSignal('bodyExited');
   }
 }

@@ -3,9 +3,11 @@ import type { ResourceManager as SceneResourceManager } from './resource/manager
 import { Game_SceneCore, PackedScene } from './scene/scene';
 
 export type {
+  DefinedNodeActions,
   DefinedNodeConstructor,
   DefinedNodeExports,
   DefinedNodeInstance,
+  DefinedNodeSignals,
   DefineNodeOptions,
 } from './nodes/define-node';
 export { Node } from './nodes/node';
@@ -38,11 +40,14 @@ export type {
   SerializeOptions,
 } from './scene/scene';
 export {
+  cloneSignalConnection,
   collectSceneRefs,
   isSceneInstanceData,
   material2DSchema,
   readSceneData,
   sceneNodeDataSchema,
+  signalConnectionEqual,
+  signalConnectionSchema,
 } from './scene/schema';
 export type {
   ExpandedSceneNodeData,
@@ -52,6 +57,7 @@ export type {
   Material2D,
   SceneInstanceData,
   SceneNodeData,
+  SignalConnectionData,
 } from './scene/schema';
 export { Type };
 

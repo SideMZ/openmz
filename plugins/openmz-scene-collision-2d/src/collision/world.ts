@@ -192,8 +192,6 @@ export class MapCollisionWorld {
   readonly #rootProvider?: () => Node | undefined;
   readonly #tileMapProvider?: () => TilePassabilityMap | undefined;
 
-  readonly triggerEntered = this.#triggers.entered;
-  readonly triggerExited = this.#triggers.exited;
   readonly actionReach: number;
 
   #root?: Node;

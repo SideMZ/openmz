@@ -18,8 +18,8 @@ Collision nodes are split into **semantic containers** and **pure geometry shape
 
 ### Semantic Containers (`SolidBody2D` / `TriggerArea2D`)
 
-- `SolidBody2D`: Blocking solid collider that stops characters, events, and raycasts.
-- `TriggerArea2D`: Non-blocking trigger volume; regardless of how many child shapes are attached beneath it, the container fires `triggerEntered` / `triggerExited` once as a single logical area.
+- `SolidBody2D`: Blocking solid collider that stops characters, events, and raycasts; includes `enable`, `disable`, and `toggleDisabled` actions.
+- `TriggerArea2D`: Non-blocking trigger volume; regardless of how many child shapes are attached beneath it, the container emits `bodyEntered` / `bodyExited` directly on the node (supporting serializable scene JSON `connections`).
 
 | Property   | Default | Description                                                                            |
 | ---------- | ------- | -------------------------------------------------------------------------------------- |
@@ -77,9 +77,9 @@ Five built-in commands follow the standard MZ character ID convention (`-1` Play
 - **Stop Pixel Move (`StopPixelMove`)**: Immediately cancel any active pixel movement task.
 - **Set Character Pixel Position (`SetPixelPosition`)**: Instantly place a character at map pixel `(x, y)`.
 
-## Script API
+## Node Signals & Script API
 
-- `$gameMapCollision.triggerEntered.connect((area, body) => { ... })` / `triggerExited`: Subscribe to `TriggerArea2D` enter/exit events.
+- `area.bodyEntered.connect((body) => { ... })` / `area.bodyExited` (or declarative scene JSON `connections` with `signal: 'bodyEntered'` / `'bodyExited'`): Subscribe to or wire up `TriggerArea2D` enter/exit events.
 - `$gameMapCollision.queryColliders(shape, options)` / `moveAndSlide(shape, dx, dy, options)` / `canSweep(shape, dx, dy, options)` / `raycast(ox, oy, dx, dy, maxDist, options)`: Directly query colliders, sweep tests, raycasts, and tile passability.
 - `character.moveByPixelVector(dx, dy)` / `character.moveTowardPixel(x, y)` / `character.startPixelMoveBy(dx, dy)`: Drive pixel movement from event scripts.
 

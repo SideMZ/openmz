@@ -133,8 +133,8 @@ describe('pixel event triggers', () => {
 
     const entered = vi.fn();
     const exited = vi.fn();
-    world.triggerEntered.connect(entered);
-    world.triggerExited.connect(exited);
+    zoneA.bodyEntered.connect(entered);
+    zoneA.bodyExited.connect(exited);
 
     const body = { id: 'player' };
 
@@ -143,7 +143,7 @@ describe('pixel event triggers', () => {
     expect(enterRes.entered).toEqual([zoneA]);
     expect(enterRes.exited).toEqual([]);
     expect(entered).toHaveBeenCalledTimes(1);
-    expect(entered).toHaveBeenCalledWith(zoneA, body);
+    expect(entered).toHaveBeenCalledWith(body);
     expect(world.activeTriggersFor(body)).toEqual([zoneA]);
 
     // Step 2: walk from part1 into part2 of the same TriggerArea2D -> no duplicate enter or exit!
@@ -158,25 +158,26 @@ describe('pixel event triggers', () => {
     expect(exitRes.entered).toEqual([]);
     expect(exitRes.exited).toEqual([zoneA]);
     expect(exited).toHaveBeenCalledTimes(1);
-    expect(exited).toHaveBeenCalledWith(zoneA, body);
+    expect(exited).toHaveBeenCalledWith(body);
     expect(world.activeTriggersFor(body)).toEqual([]);
 
-    // TriggerTracker standalone removeBody emits exit
+    // TriggerTracker standalone removeBody emits bodyExited directly on the TriggerArea2D node
     const tracker = new TriggerTracker();
     const standaloneExit = vi.fn();
-    tracker.exited.connect(standaloneExit);
+    const unbindStandalone = zoneA.bodyExited.connect(standaloneExit);
     tracker.update(body, [zoneA]);
     tracker.removeBody(body);
-    expect(standaloneExit).toHaveBeenCalledWith(zoneA, body);
+    expect(standaloneExit).toHaveBeenCalledWith(body);
+    unbindStandalone();
 
-    // Disabling an active TriggerArea2D emits triggerExited on sync
+    // Disabling an active TriggerArea2D emits bodyExited on sync
     exited.mockClear();
     world.updateBodyTriggers(body, createCircleShape(110, 110, 10));
     expect(world.activeTriggersFor(body)).toEqual([zoneA]);
     zoneA.disabled = true;
     world.sync();
     expect(exited).toHaveBeenCalledTimes(1);
-    expect(exited).toHaveBeenCalledWith(zoneA, body);
+    expect(exited).toHaveBeenCalledWith(body);
     expect(world.activeTriggersFor(body)).toEqual([]);
 
     world.dispose();

@@ -1,4 +1,3 @@
-import { createSignal } from '@openmz/plugin-scene-core';
 import type { Node } from '@openmz/plugin-scene-core';
 import type { TriggerArea2D } from './collision-object.ts';
 import { computeOverlap, createRectShape, expandAabb, shapeBounds } from './shapes.ts';
@@ -85,15 +84,11 @@ export function findOverlappingEvents<T>(
 
 /**
  * Tracks per-body overlapping `TriggerArea2D` sensors and emits unified enter/exit signals
- * even when an area is composed of multiple child `*Shape2D` nodes.
+ * directly on each `TriggerArea2D` node (`bodyEntered` / `bodyExited`), even when an area
+ * is composed of multiple child `*Shape2D` nodes.
  */
 export class TriggerTracker {
   readonly #active = new Map<TriggerBody, Set<TriggerArea2D>>();
-  readonly #entered = createSignal<[area: TriggerArea2D, body: TriggerBody]>();
-  readonly #exited = createSignal<[area: TriggerArea2D, body: TriggerBody]>();
-
-  readonly entered = Object.freeze({ connect: this.#entered.connect });
-  readonly exited = Object.freeze({ connect: this.#exited.connect });
 
   activeTriggersFor(body: TriggerBody): ReadonlyArray<TriggerArea2D> {
     const set = this.#active.get(body);
@@ -124,10 +119,10 @@ export class TriggerTracker {
     }
 
     for (const area of entered) {
-      this.#entered.emit(area, body);
+      area.emitSignal('bodyEntered', body);
     }
     for (const area of exited) {
-      this.#exited.emit(area, body);
+      area.emitSignal('bodyExited', body);
     }
 
     return { entered, exited };
@@ -140,7 +135,7 @@ export class TriggerTracker {
     }
     this.#active.delete(body);
     for (const area of prev) {
-      this.#exited.emit(area, body);
+      area.emitSignal('bodyExited', body);
     }
   }
 
@@ -155,7 +150,7 @@ export class TriggerTracker {
       }
     }
     for (const body of affected) {
-      this.#exited.emit(area, body);
+      area.emitSignal('bodyExited', body);
     }
   }
 

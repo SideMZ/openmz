@@ -31,15 +31,39 @@ export const jsonValueSchema = Type.Cyclic(json, 'JsonValue');
 export type JsonValue = Static<typeof jsonValueSchema>;
 export type JsonObject = Record<string, JsonValue>;
 
+const signalConnectionObject = Type.Object(
+  {
+    from: Type.String({ minLength: 1 }),
+    signal: Type.String({ minLength: 1 }),
+    to: Type.String({ minLength: 1 }),
+    action: Type.String({ minLength: 1 }),
+    args: Type.Optional(Type.Array(jsonRef)),
+    oneShot: Type.Optional(Type.Boolean()),
+    deferred: Type.Optional(Type.Boolean()),
+  },
+  { additionalProperties: false },
+);
+
+export const signalConnectionSchema = Type.Cyclic(
+  {
+    ...json,
+    SignalConnection: signalConnectionObject,
+  },
+  'SignalConnection',
+);
+export type SignalConnectionData = Static<typeof signalConnectionSchema>;
+
 export const sceneNodeDataSchema = Type.Cyclic(
   {
     ...json,
+    SignalConnection: signalConnectionObject,
     InlineNode: Type.Object(
       {
         type: Type.String(),
         id: Type.String(),
         props: jsonObject,
         children: Type.Array(Type.Ref('SceneNode')),
+        connections: Type.Optional(Type.Array(Type.Ref('SignalConnection'))),
       },
       { additionalProperties: false },
     ),
@@ -50,6 +74,7 @@ export const sceneNodeDataSchema = Type.Cyclic(
         props: Type.Optional(jsonObject),
         overrides: Type.Optional(dictionary(jsonObject)),
         children: Type.Optional(Type.Array(Type.Ref('SceneNode'))),
+        connections: Type.Optional(Type.Array(Type.Ref('SignalConnection'))),
       },
       { additionalProperties: false },
     ),
@@ -66,6 +91,7 @@ export interface ExpandedSceneNodeData {
   id: string;
   props: JsonObject;
   children: Array<ExpandedSceneNodeData>;
+  connections?: Array<SignalConnectionData>;
 }
 
 export function isSceneInstanceData(data: SceneNodeData): data is SceneInstanceData {
@@ -180,6 +206,8 @@ function cloneJsonValue(value: unknown, path: string, ancestors: Set<object>): J
 
 const INVALID_SCENE_NODE_MESSAGE =
   'Expected a scene node with string type/id, JSON object props and array children, or a scene instance with string id and res:// scene URI.';
+const INVALID_CONNECTION_MESSAGE =
+  'Expected a signal connection with non-empty string from/signal/to/action and optional JSON args, boolean oneShot/deferred.';
 
 function cloneJsonObject(value: unknown, path: string, ancestors: Set<object>): JsonObject {
   if (Guard.IsObject(value)) {
@@ -210,6 +238,103 @@ function cloneJsonObject(value: unknown, path: string, ancestors: Set<object>): 
   return Object.fromEntries(entries);
 }
 
+export function cloneSignalConnection(value: unknown, path = '$', ancestors = new Set<object>()): SignalConnectionData {
+  if (Guard.IsObject(value)) {
+    if (ancestors.has(value)) {
+      throw new TypeError(`${path}: circular JSON value.`);
+    }
+    if (!Guard.IsArray(value) && Guard.IsClassInstance(value)) {
+      throw new TypeError(`${path}: expected a plain JSON object.`);
+    }
+  }
+  if (!Guard.IsObject(value) || Guard.IsArray(value) || Guard.IsClassInstance(value)) {
+    throw new TypeError(`${path}: ${INVALID_CONNECTION_MESSAGE}`);
+  }
+  for (const key of Object.keys(value)) {
+    if (
+      key !== 'from' &&
+      key !== 'signal' &&
+      key !== 'to' &&
+      key !== 'action' &&
+      key !== 'args' &&
+      key !== 'oneShot' &&
+      key !== 'deferred'
+    ) {
+      throw new TypeError(`${path}: ${INVALID_CONNECTION_MESSAGE}`);
+    }
+  }
+  if (
+    typeof value.from !== 'string' ||
+    value.from.length === 0 ||
+    typeof value.signal !== 'string' ||
+    value.signal.length === 0 ||
+    typeof value.to !== 'string' ||
+    value.to.length === 0 ||
+    typeof value.action !== 'string' ||
+    value.action.length === 0
+  ) {
+    throw new TypeError(`${path}: ${INVALID_CONNECTION_MESSAGE}`);
+  }
+
+  ancestors.add(value);
+  try {
+    const result: SignalConnectionData = {
+      from: value.from,
+      signal: value.signal,
+      to: value.to,
+      action: value.action,
+    };
+    if (value.args !== undefined) {
+      if (!Array.isArray(value.args)) {
+        throw new TypeError(`${path}.args: ${INVALID_CONNECTION_MESSAGE}`);
+      }
+      const clonedArgs = new Array<JsonValue>(value.args.length);
+      for (let i = 0; i < value.args.length; i++) {
+        clonedArgs[i] = cloneJsonValue(value.args[i], `${path}.args.${i}`, ancestors);
+      }
+      result.args = clonedArgs;
+    }
+    if (value.oneShot !== undefined) {
+      if (typeof value.oneShot !== 'boolean') {
+        throw new TypeError(`${path}.oneShot: ${INVALID_CONNECTION_MESSAGE}`);
+      }
+      if (value.oneShot) {
+        result.oneShot = true;
+      }
+    }
+    if (value.deferred !== undefined) {
+      if (typeof value.deferred !== 'boolean') {
+        throw new TypeError(`${path}.deferred: ${INVALID_CONNECTION_MESSAGE}`);
+      }
+      if (value.deferred) {
+        result.deferred = true;
+      }
+    }
+    return result;
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+function cloneSignalConnections(value: unknown, path: string, ancestors: Set<object>): Array<SignalConnectionData> {
+  if (!Array.isArray(value)) {
+    throw new TypeError(`${path}: expected an array of signal connections.`);
+  }
+  if (ancestors.has(value)) {
+    throw new TypeError(`${path}: circular JSON value.`);
+  }
+  ancestors.add(value);
+  try {
+    const result = new Array<SignalConnectionData>(value.length);
+    for (let i = 0; i < value.length; i++) {
+      result[i] = cloneSignalConnection(value[i], `${path}.${i}`, ancestors);
+    }
+    return result;
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
 function cloneSceneNode(value: unknown, path: string, ancestors: Set<object>): SceneNodeData {
   if (Guard.IsObject(value)) {
     if (ancestors.has(value)) {
@@ -230,9 +355,12 @@ function cloneSceneNode(value: unknown, path: string, ancestors: Set<object>): S
   ancestors.add(value);
   try {
     if (hasType) {
-      const keys = Object.keys(value);
+      for (const key of Object.keys(value)) {
+        if (key !== 'type' && key !== 'id' && key !== 'props' && key !== 'children' && key !== 'connections') {
+          throw new TypeError(INVALID_SCENE_NODE_MESSAGE);
+        }
+      }
       if (
-        keys.length !== 4 ||
         typeof value.type !== 'string' ||
         typeof value.id !== 'string' ||
         !globalThis.Object.hasOwn(value, 'props') ||
@@ -245,7 +373,11 @@ function cloneSceneNode(value: unknown, path: string, ancestors: Set<object>): S
       for (let i = 0; i < value.children.length; i++) {
         children[i] = cloneSceneNode(value.children[i], `${path}.children.${i}`, ancestors);
       }
-      return { type: value.type, id: value.id, props, children };
+      const inlineResult: InlineSceneNodeData = { type: value.type, id: value.id, props, children };
+      if (value.connections !== undefined) {
+        inlineResult.connections = cloneSignalConnections(value.connections, `${path}.connections`, ancestors);
+      }
+      return inlineResult;
     }
 
     if (typeof value.id !== 'string' || typeof value.scene !== 'string') {
@@ -257,7 +389,14 @@ function cloneSceneNode(value: unknown, path: string, ancestors: Set<object>): S
       throw new TypeError(INVALID_SCENE_NODE_MESSAGE, { cause: error });
     }
     for (const key of Object.keys(value)) {
-      if (key !== 'id' && key !== 'scene' && key !== 'props' && key !== 'overrides' && key !== 'children') {
+      if (
+        key !== 'id' &&
+        key !== 'scene' &&
+        key !== 'props' &&
+        key !== 'overrides' &&
+        key !== 'children' &&
+        key !== 'connections'
+      ) {
         throw new TypeError(INVALID_SCENE_NODE_MESSAGE);
       }
     }
@@ -304,6 +443,9 @@ function cloneSceneNode(value: unknown, path: string, ancestors: Set<object>): S
         children[i] = cloneSceneNode(value.children[i], `${path}.children.${i}`, ancestors);
       }
       result.children = children;
+    }
+    if (value.connections !== undefined) {
+      result.connections = cloneSignalConnections(value.connections, `${path}.connections`, ancestors);
     }
     return result;
   } finally {
@@ -379,4 +521,20 @@ export function jsonEqual(left: JsonValue, right: JsonValue): boolean {
     return true;
   }
   return false;
+}
+
+export function signalConnectionEqual(left: SignalConnectionData, right: SignalConnectionData): boolean {
+  if (
+    left.from !== right.from ||
+    left.signal !== right.signal ||
+    left.to !== right.to ||
+    left.action !== right.action ||
+    Boolean(left.oneShot) !== Boolean(right.oneShot) ||
+    Boolean(left.deferred) !== Boolean(right.deferred)
+  ) {
+    return false;
+  }
+  const leftArgs = left.args ?? [];
+  const rightArgs = right.args ?? [];
+  return jsonEqual(leftArgs, rightArgs);
 }

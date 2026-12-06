@@ -45,7 +45,8 @@ definePlugin({
       '  <hitbox:none>',
       '',
       'Plugin commands: MoveByPixels, MoveToPixel, MoveTowardCharacter, StopPixelMove, SetPixelPosition.',
-      'Script API: $gameMapCollision (triggerEntered/triggerExited, queryColliders, moveAndSlide, canSweep, raycast).',
+      'Signals: TriggerArea2D emits bodyEntered / bodyExited (connect in scene JSON or via area.bodyEntered.connect).',
+      'Script API: $gameMapCollision (queryColliders, moveAndSlide, canSweep, raycast).',
     ].join('\n'),
     zh: [
       'OpenMzSceneCollision2D.js',
@@ -64,7 +65,8 @@ definePlugin({
       '  <hitbox:none>',
       '',
       '插件命令：MoveByPixels、MoveToPixel、MoveTowardCharacter、StopPixelMove、SetPixelPosition。',
-      '脚本接口：$gameMapCollision（triggerEntered/triggerExited、queryColliders、moveAndSlide、canSweep、raycast）。',
+      '节点信号：TriggerArea2D 自身发射 bodyEntered / bodyExited（支持场景 JSON connections 连线或 area.bodyEntered.connect）。',
+      '脚本接口：$gameMapCollision（queryColliders、moveAndSlide、canSweep、raycast）。',
     ].join('\n'),
   },
 });

@@ -16,6 +16,29 @@ export class Node2D extends Node.make({
     zAsRelative: Prop.bool({ default: true, group: 'Ordering' }),
     ySort: Prop.bool({ default: false, group: 'Ordering' }),
   },
+  actions: {
+    show: {
+      params: [],
+      description: 'Set visible to true.',
+      invoke(target) {
+        target.visible = true;
+      },
+    },
+    hide: {
+      params: [],
+      description: 'Set visible to false.',
+      invoke(target) {
+        target.visible = false;
+      },
+    },
+    toggleVisible: {
+      params: [],
+      description: 'Toggle visible between true and false.',
+      invoke(target) {
+        target.visible = !target.visible;
+      },
+    },
+  },
 }) {
   get worldX(): number {
     return this.#worldCoordinate('x');

@@ -15,9 +15,18 @@ import {
   isSceneInstanceData,
   jsonEqual,
   readSceneData,
+  signalConnectionEqual,
   validateOverridePath,
 } from './schema';
-import type { ExpandedSceneNodeData, JsonObject, JsonValue, SceneInstanceData, SceneNodeData } from './schema';
+import type {
+  ExpandedSceneNodeData,
+  InlineSceneNodeData,
+  JsonObject,
+  JsonValue,
+  SceneInstanceData,
+  SceneNodeData,
+  SignalConnectionData,
+} from './schema';
 
 export type MissingOverrideHandler = 'throw' | 'ignore' | ((path: string, sceneUri: string) => void);
 
@@ -34,6 +43,7 @@ export interface PackedInstantiateOptions {
   props?: JsonObject;
   overrides?: Record<string, JsonObject>;
   children?: Array<SceneNodeData>;
+  connections?: Array<SignalConnectionData>;
   onMissingOverride?: MissingOverrideHandler;
 }
 
@@ -49,6 +59,7 @@ interface OwnedNodeSnapshot {
 interface SceneInstanceRecord {
   readonly scene: string;
   readonly baseProps: JsonObject;
+  readonly baseConnections: ReadonlyArray<SignalConnectionData>;
   readonly ownedNodes: Map<Node, OwnedNodeSnapshot>;
 }
 
@@ -103,6 +114,9 @@ export class PackedScene {
     }
     if (options?.children) {
       instanceData.children = options.children;
+    }
+    if (options?.connections) {
+      instanceData.connections = options.connections;
     }
     return this.#scene.instantiate(instanceData, {
       onMissingOverride: options?.onMissingOverride,
@@ -331,6 +345,19 @@ export class Game_SceneCore {
     }
   }
 
+  #applyConnections(node: Node, connections: ReadonlyArray<SignalConnectionData>, path: string): void {
+    for (const [i, connection] of connections.entries()) {
+      try {
+        node.connectAction(connection);
+      } catch (error) {
+        if (error instanceof TypeError) {
+          throw new TypeError(`${path}[${i}]: ${error.message}`, { cause: error });
+        }
+        throw error;
+      }
+    }
+  }
+
   #serializeProps(node: Node): JsonObject {
     const { type, id } = node;
     const ctor = this.#getType(type, id, id);
@@ -373,6 +400,9 @@ export class Game_SceneCore {
     for (const [i, child] of data.children.entries()) {
       node.addChild(this.#restore(child, `${path}.children[${i}]`, options, stack));
     }
+    if (data.connections) {
+      this.#applyConnections(node, data.connections, `${path}.connections`);
+    }
     return node;
   }
 
@@ -395,6 +425,7 @@ export class Game_SceneCore {
     this.#instances.set(root, {
       scene: data.scene,
       baseProps: this.#serializeProps(root),
+      baseConnections: root.connections,
       ownedNodes: this.#snapshotOwnedDescendants(root),
     });
 
@@ -424,6 +455,9 @@ export class Game_SceneCore {
         root.addChild(this.#restore(child, `${path}.children[${i}]`, options, stack));
       }
     }
+    if (data.connections) {
+      this.#applyConnections(root, data.connections, `${path}.connections`);
+    }
     return root;
   }
 
@@ -438,23 +472,33 @@ export class Game_SceneCore {
   }
 
   #serializeExpanded(node: Node): ExpandedSceneNodeData {
-    return {
+    const connections = node.connections;
+    const result: ExpandedSceneNodeData = {
       type: node.type,
       id: node.id,
       props: this.#serializeProps(node),
       children: node.children.map((child) => this.#serializeExpanded(child)),
     };
+    if (connections.length > 0) {
+      result.connections = [...connections];
+    }
+    return result;
   }
 
   #serializePreservingInstances(node: Node): SceneNodeData {
     const record = this.#instances.get(node);
     if (!record) {
-      return {
+      const connections = node.connections;
+      const result: InlineSceneNodeData = {
         type: node.type,
         id: node.id,
         props: this.#serializeProps(node),
         children: node.children.map((child) => this.#serializePreservingInstances(child)),
       };
+      if (connections.length > 0) {
+        result.connections = [...connections];
+      }
+      return result;
     }
 
     const result: SceneInstanceData = {
@@ -489,6 +533,13 @@ export class Game_SceneCore {
     }
     if (extraChildren.length > 0) {
       result.children = extraChildren;
+    }
+
+    const extraConnections = node.connections.filter(
+      (conn) => !record.baseConnections.some((baseConn) => signalConnectionEqual(baseConn, conn)),
+    );
+    if (extraConnections.length > 0) {
+      result.connections = extraConnections;
     }
 
     return result;

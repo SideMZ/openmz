@@ -339,13 +339,13 @@ it('updates player trigger enter/exit on setPixelPosition, MoveToPixel, and dyna
 
   const entered = vi.fn();
   const exited = vi.fn();
-  world.triggerEntered.connect(entered);
-  world.triggerExited.connect(exited);
+  zone.bodyEntered.connect(entered);
+  zone.bodyExited.connect(exited);
 
   // Teleport directly inside via setPixelPosition.
   player.setPixelPosition(224, 150);
   expect(entered).toHaveBeenCalledTimes(1);
-  expect(entered).toHaveBeenCalledWith(zone, player);
+  expect(entered).toHaveBeenCalledWith(player);
 
   // Move out via MoveToPixel task.
   player.startPixelMoveTo(100, 150);

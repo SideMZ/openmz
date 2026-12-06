@@ -18,8 +18,8 @@
 
 ### 语义容器（`SolidBody2D` / `TriggerArea2D`）
 
-- `SolidBody2D`：实体阻挡体，阻挡角色、事件与射线。
-- `TriggerArea2D`：非阻挡触发区，旗下无论挂多少个子形状，都作为同一个区域触发一次 `triggerEntered` / `triggerExited`。
+- `SolidBody2D`：实体阻挡体，阻挡角色、事件与射线；内置 `enable` / `disable` / `toggleDisabled` 动作。
+- `TriggerArea2D`：非阻挡触发区，旗下无论挂多少个子形状，都作为同一个区域直接在该节点上发射 `bodyEntered` / `bodyExited` 信号（支持场景 JSON `connections` 连线，随存档自动恢复）。
 
 | 属性       | 默认值  | 用途                                           |
 | ---------- | ------- | ---------------------------------------------- |
@@ -77,9 +77,9 @@
 - **停止像素移动（`StopPixelMove`）**：立即取消当前像素移动任务。
 - **设置角色/事件像素坐标（`SetPixelPosition`）**：瞬间将角色定位到指定地图像素坐标。
 
-## 脚本 API
+## 节点信号与脚本 API
 
-- `$gameMapCollision.triggerEntered.connect((area, body) => { ... })` / `triggerExited`：监听进入或离开 `TriggerArea2D`。
+- `area.bodyEntered.connect((body) => { ... })` / `area.bodyExited`（或在场景 JSON `connections` 中声明 `{ from, signal: 'bodyEntered', to, action, args }`）：监听或声明式连接 `TriggerArea2D` 的进入/离开信号。
 - `$gameMapCollision.queryColliders(shape, options)` / `moveAndSlide(shape, dx, dy, options)` / `canSweep(shape, dx, dy, options)` / `raycast(ox, oy, dx, dy, maxDist, options)`：直接查询场景碰撞体、扫掠探测、射线检测与图块通行度。
 - `character.moveByPixelVector(dx, dy)` / `character.moveTowardPixel(x, y)` / `character.startPixelMoveBy(dx, dy)`：在事件脚本中驱动像素移动。
 
