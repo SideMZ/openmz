@@ -4,7 +4,7 @@ import type {} from '@openmz/plugin-scene-map-2d';
 import { containsTouch, Window_DebugTabs, Window_MapDebug, windowMargin } from './debug-window';
 import { inspectCell, isSpatialNode } from './inspection';
 import { Window_NodeInspector } from './node-tree-window';
-import { Sprite_MapDebug } from './sprite-map-debug';
+import { snapCameraPixel, Sprite_MapDebug } from './sprite-map-debug';
 
 interface MapDebugCell {
   x: number;
@@ -104,8 +104,8 @@ function mapDebugCellAt(spriteset: Spriteset_Map, canvasX: number, canvasY: numb
   const { _baseSprite, _tilemap } = spriteset;
   const local = _baseSprite.toLocal({ x: canvasX, y: canvasY });
   return {
-    x: $gameMap.roundX(Math.floor((local.x + Math.ceil(_tilemap.origin.x)) / $gameMap.tileWidth())),
-    y: $gameMap.roundY(Math.floor((local.y + Math.ceil(_tilemap.origin.y)) / $gameMap.tileHeight())),
+    x: $gameMap.roundX(Math.floor((local.x + snapCameraPixel(_tilemap.origin.x)) / $gameMap.tileWidth())),
+    y: $gameMap.roundY(Math.floor((local.y + snapCameraPixel(_tilemap.origin.y)) / $gameMap.tileHeight())),
   };
 }
 

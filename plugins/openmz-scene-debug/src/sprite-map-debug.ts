@@ -2,6 +2,12 @@ import { CollisionOverlay } from './collision-overlay';
 import { drawBoundaries } from './inspection';
 import { createNodeOutline } from './node-outline';
 
+const CAMERA_SNAP_EPSILON = 1e-9;
+
+export function snapCameraPixel(origin: number): number {
+  return Math.ceil(origin - CAMERA_SNAP_EPSILON) + 0;
+}
+
 export class Sprite_MapDebug extends Sprite {
   readonly #boundaries = new PIXI.Graphics();
   readonly #collision = new CollisionOverlay();
@@ -22,8 +28,8 @@ export class Sprite_MapDebug extends Sprite {
   updatePassage(origin: Point): void {
     const tileWidth = $gameMap.tileWidth();
     const tileHeight = $gameMap.tileHeight();
-    const originX = Math.ceil(origin.x);
-    const originY = Math.ceil(origin.y);
+    const originX = snapCameraPixel(origin.x);
+    const originY = snapCameraPixel(origin.y);
     const start = this.toLocal({ x: 0, y: 0 });
     const end = this.toLocal({ x: Graphics.width, y: Graphics.height });
     const left = Math.floor((start.x + originX) / tileWidth);
@@ -48,8 +54,8 @@ export class Sprite_MapDebug extends Sprite {
     }
     const tileWidth = $gameMap.tileWidth();
     const tileHeight = $gameMap.tileHeight();
-    const cursorX = Math.round(($gameMap.displayX() + $gameMap.adjustX(x)) * tileWidth) - Math.ceil(origin.x);
-    const cursorY = Math.round(($gameMap.displayY() + $gameMap.adjustY(y)) * tileHeight) - Math.ceil(origin.y);
+    const cursorX = Math.round(($gameMap.displayX() + $gameMap.adjustX(x)) * tileWidth) - snapCameraPixel(origin.x);
+    const cursorY = Math.round(($gameMap.displayY() + $gameMap.adjustY(y)) * tileHeight) - snapCameraPixel(origin.y);
     this.#cursor.position.set(cursorX, cursorY);
     if (this.#cursorWidth !== tileWidth || this.#cursorHeight !== tileHeight) {
       this.#cursorWidth = tileWidth;

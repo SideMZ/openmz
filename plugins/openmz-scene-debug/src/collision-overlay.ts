@@ -6,6 +6,8 @@ interface OverlayStyle {
   readonly width: number;
 }
 
+const CAMERA_SNAP_EPSILON = 1e-9;
+
 const SOLID_STYLE: OverlayStyle = { stroke: 0xff_5c_5c, fill: 'rgba(255, 92, 92, 0.16)', width: 1.5 };
 const TRIGGER_STYLE: OverlayStyle = { stroke: 0xff_c8_45, fill: 'rgba(255, 200, 69, 0.16)', width: 1.5 };
 const EVENT_STYLE: OverlayStyle = { stroke: 0x6b_e6_75, fill: 'rgba(107, 230, 117, 0.14)', width: 1.5 };
@@ -39,6 +41,20 @@ interface ShapeView {
   style: OverlayStyle;
 }
 
+interface CameraProjection {
+  readonly displayX: number;
+  readonly displayY: number;
+  readonly pixelX: number;
+  readonly pixelY: number;
+  readonly tw: number;
+  readonly th: number;
+}
+
+function projectAxis(coord: number, tileSize: number, display: number, cameraPixel: number, adjustedTile: number): number {
+  const wrapTiles = Math.round(adjustedTile - (coord / tileSize - display));
+  return Math.floor(coord) + wrapTiles * tileSize - cameraPixel;
+}
+
 export class CollisionOverlay {
   readonly container = new PIXI.Container({ eventMode: 'none' });
   readonly #shapes: Array<ShapeView> = [];
@@ -51,9 +67,20 @@ export class CollisionOverlay {
       return;
     }
 
+    const displayX = $gameMap.displayX();
+    const displayY = $gameMap.displayY();
+    const camera: CameraProjection = {
+      displayX,
+      displayY,
+      pixelX: Math.ceil(displayX * tw - CAMERA_SNAP_EPSILON) + 0,
+      pixelY: Math.ceil(displayY * th - CAMERA_SNAP_EPSILON) + 0,
+      tw,
+      th,
+    };
+
     this.#shapeCount = 0;
     world.forEachActiveCollider((node, shape) => {
-      this.#drawShape(shape, tw, th, node.isTrigger ? TRIGGER_STYLE : SOLID_STYLE);
+      this.#drawShape(shape, camera, node.isTrigger ? TRIGGER_STYLE : SOLID_STYLE);
     });
 
     for (const event of $gameMap.events()) {
@@ -62,14 +89,14 @@ export class CollisionOverlay {
       }
       const shape = event.getCollisionShape?.();
       if (shape) {
-        this.#drawShape(shape, tw, th, EVENT_STYLE);
+        this.#drawShape(shape, camera, EVENT_STYLE);
       }
     }
 
     const playerShape = $gamePlayer.getCollisionShape?.();
     if (playerShape) {
-      this.#drawShape(playerShape, tw, th, PLAYER_STYLE);
-      this.#drawShape(actionProbe(playerShape, $gamePlayer.direction(), world.actionReach), tw, th, ACTION_PROBE_STYLE);
+      this.#drawShape(playerShape, camera, PLAYER_STYLE);
+      this.#drawShape(actionProbe(playerShape, $gamePlayer.direction(), world.actionReach), camera, ACTION_PROBE_STYLE);
     }
 
     while (this.#shapes.length > this.#shapeCount) {
@@ -77,7 +104,7 @@ export class CollisionOverlay {
     }
   }
 
-  #drawShape(shape: CollisionShape, tw: number, th: number, style: OverlayStyle): void {
+  #drawShape(shape: CollisionShape, camera: CameraProjection, style: OverlayStyle): void {
     const circle = shape.kind === 'circle';
     const x = circle ? shape.cx : shape.minX;
     const y = circle ? shape.cy : shape.minY;
@@ -101,6 +128,10 @@ export class CollisionOverlay {
       graphics.fill(style.fill).stroke({ color: style.stroke, width: style.width, alpha: 0.9 });
       this.#shapes[index] = { graphics, kind: shape.kind, width, height, style };
     }
-    graphics.position.set(Math.floor($gameMap.adjustX(x / tw) * tw), Math.floor($gameMap.adjustY(y / th) * th));
+    const { displayX, displayY, pixelX, pixelY, tw, th } = camera;
+    graphics.position.set(
+      projectAxis(x, tw, displayX, pixelX, $gameMap.adjustX(x / tw)),
+      projectAxis(y, th, displayY, pixelY, $gameMap.adjustY(y / th)),
+    );
   }
 }

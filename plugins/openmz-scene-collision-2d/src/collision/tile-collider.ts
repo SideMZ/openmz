@@ -54,9 +54,9 @@ export function collectTileObstacles(
   const loopH = map.isLoopHorizontal?.() ?? false;
   const loopV = map.isLoopVertical?.() ?? false;
 
-  const minTx = Math.floor(bounds.minX / tw);
+  const minTx = Math.floor((bounds.minX + 1e-6) / tw);
   const maxTx = Math.floor((bounds.maxX - 1e-6) / tw);
-  const minTy = Math.floor(bounds.minY / th);
+  const minTy = Math.floor((bounds.minY + 1e-6) / th);
   const maxTy = Math.floor((bounds.maxY - 1e-6) / th);
 
   const halfEdge = Math.min(edgeThickness * 0.5, tw * 0.25, th * 0.25);
