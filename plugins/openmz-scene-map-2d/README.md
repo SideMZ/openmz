@@ -1,6 +1,10 @@
 # OpenMzSceneMap2D
 
-为原版 `Scene_Map` 接入 SceneCore 的二维节点，提供基于地图备注的场景 JSON 绑定加载、地图切换生命周期驱动、MZ 存档持久化以及脚底 Y 轴遮挡投影。插件管理器依次启用 `OpenMzSceneCore`、`OpenMzSceneMap2D` 和提供节点的插件。
+[← 返回插件目录](../README.md) · **简体中文** | [English](./README_en.md)
+
+`OpenMzScene*` 系列的地图运行时宿主，将 `OpenMzSceneCore` 的二维节点树接入原版 `Scene_Map`，提供地图备注场景绑定、切换生命周期驱动、MZ 存档持久化、Tilemap 脚底 Y 轴遮挡排序、共享地图相机快照与命名叠加层主机。
+
+在插件管理器中按顺序启用 `OpenMzSceneCore`、`OpenMzSceneMap2D`，再启用具体节点或玩法插件（如 `OpenMzSceneSprite2D`、`OpenMzSceneCollision2D`）。
 
 ## 场景绑定、生命周期与存档
 
@@ -53,9 +57,22 @@ const oak = $gameMapScenes.currentRoot();
 if (oak?.id === 'oak') oak.visible = false;
 ```
 
-## 在树上方显示交互图标
+## 共享相机、叠加层主机与节点拾取
 
-显示对象绑定到 `openmz-scene-map/2d` 通道。每次绑定收到 `{ sprite, promptLayer }`，其中 `promptLayer` 由当前地图实例共享。下面的扩展给每棵橡树加一个金色圆点，随树移动，在地图之后、窗口之前绘制。
+`OpenMzSceneMap2D` 在 `Spriteset_Map` 上提供统一的地图基础设施，供光照、特效、调试或自定义扩展插件复用：
+
+- **共享地图相机（`spriteset.mapCamera`）**：每帧在 `MapRenderer.update()` 前同步一次的只读 `MapCamera2D` 快照，按与原版角色一致的像素量化规则计算 `pixelX`/`pixelY` 和 `viewBounds`，避免精灵与叠加层出现 1 像素抖动。提供循环地图投影与视锥裁剪方法（`projectX`、`projectY`、`forEachProjectedBounds`、`forEachProjectedCircle`）以及屏幕反投影方法（`screenToWorld`、`screenToTile`）。
+- **命名叠加层主机（`spriteset.ensureMapLayer(id, order)` / `getMapLayer(id)`）**：在 `_tilemap` 正上方维护按 `zIndex` 排序的叠加层容器，并导出了推荐层级常量 `MAP_LAYER_ORDER`：
+  - `BELOW_ATMOSPHERE`（`0`）：地表贴花或紧贴地图表面的效果
+  - `ATMOSPHERE`（`100`）：光照、雾气、阴影与氛围层
+  - `EFFECTS`（`200`）：氛围之上的发光特效与粒子
+  - `PROMPT`（`300`）：内置 `promptLayer`（`PIXI.RenderLayer`），用于交互提示与头顶世界 UI
+  - `DEBUG`（`400`）：测试游戏调试覆盖层（如 `OpenMzSceneDebug`）
+- **精灵查询与屏幕拾取**：`spriteset.getSceneNodeSprite(node)` 返回节点当前绑定的 `Sprite`；`spriteset.pickSceneNode(x, y)` 按绘制顺序从上到下命中测试屏幕坐标 `(x, y)` 处的 `Node2D`。
+
+### 在树上方显示交互图标
+
+显示对象绑定到 `openmz-scene-map/2d` 通道。每次绑定收到 `{ sprite, promptLayer }`，其中 `promptLayer` 挂载在 `MapLayerHost` 的 `PROMPT` 层级，由当前地图实例共享。下面的扩展给每棵橡树加一个金色圆点，随树移动，在地图与氛围之后、窗口之前绘制。
 
 ```js
 $gameScene.extendNode('Oak', {
@@ -74,4 +91,4 @@ $gameScene.extendNode('Oak', {
 });
 ```
 
-移除节点和销毁地图视图都会执行绑定返回的清理函数。TypeScript 插件可从 `@openmz/plugin-scene-map-2d` 导入 `MapSpriteView`、`Game_MapScenes` 与 `MapSceneSaveData` 类型。
+移除节点和销毁地图视图都会执行绑定返回的清理函数。TypeScript 插件可从 `@openmz/plugin-scene-map-2d` 导入 `MapCamera2D`、`ReadonlyMapCamera2D`、`MapLayerHost`、`MAP_LAYER_ORDER`、`MapRenderer`、`MapSpriteView`、`Game_MapScenes` 与 `MapSceneSaveData` 等类与类型。

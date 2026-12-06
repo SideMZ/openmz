@@ -19,13 +19,54 @@ import { installPlayerPixelMovement } from './movement/player.ts';
 export * from './api.ts';
 
 definePlugin({
+  author: 'OpenMZ',
   base: ['OpenMzSceneCore', 'OpenMzSceneMap2D'],
   orderAfter: ['OpenMzSceneCore', 'OpenMzSceneMap2D'],
   plugindesc: {
-    default: 'Adds 2D collision nodes, spatial indexing, and pixel-level character/event movement for OpenMZ scenes.',
-    zh: '为 OpenMZ 场景添加二维碰撞节点、空间索引与角色/事件像素级移动。',
+    default:
+      'Two-tier 2D collision nodes, spatial hashing, raycasting, and 8-direction pixel movement for characters and events.',
+    zh: '提供两层二维碰撞节点、空间哈希与射线检测，以及玩家/事件 8 方向像素级移动与触发器。',
   },
-  author: 'OpenMZ',
+  help: {
+    default: [
+      'OpenMzSceneCollision2D.js',
+      '',
+      'Requires OpenMzSceneCore and OpenMzSceneMap2D placed above this plugin.',
+      'Recommended load order: OpenMzSceneCore -> OpenMzSceneMap2D -> Node plugins -> OpenMzSceneCollision2D -> OpenMzSceneDebug.',
+      '',
+      'Two-tier collision nodes:',
+      '- Semantic containers: SolidBody2D (blocking) / TriggerArea2D (non-blocking trigger).',
+      '- Geometry shapes (children of containers): RectShape2D, CircleShape2D, CapsuleShape2D, PolygonShape2D, PolylineShape2D.',
+      '',
+      'Event hitbox note / active-page comment tags (comment overrides note):',
+      '  <hitbox:circle radius=16 offsetX=0 offsetY=-2 mask=1>',
+      '  <hitbox:rect width=36 height=20 offsetX=0 offsetY=0 mask=1>',
+      '  <hitbox:capsule width=28 height=14 offsetX=0 offsetY=0 mask=1>',
+      '  <hitbox:none>',
+      '',
+      'Plugin commands: MoveByPixels, MoveToPixel, MoveTowardCharacter, StopPixelMove, SetPixelPosition.',
+      'Script API: $gameMapCollision (triggerEntered/triggerExited, queryColliders, moveAndSlide, canSweep, raycast).',
+    ].join('\n'),
+    zh: [
+      'OpenMzSceneCollision2D.js',
+      '',
+      '依赖 OpenMzSceneCore 与 OpenMzSceneMap2D，需将二者排在本插件之前。',
+      '推荐加载顺序：OpenMzSceneCore -> OpenMzSceneMap2D -> 节点插件 -> OpenMzSceneCollision2D -> OpenMzSceneDebug。',
+      '',
+      '两层碰撞节点体系：',
+      '- 语义容器：SolidBody2D（实体阻挡）/ TriggerArea2D（非阻挡触发区）。',
+      '- 几何形状（挂在容器下）：RectShape2D、CircleShape2D、CapsuleShape2D、PolygonShape2D、PolylineShape2D。',
+      '',
+      '事件备注或当前活动页「注释」标签（活动页注释优先于事件备注）：',
+      '  <hitbox:circle radius=16 offsetX=0 offsetY=-2 mask=1>',
+      '  <hitbox:rect width=36 height=20 offsetX=0 offsetY=0 mask=1>',
+      '  <hitbox:capsule width=28 height=14 offsetX=0 offsetY=0 mask=1>',
+      '  <hitbox:none>',
+      '',
+      '插件命令：MoveByPixels、MoveToPixel、MoveTowardCharacter、StopPixelMove、SetPixelPosition。',
+      '脚本接口：$gameMapCollision（triggerEntered/triggerExited、queryColliders、moveAndSlide、canSweep、raycast）。',
+    ].join('\n'),
+  },
 });
 
 const characterHitboxFields = {

@@ -4,8 +4,39 @@ import { Game_SceneCore, ResourceManager } from './api';
 export * from './api';
 
 definePlugin({
-  default: { plugindesc: 'Scene core for OpenMZ.', author: 'OpenMZ' },
-  zh: { plugindesc: 'OpenMZ 场景核心插件。' },
+  author: 'OpenMZ',
+  plugindesc: {
+    default: 'Scene node tree, Prefab serialization, res:// resource loading, and view extension core for OpenMZ.',
+    zh: 'OpenMZ 场景核心：提供节点树、Prefab 序列化、res:// 资源加载与多通道视图扩展。',
+  },
+  help: {
+    default: [
+      'OpenMzSceneCore.js',
+      '',
+      'Base plugin for the OpenMzScene* series. Place it above all plugins that depend on it.',
+      '',
+      'Key globals:',
+      '- $gameScene: register/extend node types, load/instantiate Prefabs, serialize trees, bind views.',
+      '- ResourceManager: resolve and load res:// text, JSON, textures, and spritesheets (auto-decrypts .png_).',
+      '- OpenMz.SceneCore: Node, Node2D, SceneTree2D, Prop, and TypeBox schemas.',
+      '',
+      'Parameter:',
+      '- Resource directory: base directory for res:// URIs (defaults to the project root).',
+    ].join('\n'),
+    zh: [
+      'OpenMzSceneCore.js',
+      '',
+      'OpenMzScene* 系列插件的基础核心，需在插件管理器中排在所有依赖它的插件之前。',
+      '',
+      '主要全局对象：',
+      '- $gameScene：注册与扩展节点类型、加载/实例化 Prefab、序列化场景树与绑定视图通道。',
+      '- ResourceManager：解析并加载 res:// 文本、JSON、贴图与图集（自动解密 .png_）。',
+      '- OpenMz.SceneCore：导出 Node、Node2D、SceneTree2D、Prop 与 TypeBox schema。',
+      '',
+      '插件参数：',
+      '- 资源目录：res:// 路径的基准目录，留空默认使用工程根目录。',
+    ].join('\n'),
+  },
 });
 
 const { resourceDir } = defineParameters({

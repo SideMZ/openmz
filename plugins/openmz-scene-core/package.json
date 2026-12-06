@@ -1,7 +1,7 @@
 {
   "name": "@openmz/plugin-scene-core",
   "version": "2.0.0-beta.6",
-  "description": "Scene core plugin for OpenMZ.",
+  "description": "Scene node tree, Prefab serialization, res:// resource loading, and view extension core for OpenMZ.",
   "private": true,
   "type": "module",
   "exports": "./src/api.ts",

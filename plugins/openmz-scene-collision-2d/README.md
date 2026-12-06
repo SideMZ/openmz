@@ -1,6 +1,8 @@
 # OpenMzSceneCollision2D
 
-为 `OpenMzSceneCore` 与 `OpenMzSceneMap2D` 提供两层二维碰撞节点体系（语义容器 + 几何形状）、空间哈希索引、射线检测、玩家 8 方向像素级移动、事件像素级移动/触发器以及测试游戏调试线框。
+[← 返回插件目录](../README.md) · **简体中文** | [English](./README_en.md)
+
+`OpenMzScene*` 系列的二维碰撞与像素级移动插件，依赖 `OpenMzSceneCore` 与 `OpenMzSceneMap2D`，提供两层二维碰撞节点体系（语义容器 + 几何形状）、空间哈希索引、射线检测、玩家 8 方向像素级移动、事件像素级移动/触发器以及测试游戏调试线框支持。
 
 在插件管理器中按以下顺序启用：
 

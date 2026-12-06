@@ -85,7 +85,7 @@ See the [Development & Release Guide](./docs/development_en.md) for package-scop
 
 - [Plugin Compatibility & PixiJS Migration](./docs/plugin-compatibility_en.md)
 - [Build Pipeline & Transformation Rules](./docs/architecture_en.md)
-- [Plugin Directory](./plugins/README.md)
+- [Plugin Directory](./plugins/README_en.md)
 - [Development, Testing & Release Guide](./docs/development_en.md)
 
 ## License

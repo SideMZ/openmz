@@ -1,7 +1,7 @@
 {
   "name": "@openmz/plugin-scene-map-2d",
   "version": "2.0.0-beta.6",
-  "description": "SceneCore 2D extension for RPG Maker MZ Scene_Map.",
+  "description": "Scene_Map runtime host for SceneCore 2D nodes with lifecycle, save persistence, shared camera, and overlay layers.",
   "private": true,
   "type": "module",
   "exports": "./src/api.ts",

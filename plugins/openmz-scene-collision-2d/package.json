@@ -1,7 +1,7 @@
 {
   "name": "@openmz/plugin-scene-collision-2d",
   "version": "2.0.0-beta.6",
-  "description": "2D node collision shapes, spatial world, and pixel-level movement solver for OpenMZ scenes.",
+  "description": "Two-tier 2D collision nodes, spatial hashing, raycasting, and pixel-level character/event movement for OpenMZ scenes.",
   "private": true,
   "type": "module",
   "exports": "./src/api.ts",

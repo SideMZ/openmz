@@ -1,10 +1,14 @@
 # OpenMzSceneCore
 
-在插件管理器中，将 `OpenMzSceneCore` 排在依赖它的插件之前。通过 `OpenMz.SceneCore` 定义节点，通过 `$gameScene` 注册类型、导入导出场景数据和绑定视图通道。全局 `ResourceManager` 负责解析和加载 `res://` 资源。
+[← 返回插件目录](../README.md) · **简体中文** | [English](./README_en.md)
+
+`OpenMzScene*` 系列插件的基础核心，提供与具体游戏场景解耦的节点树、TypeBox 属性 schema、Prefab 序列化、`res://` 资源加载层以及多通道视图扩展机制。
+
+在插件管理器中，将 `OpenMzSceneCore` 排在所有依赖它的插件（如 `OpenMzSceneMap2D`、`OpenMzSceneSprite2D`、`OpenMzSceneCollision2D`）之前。通过 `OpenMz.SceneCore` 定义节点，通过 `$gameScene` 注册类型、导入导出场景数据和绑定视图通道；全局 `ResourceManager` 负责解析和加载 `res://` 资源。
 
 ## 离线场景树
 
-`Node` 和 `Node2D` 已注册。同级节点的 `id` 必须唯一且非空（不含 `/`、`.`、`..`），支持通过 `getNode('group/oak')` 按相对路径查询。
+`Node` 和 `Node2D` 已内置注册。同级节点的 `id` 必须唯一且非空（不含 `/`、`.`、`..`），支持通过 `getNode('group/oak')` 按相对路径查询。视图消费方（如地图渲染器或碰撞世界）可使用 `SceneTree2D` 订阅子树结构与属性变更，按脏区间增量同步世界变换与排序信息。
 
 `Node2D.x/y` 是相对父节点的整数像素，`visible` 控制可见性，`renderLayer`（`'inherit' | 'below' | 'same' | 'above'`，默认 `'inherit'`，根回退 `'same'`）、`zIndex`（`-4096..4096`，默认 `0`）、`zAsRelative`（默认 `true`）与 `ySort`（默认 `false`）控制渲染层级与 Y 轴排序；只读的 `worldX/worldY/worldVisible/worldRenderLayer/worldZIndex/worldYSort` 累加或级联祖先状态，跳过纯逻辑分组的 `Node`。
 
@@ -124,10 +128,10 @@ surface.normalMap = 'res://img/trees/oak.normal.png';
 
 ### 让 TypeScript 识别扩展成员与视图通道
 
-宿主只需从模块具名导出 [`Surface`](./tests/fixtures/surface.ts)，不用预先声明 `normalMap`。[`lighting.ts`](./tests/fixtures/lighting.ts) 用 `satisfies ThisType<{ material: Material2D }>` 描述实现所需的 `this`，再将推导出的成员合并到宿主；同时可通过增强 `SceneViewMap` 让 `views` 与 `bindNodeView()` 自动推导通道对应的视图类型：
+宿主只需从模块具名导出 [`Surface`](./tests/fixtures/surface.ts)，不用预先声明 `normalMap`。[`lighting.ts`](./tests/fixtures/lighting.ts) 用 `satisfies ThisType<{ material: Material2D }>` 描述实现所需的 `this`，再将推导出的成员合并到宿主；同时可通过增强 `@openmz/plugin-scene-core` 的 `SceneViewMap` 让 `views` 与 `bindNodeView()` 自动推导通道对应的视图类型：
 
 ```ts
-declare module './node-extension' {
+declare module '@openmz/plugin-scene-core' {
   interface SceneViewMap {
     'lighting/2d': LitSpriteView;
   }

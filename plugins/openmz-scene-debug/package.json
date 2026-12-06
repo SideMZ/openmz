@@ -1,7 +1,7 @@
 {
   "name": "@openmz/plugin-scene-debug",
   "version": "2.0.0-beta.6",
-  "description": "Playtest map and scene node inspector for OpenMZ.",
+  "description": "Playtest debug overlay for map passability, tile inspection, scene node trees, and 2D collision wireframes.",
   "private": true,
   "type": "module",
   "scripts": {

@@ -1,0 +1,151 @@
+# OpenMzSceneCore
+
+[← Back to Plugins](../README_en.md) · [简体中文](./README.md) | **English**
+
+The foundational kernel of the `OpenMzScene*` plugin series. It provides a scene-agnostic node tree, TypeBox property schemas, Prefab serialization, a unified `res://` resource loading layer, and multi-channel view extensions.
+
+Place `OpenMzSceneCore` above all plugins that depend on it (such as `OpenMzSceneMap2D`, `OpenMzSceneSprite2D`, and `OpenMzSceneCollision2D`) in the Plugin Manager. Define node classes via `OpenMz.SceneCore`, register types, serialize/instantiate scene data, and bind view channels via `$gameScene`, and resolve/load `res://` assets via the global `ResourceManager`.
+
+## Offline Scene Tree
+
+`Node` and `Node2D` are registered out of the box. Sibling node `id` values must be unique and non-empty (without `/`, `.`, or `..`), enabling relative path lookups via `getNode('group/oak')`. View consumers (such as map renderers or collision worlds) can use `SceneTree2D` to subscribe to structural and property changes and incrementally sync world transforms and ordering metadata across dirty subtrees.
+
+`Node2D.x/y` are integer pixels relative to the parent, `visible` controls visibility, and `renderLayer` (`'inherit' | 'below' | 'same' | 'above'`, default `'inherit'`, falling back to `'same'` at the root), `zIndex` (`-4096..4096`, default `0`), `zAsRelative` (default `true`), and `ySort` (default `false`) control render layering and Y-axis sorting. Read-only `worldX/worldY/worldVisible/worldRenderLayer/worldZIndex/worldYSort` accumulate or cascade ancestor state while skipping pure logical `Node` groups.
+
+```js
+const root = $gameScene.instantiate({
+  type: 'Node2D',
+  id: 'tree',
+  props: { x: 137, y: 92, visible: true },
+  children: [{ type: 'Node2D', id: 'sign', props: { x: -4, y: 2, visible: true }, children: [] }],
+});
+const sign = root.getNode('sign');
+root.x += 10;
+root.visible = false;
+// sign.x === -4; sign.worldX === 143; sign.worldY === 94; sign.worldVisible === false.
+const json = JSON.stringify($gameScene.serialize(root));
+const restored = $gameScene.instantiate(JSON.parse(json));
+restored.activateTree();
+restored.deactivateTree();
+```
+
+`instantiate()` takes parsed JSON data without reading files, loading textures, or activating the root node. By default, `serialize()` returns a fully expanded standalone data object (ideal for save files) containing only `type`, `id`, exported `props`, and ordered `children`; passing `{ preserveInstances: true }` preserves Prefab references and property overrides (ideal for editor round-trips). Omitted properties use constructor defaults and are included with their current values on export.
+
+## Reusable Scenes (Prefabs)
+
+Any valid `SceneNodeData` JSON can be referenced as a Prefab by another scene via the `scene` field, supporting root `props` overrides, relative-path child `overrides`, and extra attached `children`:
+
+```js
+// Asynchronously load and preload all nested Prefab references (with cycle detection)
+const oakPrefab = await $gameScene.loadScene('res://data/prefabs/oak.json');
+
+// Synchronously instantiate with optional root props, child overrides, or extra children
+const oak = oakPrefab.instantiate('oak_01', {
+  props: { x: 144, y: 96 },
+  overrides: { collider: { disabled: true } },
+});
+
+// serialize() outputs an expanded tree by default (for saves); preserveInstances keeps refs & diffs
+const expanded = $gameScene.serialize(oak);
+const preserved = $gameScene.serialize(oak, { preserveInstances: true });
+
+// Register in-memory templates, inspect instance source, or detach into plain nodes
+$gameScene.registerScene('res://data/prefabs/custom.json', templateData);
+$gameScene.getInstanceScene(oak); // 'res://data/prefabs/oak.json'
+$gameScene.detachInstance(oak);
+```
+
+## `res://` Resource Paths & Unified Loading
+
+The `resourceDir` plugin parameter sets the base directory for `res://` URIs (defaulting to the project root) and can be read or updated at runtime via `ResourceManager.resourceDir`. All `load*` methods return Promises.
+
+- `ResourceManager.normalizeDir(dir)` normalizes a base directory. `ResourceManager.resolve(uri)` resolves a URI against the current base directory and rejects `..` path traversal (pass a second argument to override the base directory for that call).
+- `ResourceManager.loadText(uri)` and `ResourceManager.loadBinary(uri)` use `fetch()` to read UTF-8 text and `ArrayBuffer` data respectively.
+- `ResourceManager.loadJson(uri)` reads and parses JSON, throwing `ResourceNotFoundError` when missing (checkable via `ResourceManager.isNotFoundError(error)`). `ResourceManager.loadOptionalJson(uri)` returns `undefined` when missing while still throwing on other errors such as malformed JSON.
+- `ResourceManager.loadTexture(uri)` and `ResourceManager.loadAtlas(uri)` load via `PIXI.Assets.load()` by default, returning `PIXI.Texture` and `PIXI.Spritesheet`. When MZ image encryption is enabled, keep writing `.png` paths—the plugin automatically reads and decrypts `.png_`. `ResourceManager.clear()` clears cached encrypted textures and atlases.
+
+Both HTTP 404 responses and rejected `fetch()` calls under local `file:` hosts are treated as missing resources; `loadOptionalJson()` also returns `undefined` when local file access is restricted.
+
+## Custom Nodes & Material Data
+
+Use `Node.make` and `Prop` to declare node types and TypeBox schemas for serializable properties. `extends` specifies the base class (defaulting to `Node`). `Node.make` automatically merges base `exports`, initializes instances by deep-cloning defaults, installs validated getters/setters on the prototype that emit `propertyChanged`, and infers full TypeScript instance property types.
+
+```js
+const { Node, Node2D, Prop, material2DSchema } = OpenMz.SceneCore;
+
+class Surface extends Node.make({
+  type: 'Surface',
+  extends: Node2D,
+  exports: {
+    material: Prop.meta(material2DSchema, { default: { textures: {} }, group: 'Rendering' }),
+  },
+}) {}
+
+$gameScene.register(Surface);
+const surface = new Surface('oak');
+surface.material = {
+  model: 'openmz-lighting/lit',
+  textures: { baseColor: 'res://img/trees/oak.png', normal: 'res://img/trees/oak.normal.png' },
+  params: { normalStrength: 0.8 },
+};
+const data = $gameScene.serialize(surface);
+```
+
+`Prop` provides common primitives (`int`, `number`, `bool`, `string`, `resource`, `angle`, `color`, `enum`, `nullable`, `array`, `object`) and the generic wrapper `Prop.meta(schema, opts)`. All return standard TypeBox schemas and support `'x-editor'` metadata (read via `getEditorMeta(schema)` or inspect a node's full object schema via `$gameScene.getNodeSchema(type)`). `OpenMz.SceneCore.sceneNodeDataSchema` and `OpenMz.SceneCore.material2DSchema` are reusable TypeBox schemas from which `SceneNodeData` and `Material2D` are derived. Undeclared `props`, schema violations, and non-JSON-serializable values all throw errors.
+
+## Extending Registered Nodes
+
+Node plugins register types first, and extension plugins call `$gameScene.extendNode(type, extension)` without subclassing or introducing a dependency from the node plugin to the extension plugin:
+
+```js
+const litViews = new Map();
+$gameScene.extendNode('Surface', {
+  members: {
+    get normalMap() {
+      return this.material.textures.normal ?? '';
+    },
+    set normalMap(path) {
+      this.material.textures.normal = path;
+    },
+    clearNormalMap() {
+      delete this.material.textures.normal;
+    },
+  },
+  views: {
+    'openmz-scene-map/2d'(node, view) {
+      litViews.set(view, node);
+      return () => litViews.delete(view);
+    },
+  },
+});
+
+surface.normalMap = 'res://img/trees/oak.normal.png';
+```
+
+1. **Prototype Members**: `members` accepts getters/setters and methods installed on the target prototype, immediately available to existing instances, new instances, and subclasses without being added to `exports`. In the example above, only `material.textures.normal` is serialized. Never store per-instance state on the prototype.
+2. **Conflict Checks**: Extending a base or derived type forbids collisions with target prototype members (including inherited ones), registered subclass prototype members, static `exports` on the target or registered subclasses, or reserved `Node` members. Types registered later via `register()` are checked against already-installed ancestor extensions and reserved `Node` members as well.
+3. **Multi-Channel View Binding (Instance-Isolated)**: View hooks are isolated per `Game_SceneCore` instance and channel name. View creators call `const bind = $gameScene.resolveNodeView(node, channel)` to check for matching hooks before allocating a view, then call `const unbind = bind(view)` (or call `$gameScene.bindNodeView(node, channel, view)` directly). Base hooks run before subclass hooks; hooks on the same type bind in registration order and clean up in reverse order.
+
+### TypeScript Augmentation for Extensions & View Channels
+
+The host module only needs a named export of [`Surface`](./tests/fixtures/surface.ts) without pre-declaring `normalMap`. [`lighting.ts`](./tests/fixtures/lighting.ts) uses `satisfies ThisType<{ material: Material2D }>` to type the implementation's `this` and merges the inferred members into the host, while augmenting `SceneViewMap` in `@openmz/plugin-scene-core` so `views` and `bindNodeView()` infer the view type automatically:
+
+```ts
+declare module '@openmz/plugin-scene-core' {
+  interface SceneViewMap {
+    'lighting/2d': LitSpriteView;
+  }
+}
+
+type LightingMembers = typeof members;
+
+declare module './surface' {
+  interface Surface extends LightingMembers {}
+}
+```
+
+## Lifecycle
+
+1. Offline tree edits only change parent-child links. On activation, parents enter before children and children become ready before parents; on deactivation, children exit before parents. Re-activating re-enters nodes, while `onReady` runs at most once per node.
+2. `childAdded` and `childRemoved` report structural changes regardless of activation state. Subscribers run first, and lifecycle transitions follow based on the final attachment state after callbacks finish. Subscribe with `connect(listener)` and call its returned disposer to unsubscribe.
+3. `parent` and `children` are read-only; retained `children` references update in place on mutations. Modify structure through `addChild`, `addSibling`, and `removeChild`; call `deactivateTree()` before reparenting an active root as a child.
