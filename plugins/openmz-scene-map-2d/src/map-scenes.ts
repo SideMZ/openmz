@@ -1,4 +1,4 @@
-import { collectSceneRefs, readSceneData, ResourceManager } from '@openmz/plugin-scene-core';
+import { collectSceneRefs, collectScriptRefs, readSceneData, ResourceManager } from '@openmz/plugin-scene-core';
 import type { Game_SceneCore, Node, SceneNodeData } from '@openmz/plugin-scene-core';
 
 export type MapSceneSaveData = Record<number, SceneNodeData>;
@@ -61,6 +61,10 @@ export class Game_MapScenes {
 
   isReady(mapId: number): boolean {
     return !this.#pendingLoads.has(mapId);
+  }
+
+  update(dt = 1 / 60): void {
+    this.currentRoot()?.updateTree(dt);
   }
 
   #mountRoot(mapId: number, root: Node): Node {
@@ -164,7 +168,7 @@ export class Game_MapScenes {
           return undefined;
         }
         const data = readSceneData(raw);
-        if (collectSceneRefs(data).length === 0) {
+        if (collectSceneRefs(data).length === 0 && collectScriptRefs(data).length === 0) {
           return this.#preloadAndMount(mapId, this.#scene.instantiate(data), generation);
         }
         return this.#scene.preloadSceneRefs(data, sceneUri).then(() => {
@@ -207,9 +211,32 @@ export class Game_MapScenes {
       if (!isPlainObject(data)) {
         throw new TypeError('Invalid OpenMzSceneMap2D save data.');
       }
-      for (const [key, serialized] of Object.entries(data)) {
-        const mapId = validateMapId(Number(key));
-        this.#roots.set(mapId, this.#scene.instantiate(serialized));
+      const entries = Object.entries(data).map(([key, serialized]) => ({
+        mapId: validateMapId(Number(key)),
+        sceneData: readSceneData(serialized),
+      }));
+      const uncachedScripts = new Set<string>();
+      for (const { sceneData } of entries) {
+        for (const uri of collectScriptRefs(sceneData)) {
+          if (!this.#scene.getScript(uri)) {
+            uncachedScripts.add(uri);
+          }
+        }
+      }
+      if (uncachedScripts.size > 0) {
+        const generation = this.#generation;
+        return Promise.all([...uncachedScripts].map((uri) => this.#scene.loadScript(uri))).then(() => {
+          if (generation !== this.#generation) {
+            return undefined;
+          }
+          for (const { mapId, sceneData } of entries) {
+            this.#roots.set(mapId, this.#scene.instantiate(sceneData));
+          }
+          return this.activateMap(currentMapId ?? 0);
+        });
+      }
+      for (const { mapId, sceneData } of entries) {
+        this.#roots.set(mapId, this.#scene.instantiate(sceneData));
       }
     }
     return this.activateMap(currentMapId ?? 0);

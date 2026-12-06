@@ -150,6 +150,19 @@ declare module './surface' {
 - **节点级信号 API**：支持 `node.connect(signal, listener, { oneShot, deferred })`、`node.disconnect(...)`、`node.emitSignal(signal, ...args)` 与 `await node.waitFor(signal)`；延迟派发可通过 `flushDeferredSignals()` 同步刷新。
 - **声明式连线与存档持久化**：在节点上调用 `owner.connectAction({ from, signal, to, action, args, oneShot, deferred })` 或直接在场景 JSON 的 `connections` 字段中声明，按相对路径（`getNode`）绑定节点；支持随 `serialize()` 存入存档、支持 `SceneInstance` 预制体隔离与差量保存，`oneShot` 触发后会自动从活跃连线中移除。
 
+## 节点挂载脚本（`script: { source, props? }`）
+
+节点支持通过 `script: { source, props? }` 挂载自定义业务逻辑，将信号与动作能力开放给插件用户：
+
+- **两种来源**：
+  - 插件注册名：`$gameScene.registerScript('secretDoor', defineScript({ ... }))`，JSON 写 `{ "source": "secretDoor", "props": { "opened": false } }`。
+  - `res://` ESM 模块：JSON 写 `{ "source": "res://scripts/secret-door.js", "props": { ... } }`，在 `loadScene()` / `preloadSceneRefs()` 与地图加载/读档阶段自动通过原生 `import()` 预加载（兼容 NW.js `chrome-extension://` 同源相对导入）。
+- **脚本结构**：`defineScript({ target?, props?, signals?, setup?(ctx), onEnterTree?(ctx), onReady?(ctx), onExitTree?(ctx), actions? })`。
+  - `props` 复用 `Prop` / TypeBox schema，自动校验并随场景和存档持久化；
+  - `setup(ctx)` 返回每实例独立的运行时状态 `ctx.state`（不进存档）；
+  - `ctx.connect(...)` 建立的监听在 `detachScript()` 时自动清理；
+  - 脚本声明的 `signals` / `actions` 直接接入 `connections` 查找链。
+
 ## 生命周期
 
 1. 离线组树只改变父子关系。激活后父节点先进入、子节点先就绪；退出时子节点先退出。重新激活会再次进入，但每个节点的 `onReady` 只调用一次。

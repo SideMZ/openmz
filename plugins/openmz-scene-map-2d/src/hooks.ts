@@ -46,10 +46,16 @@ export function installSceneMap2D(): void {
   };
 
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the map receiver and earlier plugins.
-  const { setup } = Game_Map.prototype;
+  const { setup, update: updateMap } = Game_Map.prototype;
   Game_Map.prototype.setup = function (mapId) {
     setup.call(this, mapId);
     activateCurrentMap(mapId);
+  };
+  Game_Map.prototype.update = function (sceneActive) {
+    updateMap.call(this, sceneActive);
+    if (sceneActive) {
+      $gameMapScenes.update(1 / 60);
+    }
   };
 
   Object.defineProperty(Spriteset_Map.prototype, 'mapCamera', {

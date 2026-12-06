@@ -1,4 +1,6 @@
 import { Guard } from 'typebox/guard';
+import { validateNodeScriptDef } from '../nodes/script';
+import type { AnyNodeScriptDef } from '../nodes/script';
 import { isJsonValue } from '../scene/schema';
 import type { JsonValue } from '../scene/schema';
 import { normalizeResourceDir, resolveRelativeUrl, resolveResourceUri, ResourceNotFoundError } from './uri';
@@ -106,6 +108,18 @@ export class ResourceManager {
       }
       throw error;
     }
+  }
+
+  static async loadScript(uri: string, options?: { readonly reload?: boolean }): Promise<AnyNodeScriptDef> {
+    const resolved = this.resolve(uri);
+    const href =
+      typeof location !== 'undefined' && typeof location.href === 'string'
+        ? new URL(resolved, location.href).href
+        : resolved;
+    const targetUrl = options?.reload ? `${href}${href.includes('?') ? '&' : '?'}t=${Date.now()}` : href;
+    const mod: unknown = await import(/* @vite-ignore */ targetUrl);
+    const raw = Guard.IsObject(mod) && 'default' in mod ? mod.default : mod;
+    return validateNodeScriptDef(raw, `loadScript("${uri}")`);
   }
 
   static getTexture(uri: string): Texture | undefined {

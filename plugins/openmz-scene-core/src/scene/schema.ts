@@ -31,6 +31,23 @@ export const jsonValueSchema = Type.Cyclic(json, 'JsonValue');
 export type JsonValue = Static<typeof jsonValueSchema>;
 export type JsonObject = Record<string, JsonValue>;
 
+const nodeScriptObject = Type.Object(
+  {
+    source: Type.String({ minLength: 1 }),
+    props: Type.Optional(jsonObject),
+  },
+  { additionalProperties: false },
+);
+
+export const nodeScriptSchema = Type.Cyclic(
+  {
+    ...json,
+    NodeScript: nodeScriptObject,
+  },
+  'NodeScript',
+);
+export type NodeScriptData = Static<typeof nodeScriptSchema>;
+
 const signalConnectionObject = Type.Object(
   {
     from: Type.String({ minLength: 1 }),
@@ -56,6 +73,7 @@ export type SignalConnectionData = Static<typeof signalConnectionSchema>;
 export const sceneNodeDataSchema = Type.Cyclic(
   {
     ...json,
+    NodeScript: nodeScriptObject,
     SignalConnection: signalConnectionObject,
     InlineNode: Type.Object(
       {
@@ -63,6 +81,7 @@ export const sceneNodeDataSchema = Type.Cyclic(
         id: Type.String(),
         props: jsonObject,
         children: Type.Array(Type.Ref('SceneNode')),
+        script: Type.Optional(Type.Ref('NodeScript')),
         connections: Type.Optional(Type.Array(Type.Ref('SignalConnection'))),
       },
       { additionalProperties: false },
@@ -74,6 +93,7 @@ export const sceneNodeDataSchema = Type.Cyclic(
         props: Type.Optional(jsonObject),
         overrides: Type.Optional(dictionary(jsonObject)),
         children: Type.Optional(Type.Array(Type.Ref('SceneNode'))),
+        script: Type.Optional(Type.Ref('NodeScript')),
         connections: Type.Optional(Type.Array(Type.Ref('SignalConnection'))),
       },
       { additionalProperties: false },
@@ -91,6 +111,7 @@ export interface ExpandedSceneNodeData {
   id: string;
   props: JsonObject;
   children: Array<ExpandedSceneNodeData>;
+  script?: NodeScriptData;
   connections?: Array<SignalConnectionData>;
 }
 
@@ -206,6 +227,7 @@ function cloneJsonValue(value: unknown, path: string, ancestors: Set<object>): J
 
 const INVALID_SCENE_NODE_MESSAGE =
   'Expected a scene node with string type/id, JSON object props and array children, or a scene instance with string id and res:// scene URI.';
+const INVALID_SCRIPT_MESSAGE = 'Expected a script object with non-empty string source and optional JSON object props.';
 const INVALID_CONNECTION_MESSAGE =
   'Expected a signal connection with non-empty string from/signal/to/action and optional JSON args, boolean oneShot/deferred.';
 
@@ -236,6 +258,49 @@ function cloneJsonObject(value: unknown, path: string, ancestors: Set<object>): 
   }
   ancestors.delete(value);
   return Object.fromEntries(entries);
+}
+
+export function isScriptUri(source: string): boolean {
+  return source.startsWith('res://');
+}
+
+export function cloneNodeScript(value: unknown, path = '$', ancestors = new Set<object>()): NodeScriptData {
+  if (Guard.IsObject(value)) {
+    if (ancestors.has(value)) {
+      throw new TypeError(`${path}: circular JSON value.`);
+    }
+    if (!Guard.IsArray(value) && Guard.IsClassInstance(value)) {
+      throw new TypeError(`${path}: expected a plain JSON object.`);
+    }
+  }
+  if (!Guard.IsObject(value) || Guard.IsArray(value) || Guard.IsClassInstance(value)) {
+    throw new TypeError(`${path}: ${INVALID_SCRIPT_MESSAGE}`);
+  }
+  for (const key of Object.keys(value)) {
+    if (key !== 'source' && key !== 'props') {
+      throw new TypeError(`${path}: ${INVALID_SCRIPT_MESSAGE}`);
+    }
+  }
+  if (typeof value.source !== 'string' || value.source.trim().length === 0) {
+    throw new TypeError(`${path}: ${INVALID_SCRIPT_MESSAGE}`);
+  }
+  if (isScriptUri(value.source)) {
+    try {
+      resolveResourceUri(value.source, '');
+    } catch (error) {
+      throw new TypeError(`${path}.source: ${INVALID_SCRIPT_MESSAGE}`, { cause: error });
+    }
+  }
+  ancestors.add(value);
+  try {
+    const result: NodeScriptData = { source: value.source };
+    if (value.props !== undefined) {
+      result.props = cloneJsonObject(value.props, `${path}.props`, ancestors);
+    }
+    return result;
+  } finally {
+    ancestors.delete(value);
+  }
 }
 
 export function cloneSignalConnection(value: unknown, path = '$', ancestors = new Set<object>()): SignalConnectionData {
@@ -356,7 +421,14 @@ function cloneSceneNode(value: unknown, path: string, ancestors: Set<object>): S
   try {
     if (hasType) {
       for (const key of Object.keys(value)) {
-        if (key !== 'type' && key !== 'id' && key !== 'props' && key !== 'children' && key !== 'connections') {
+        if (
+          key !== 'type' &&
+          key !== 'id' &&
+          key !== 'props' &&
+          key !== 'children' &&
+          key !== 'script' &&
+          key !== 'connections'
+        ) {
           throw new TypeError(INVALID_SCENE_NODE_MESSAGE);
         }
       }
@@ -374,6 +446,9 @@ function cloneSceneNode(value: unknown, path: string, ancestors: Set<object>): S
         children[i] = cloneSceneNode(value.children[i], `${path}.children.${i}`, ancestors);
       }
       const inlineResult: InlineSceneNodeData = { type: value.type, id: value.id, props, children };
+      if (value.script !== undefined) {
+        inlineResult.script = cloneNodeScript(value.script, `${path}.script`, ancestors);
+      }
       if (value.connections !== undefined) {
         inlineResult.connections = cloneSignalConnections(value.connections, `${path}.connections`, ancestors);
       }
@@ -395,6 +470,7 @@ function cloneSceneNode(value: unknown, path: string, ancestors: Set<object>): S
         key !== 'props' &&
         key !== 'overrides' &&
         key !== 'children' &&
+        key !== 'script' &&
         key !== 'connections'
       ) {
         throw new TypeError(INVALID_SCENE_NODE_MESSAGE);
@@ -444,6 +520,9 @@ function cloneSceneNode(value: unknown, path: string, ancestors: Set<object>): S
       }
       result.children = children;
     }
+    if (value.script !== undefined) {
+      result.script = cloneNodeScript(value.script, `${path}.script`, ancestors);
+    }
     if (value.connections !== undefined) {
       result.connections = cloneSignalConnections(value.connections, `${path}.connections`, ancestors);
     }
@@ -466,6 +545,22 @@ export function collectSceneRefs(data: SceneNodeData): Array<string> {
   const visit = (node: SceneNodeData): void => {
     if (isSceneInstanceData(node)) {
       refs.add(node.scene);
+    }
+    if (node.children) {
+      for (const child of node.children) {
+        visit(child);
+      }
+    }
+  };
+  visit(data);
+  return [...refs];
+}
+
+export function collectScriptRefs(data: SceneNodeData): Array<string> {
+  const refs = new Set<string>();
+  const visit = (node: SceneNodeData): void => {
+    if (node.script && isScriptUri(node.script.source)) {
+      refs.add(node.script.source);
     }
     if (node.children) {
       for (const child of node.children) {

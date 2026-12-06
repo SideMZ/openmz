@@ -1,9 +1,11 @@
 import { Guard } from 'typebox/guard';
 import { cloneSignalConnection, signalConnectionEqual } from '../scene/schema';
-import type { SignalConnectionData } from '../scene/schema';
+import type { JsonObject, NodeScriptData, SignalConnectionData } from '../scene/schema';
 import { defineNode } from './define-node';
 import { validateExportedValue } from './props';
 import type { NodeExports } from './props';
+import { NodeScriptAttachment } from './script';
+import type { AnyNodeScriptDef } from './script';
 import { createSignal, defineSignal, toReadonlySignal } from './signal';
 import type {
   ActionMapOf,
@@ -186,6 +188,7 @@ export class Node {
   readonly #childRemovedView: ReadonlySignal<[child: Node]>;
   readonly #propertyChangedView: ReadonlySignal<[property: string]>;
   #connections: Array<ActiveConnectionRecord> = [];
+  #script?: NodeScriptAttachment;
   #activeRoot = false;
   #inTree = false;
   #ready = false;
@@ -263,8 +266,71 @@ export class Node {
     return this.#connections.map((record) => cloneSignalConnection(record.data));
   }
 
+  get scriptSource(): string | undefined {
+    return this.#script?.source;
+  }
+
+  get scriptProps(): Readonly<JsonObject> | undefined {
+    return this.#script?.props;
+  }
+
+  getScriptData(): NodeScriptData | undefined {
+    return this.#script?.toData();
+  }
+
+  attachScript(source: string, def: AnyNodeScriptDef, initialProps?: JsonObject): void {
+    if (typeof source !== 'string' || source.trim().length === 0) {
+      throw new TypeError(`${this.type} "${this.id}": script source must be a non-empty string.`);
+    }
+    if (def.target) {
+      const { type, id } = this;
+      // oxlint-disable-next-line @nkzw/no-instanceof -- Enforce script target node class constraint.
+      if (!(this instanceof def.target)) {
+        throw new TypeError(`${type} "${id}": script "${source}" requires target ${def.target.type}.`);
+      }
+    }
+    this.detachScript();
+    const attachment = new NodeScriptAttachment(
+      source,
+      def,
+      {
+        node: this,
+        emitDynamic: (signalName, ...args) => {
+          this.#assertSignal(signalName);
+          this.#channels.get(signalName)?.emit(...args);
+        },
+        connectDynamic: (targetNode, signalName, listener, options) =>
+          targetNode.#connectDynamic(signalName, listener, options),
+      },
+      initialProps,
+    );
+    this.#script = attachment;
+    if (this.#inTree) {
+      attachment.onEnterTree();
+      if (this.#ready) {
+        attachment.onReady();
+      }
+    }
+  }
+
+  detachScript(): boolean {
+    const current = this.#script;
+    if (!current) {
+      return false;
+    }
+    if (this.#inTree) {
+      current.onExitTree();
+    }
+    current.dispose();
+    this.#script = undefined;
+    return true;
+  }
+
   hasSignal(name: string): boolean {
-    return typeof name === 'string' && globalThis.Object.hasOwn(this.#ctor.signals, name);
+    return (
+      typeof name === 'string' &&
+      (Boolean(this.#script?.hasSignal(name)) || globalThis.Object.hasOwn(this.#ctor.signals, name))
+    );
   }
 
   getSignal<K extends keyof this[typeof NODE_SIGNALS] & string>(name: K): ReadonlySignal<NodeSignalArgs<this, K>> {
@@ -320,7 +386,10 @@ export class Node {
   }
 
   hasAction(name: string): boolean {
-    return typeof name === 'string' && globalThis.Object.hasOwn(this.#ctor.actions, name);
+    return (
+      typeof name === 'string' &&
+      (Boolean(this.#script?.hasAction(name)) || globalThis.Object.hasOwn(this.#ctor.actions, name))
+    );
   }
 
   invokeAction<K extends keyof this[typeof NODE_ACTIONS] & string>(name: K, ...args: NodeActionArgs<this, K>): void {
@@ -409,6 +478,10 @@ export class Node {
   }
 
   #invokeActionDynamic(name: string, ...args: Array<unknown>): void {
+    if (this.#script?.hasAction(name)) {
+      this.#script.invokeAction(name, ...args);
+      return;
+    }
     if (!globalThis.Object.hasOwn(this.#ctor.actions, name)) {
       throw new TypeError(`${this.type} "${this.id}": unknown action "${name}".`);
     }
@@ -424,7 +497,8 @@ export class Node {
   #getOrCreateChannel(name: string): SignalChannel {
     let channel = this.#channels.get(name);
     if (!channel) {
-      const signal = createSignal<Array<unknown>>(this.#ctor.signals[name]);
+      const meta = this.#script?.def.signals?.[name] ?? this.#ctor.signals[name];
+      const signal = createSignal<Array<unknown>>(meta);
       channel = {
         connect: signal.connect,
         disconnect: signal.disconnect,
@@ -451,6 +525,22 @@ export class Node {
 
   deactivateTree(): void {
     this.#setRootActive(false);
+  }
+
+  updateTree(dt: number): void {
+    if (!this.#inTree) {
+      return;
+    }
+    this.onUpdate?.(dt);
+    this.#script?.onUpdate(dt);
+    if (!this.#inTree) {
+      return;
+    }
+    for (const child of this.#children.slice()) {
+      if (child.#inTree) {
+        child.updateTree(dt);
+      }
+    }
   }
 
   #setRootActive(active: boolean): void {
@@ -538,6 +628,7 @@ export class Node {
     this.#inTree = active;
     if (active) {
       this.onEnterTree?.();
+      this.#script?.onEnterTree();
     }
     // A hook may remove itself or a sibling. Visit the other original children exactly once.
     for (const child of this.#children.slice()) {
@@ -548,13 +639,16 @@ export class Node {
     }
     if (!active) {
       this.onExitTree?.();
+      this.#script?.onExitTree();
     } else if (!this.#ready) {
       this.#ready = true;
       this.onReady?.();
+      this.#script?.onReady();
     }
   }
 
   onEnterTree?(): void;
   onReady?(): void;
+  onUpdate?(dt: number): void;
   onExitTree?(): void;
 }

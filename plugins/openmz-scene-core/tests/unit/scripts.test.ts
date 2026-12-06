@@ -1,0 +1,371 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { defineScript, defineSignal, Game_SceneCore, Node, Node2D, Prop, ResourceManager } from '../../src/api';
+import type { SceneNodeData } from '../../src/api';
+
+class SwitchNode extends Node.make({
+  type: 'SwitchNode',
+  extends: Node2D,
+  signals: {
+    triggered: defineSignal<[actor: string]>({ args: ['actor'] }),
+  },
+}) {}
+
+function expectInstance<T extends Node>(node: Node | undefined, ctor: new (id: string) => T): T {
+  // oxlint-disable-next-line @nkzw/no-instanceof -- Narrow node instance in unit test.
+  if (!(node instanceof ctor)) {
+    throw new Error(`Expected node to be instance of ${ctor.name}.`);
+  }
+  return node;
+}
+
+describe('node scripts (script: { source, props? })', () => {
+  const tempDirs: Array<string> = [];
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    ResourceManager.resourceDir = '';
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('runs lifecycle hooks, isolates setup state per instance, wires connections, and persists script.props', () => {
+    const scene = new Game_SceneCore();
+    scene.register(SwitchNode);
+
+    const events: Array<string> = [];
+    const doorScript = defineScript({
+      target: Node2D,
+      props: {
+        opened: Prop.bool({ default: false }),
+        label: Prop.string({ default: 'closed' }),
+      },
+      signals: {
+        doorOpened: defineSignal<[actor: unknown]>({ args: ['actor'] }),
+      },
+      setup(ctx) {
+        return {
+          openCalls: 0,
+          panel: expectInstance(ctx.getNode('panel'), Node2D),
+        };
+      },
+      onEnterTree(ctx) {
+        events.push(`enter:${ctx.node.id}`);
+      },
+      onReady(ctx) {
+        events.push(`ready:${ctx.node.id}:${String(ctx.props.opened)}`);
+        if (ctx.props.opened) {
+          ctx.state.panel?.invokeAction('hide');
+        }
+      },
+      onExitTree(ctx) {
+        events.push(`exit:${ctx.node.id}`);
+      },
+      actions: {
+        open(ctx, actor) {
+          ctx.state.openCalls += 1;
+          if (ctx.props.opened) {
+            return;
+          }
+          ctx.props.opened = true;
+          ctx.props.label = `opened-by-${String(actor)}`;
+          ctx.state.panel?.invokeAction('hide');
+          ctx.emitSignal('doorOpened', actor);
+        },
+      },
+    });
+
+    scene.registerScript('secretDoor', doorScript);
+
+    const openedSpy = vi.fn();
+    const mapRoot = scene.instantiate({
+      type: 'Node2D',
+      id: 'map',
+      props: {},
+      children: [
+        {
+          type: 'Node2D',
+          id: 'door',
+          props: { x: 100, y: 80 },
+          script: { source: 'secretDoor', props: { opened: false } },
+          children: [
+            { type: 'Node2D', id: 'panel', props: { visible: true }, children: [] },
+            { type: 'SwitchNode', id: 'sensor', props: {}, children: [] },
+          ],
+          connections: [{ from: 'sensor', signal: 'triggered', to: '.', action: 'open' }],
+        },
+        {
+          type: 'Node2D',
+          id: 'indicator',
+          props: { visible: false },
+          children: [],
+        },
+      ],
+      connections: [{ from: 'door', signal: 'doorOpened', to: 'indicator', action: 'show' }],
+    });
+
+    mapRoot.activateTree();
+    expect(events).toEqual(['enter:door', 'ready:door:false']);
+
+    const door = expectInstance(mapRoot.getNode('door'), Node2D);
+    const panel = expectInstance(mapRoot.getNode('door/panel'), Node2D);
+    const sensor = expectInstance(mapRoot.getNode('door/sensor'), SwitchNode);
+    const indicator = expectInstance(mapRoot.getNode('indicator'), Node2D);
+
+    door.connect('propertyChanged', openedSpy);
+    expect(panel.visible).toBe(true);
+    expect(indicator.visible).toBe(false);
+
+    // Triggering sensor invokes script action `open`, which hides panel and emits script signal `doorOpened` -> shows indicator.
+    sensor.emitSignal('triggered', 'hero');
+    expect(door.scriptProps?.opened).toBe(true);
+    expect(door.scriptProps?.label).toBe('opened-by-hero');
+    expect(panel.visible).toBe(false);
+    expect(indicator.visible).toBe(true);
+
+    // Serialize and restore (like MZ save/load): script.props persists and onReady syncs panel visibility.
+    const saved = structuredClone(scene.serialize(mapRoot));
+    expect(saved.children[0].script).toEqual({
+      source: 'secretDoor',
+      props: { opened: true, label: 'opened-by-hero' },
+    });
+
+    events.length = 0;
+    const restored = scene.instantiate(saved);
+    const restoredPanel = restored.getNode('door/panel');
+    // oxlint-disable-next-line @nkzw/no-instanceof -- Narrow restored panel node.
+    if (!(restoredPanel instanceof Node2D)) {
+      throw new Error('Expected restored panel.');
+    }
+    restoredPanel.visible = true;
+    restored.activateTree();
+    expect(events).toEqual(['enter:door', 'ready:door:true']);
+    expect(restoredPanel.visible).toBe(false);
+
+    restored.deactivateTree();
+    expect(events).toEqual(['enter:door', 'ready:door:true', 'exit:door']);
+  });
+
+  it('auto-cleans ctx.connect subscriptions on detachScript and diffs script.props on SceneInstance', () => {
+    const scene = new Game_SceneCore();
+    scene.register(SwitchNode);
+
+    const hits: Array<string> = [];
+    scene.registerScript(
+      'listener',
+      defineScript({
+        props: {
+          tag: Prop.string({ default: 'default' }),
+        },
+        setup(ctx) {
+          ctx.connect('btn', 'triggered', (actor) => {
+            hits.push(`${ctx.props.tag}:${String(actor)}`);
+          });
+          return {};
+        },
+      }),
+    );
+
+    scene.registerScene('res://prefabs/panel.json', {
+      type: 'Node2D',
+      id: 'panel',
+      props: {},
+      script: { source: 'listener', props: { tag: 'base' } },
+      children: [{ type: 'SwitchNode', id: 'btn', props: {}, children: [] }],
+    });
+
+    const root = scene.instantiate({
+      type: 'Node2D',
+      id: 'map',
+      props: {},
+      children: [
+        { id: 'p1', scene: 'res://prefabs/panel.json', script: { source: 'listener', props: { tag: 'custom' } } },
+        { id: 'p2', scene: 'res://prefabs/panel.json' },
+      ],
+    });
+
+    const p1 = root.getNode('p1');
+    const btn1 = root.getNode('p1/btn');
+    const btn2 = root.getNode('p2/btn');
+    // oxlint-disable-next-line @nkzw/no-instanceof -- Narrow nodes in unit test.
+    if (!p1 || !(btn1 instanceof SwitchNode) || !(btn2 instanceof SwitchNode)) {
+      throw new Error('Expected prefab instances.');
+    }
+
+    btn1.emitSignal('triggered', 'a');
+    btn2.emitSignal('triggered', 'b');
+    expect(hits).toEqual(['custom:a', 'base:b']);
+
+    // preserveInstances keeps only changed script.props on p1, and omits unchanged script on p2.
+    const preserved = scene.serialize(root, { preserveInstances: true });
+    expect(preserved.children?.[0]).toEqual({
+      id: 'p1',
+      scene: 'res://prefabs/panel.json',
+      script: { source: 'listener', props: { tag: 'custom' } },
+    });
+    expect(preserved.children?.[1]).toEqual({
+      id: 'p2',
+      scene: 'res://prefabs/panel.json',
+    });
+
+    // Detaching script automatically disconnects ctx.connect listeners.
+    expect(p1.detachScript()).toBe(true);
+    btn1.emitSignal('triggered', 'c');
+    expect(hits).toEqual(['custom:a', 'base:b']);
+  });
+
+  it('loads real res:// ESM scripts via preloadSceneRefs and ResourceManager.loadScript', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'openmz-script-'));
+    tempDirs.push(dir);
+    const scriptFile = join(dir, 'toggle-script.mjs');
+    writeFileSync(
+      scriptFile,
+      [
+        'export default {',
+        '  actions: {',
+        '    mark(ctx, value) {',
+        '      ctx.node.invokeAction("setProp", "visible", Boolean(value));',
+        '    },',
+        '  },',
+        '};',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const fileUrl = pathToFileURL(scriptFile).href;
+    vi.spyOn(ResourceManager, 'resolve').mockImplementation((uri) => {
+      if (uri === 'res://scripts/toggle-script.mjs') {
+        return fileUrl;
+      }
+      return uri;
+    });
+
+    const scene = new Game_SceneCore();
+    scene.register(SwitchNode);
+
+    const sceneData: SceneNodeData = {
+      type: 'Node2D',
+      id: 'map',
+      props: {},
+      children: [
+        { type: 'SwitchNode', id: 'btn', props: {}, children: [] },
+        {
+          type: 'Node2D',
+          id: 'target',
+          props: { visible: true },
+          script: { source: 'res://scripts/toggle-script.mjs' },
+          children: [],
+        },
+      ],
+      connections: [{ from: 'btn', signal: 'triggered', to: 'target', action: 'mark', args: [false] }],
+    };
+
+    await scene.preloadSceneRefs(sceneData);
+    const root = scene.instantiate(sceneData);
+    const btn = root.getNode('btn');
+    const target = root.getNode('target');
+    // oxlint-disable-next-line @nkzw/no-instanceof -- Narrow nodes in unit test.
+    if (!(btn instanceof SwitchNode) || !(target instanceof Node2D)) {
+      throw new Error('Expected scene nodes.');
+    }
+
+    expect(target.visible).toBe(true);
+    btn.emitSignal('triggered', 'player');
+    expect(target.visible).toBe(false);
+  });
+
+  it('enforces script target class, schema validation, and loaded checks', () => {
+    const scene = new Game_SceneCore();
+    scene.registerScript(
+      'only2d',
+      defineScript({
+        target: Node2D,
+        props: { count: Prop.int({ default: 0, min: 0 }) },
+      }),
+    );
+
+    expect(() =>
+      scene.instantiate({
+        type: 'Node',
+        id: 'plain',
+        props: {},
+        script: { source: 'only2d' },
+        children: [],
+      }),
+    ).toThrow(/requires target Node2D/);
+
+    expect(() =>
+      scene.instantiate({
+        type: 'Node2D',
+        id: 'badProp',
+        props: {},
+        script: { source: 'only2d', props: { count: -1 } },
+        children: [],
+      }),
+    ).toThrow();
+
+    expect(() =>
+      scene.instantiate({
+        type: 'Node2D',
+        id: 'missing',
+        props: {},
+        script: { source: 'res://scripts/unloaded.js' },
+        children: [],
+      }),
+    ).toThrow(/is not loaded/);
+  });
+
+  it('ticks onUpdate(ctx, dt) only when active and safely handles child removal during updateTree', () => {
+    const scene = new Game_SceneCore();
+    const ticks: Array<string> = [];
+
+    scene.registerScript(
+      'stepper',
+      defineScript({
+        props: {
+          elapsed: Prop.number({ default: 0 }),
+        },
+        onUpdate(ctx, dt) {
+          ctx.props.elapsed += dt;
+          ticks.push(`${ctx.node.id}:${dt}`);
+          if (ctx.props.elapsed >= 0.5) {
+            ctx.node.invokeAction('removeSelf');
+          }
+        },
+      }),
+    );
+
+    const root = scene.instantiate({
+      type: 'Node2D',
+      id: 'map',
+      props: {},
+      children: [
+        { type: 'Node2D', id: 'a', props: {}, script: { source: 'stepper' }, children: [] },
+        { type: 'Node2D', id: 'b', props: {}, script: { source: 'stepper' }, children: [] },
+      ],
+    });
+
+    // Inactive tree does not tick.
+    root.updateTree(0.25);
+    expect(ticks).toEqual([]);
+
+    root.activateTree();
+    root.updateTree(0.25);
+    expect(ticks).toEqual(['a:0.25', 'b:0.25']);
+
+    // Second tick reaches 0.5 and removes both nodes safely during iteration.
+    root.updateTree(0.25);
+    expect(ticks).toEqual(['a:0.25', 'b:0.25', 'a:0.25', 'b:0.25']);
+    expect(root.children).toHaveLength(0);
+
+    root.updateTree(0.25);
+    expect(ticks).toHaveLength(4);
+  });
+});

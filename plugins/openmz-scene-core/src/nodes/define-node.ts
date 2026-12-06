@@ -15,6 +15,11 @@ const RESERVED_NODE_KEYS = new Set<string>([
   'childRemoved',
   'propertyChanged',
   'connections',
+  'scriptSource',
+  'scriptProps',
+  'attachScript',
+  'detachScript',
+  'getScriptData',
   'getNodeConstructor',
   'hasSignal',
   'getSignal',
@@ -29,6 +34,7 @@ const RESERVED_NODE_KEYS = new Set<string>([
   'clearConnections',
   'activateTree',
   'deactivateTree',
+  'updateTree',
   'addSibling',
   'addChild',
   'removeChild',
@@ -36,6 +42,7 @@ const RESERVED_NODE_KEYS = new Set<string>([
   'getNode',
   'onEnterTree',
   'onReady',
+  'onUpdate',
   'onExitTree',
 ]);
 

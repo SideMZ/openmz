@@ -27,6 +27,8 @@ export type {
 } from './nodes/props';
 export { SceneTree2D } from './nodes/scene-tree-2d';
 export type { WorldTransform } from './nodes/scene-tree-2d';
+export { defineScript, validateNodeScriptDef } from './nodes/script';
+export type { AnyNodeScriptDef, NodeScriptAction, NodeScriptContext, NodeScriptDef } from './nodes/script';
 export * from './nodes/signal';
 export { ResourceManager } from './resource/manager';
 export { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from './resource/uri';
@@ -40,10 +42,14 @@ export type {
   SerializeOptions,
 } from './scene/scene';
 export {
+  cloneNodeScript,
   cloneSignalConnection,
   collectSceneRefs,
+  collectScriptRefs,
   isSceneInstanceData,
+  isScriptUri,
   material2DSchema,
+  nodeScriptSchema,
   readSceneData,
   sceneNodeDataSchema,
   signalConnectionEqual,
@@ -55,6 +61,7 @@ export type {
   JsonObject,
   JsonValue,
   Material2D,
+  NodeScriptData,
   SceneInstanceData,
   SceneNodeData,
   SignalConnectionData,

@@ -5,14 +5,18 @@ import { Node } from '../nodes/node';
 import type { NodeConstructor } from '../nodes/node';
 import { Node2D } from '../nodes/node-2d';
 import { getEditorMeta, validateExportedValue } from '../nodes/props';
+import { validateNodeScriptDef } from '../nodes/script';
+import type { AnyNodeScriptDef } from '../nodes/script';
 import { ResourceManager } from '../resource/manager';
 import { resolveResourceUri } from '../resource/uri';
 import { installNodeExtension, NodeViewRegistry, validateNodeRegistration } from './extension';
 import type { NodeExtension, SceneView } from './extension';
 import {
   collectSceneRefs,
+  collectScriptRefs,
   copyJson,
   isSceneInstanceData,
+  isScriptUri,
   jsonEqual,
   readSceneData,
   signalConnectionEqual,
@@ -23,6 +27,7 @@ import type {
   InlineSceneNodeData,
   JsonObject,
   JsonValue,
+  NodeScriptData,
   SceneInstanceData,
   SceneNodeData,
   SignalConnectionData,
@@ -32,6 +37,7 @@ export type MissingOverrideHandler = 'throw' | 'ignore' | ((path: string, sceneU
 
 export interface InstantiateOptions {
   resolveScene?: (uri: string) => SceneNodeData | undefined;
+  resolveScript?: (source: string) => AnyNodeScriptDef | undefined;
   onMissingOverride?: MissingOverrideHandler;
 }
 
@@ -43,6 +49,7 @@ export interface PackedInstantiateOptions {
   props?: JsonObject;
   overrides?: Record<string, JsonObject>;
   children?: Array<SceneNodeData>;
+  script?: NodeScriptData;
   connections?: Array<SignalConnectionData>;
   onMissingOverride?: MissingOverrideHandler;
 }
@@ -59,6 +66,7 @@ interface OwnedNodeSnapshot {
 interface SceneInstanceRecord {
   readonly scene: string;
   readonly baseProps: JsonObject;
+  readonly baseScript?: NodeScriptData;
   readonly baseConnections: ReadonlyArray<SignalConnectionData>;
   readonly ownedNodes: Map<Node, OwnedNodeSnapshot>;
 }
@@ -115,6 +123,9 @@ export class PackedScene {
     if (options?.children) {
       instanceData.children = options.children;
     }
+    if (options?.script) {
+      instanceData.script = options.script;
+    }
     if (options?.connections) {
       instanceData.connections = options.connections;
     }
@@ -140,6 +151,8 @@ export class Game_SceneCore {
   readonly #resourceFields = new Map<string, ReadonlyArray<ResourceExportField>>();
   readonly #views = new NodeViewRegistry();
   readonly #scenes = new Map<string, SceneNodeData>();
+  readonly #scripts = new Map<string, AnyNodeScriptDef>();
+  readonly #pendingScripts = new Map<string, Promise<AnyNodeScriptDef>>();
   readonly #instances = new WeakMap<Node, SceneInstanceRecord>();
 
   constructor() {
@@ -165,6 +178,62 @@ export class Game_SceneCore {
 
   getNodeSchema(type: string): TObject | undefined {
     return this.#schemas.get(type);
+  }
+
+  registerScript(source: string, def: unknown): AnyNodeScriptDef {
+    if (typeof source !== 'string' || source.trim().length === 0) {
+      throw new TypeError('Script source must be a non-empty string.');
+    }
+    if (isScriptUri(source)) {
+      resolveResourceUri(source, '');
+    }
+    const validated = validateNodeScriptDef(def, `registerScript("${source}")`);
+    this.#scripts.set(source, validated);
+    return validated;
+  }
+
+  getScript(source: string): AnyNodeScriptDef | undefined {
+    return this.#scripts.get(source);
+  }
+
+  clearScripts(): void {
+    this.#scripts.clear();
+    this.#pendingScripts.clear();
+  }
+
+  async loadScript(uri: string, options?: LoadSceneOptions): Promise<AnyNodeScriptDef> {
+    resolveResourceUri(uri, '');
+    if (!options?.reload) {
+      const cached = this.#scripts.get(uri);
+      if (cached) {
+        return cached;
+      }
+      const pending = this.#pendingScripts.get(uri);
+      if (pending) {
+        return pending;
+      }
+    }
+    const task = ResourceManager.loadScript(uri, options).then((raw) => {
+      const validated = validateNodeScriptDef(raw, `loadScript("${uri}")`);
+      this.#scripts.set(uri, validated);
+      return validated;
+    });
+    this.#pendingScripts.set(uri, task);
+    const cleanup = () => {
+      if (this.#pendingScripts.get(uri) === task) {
+        this.#pendingScripts.delete(uri);
+      }
+    };
+    void task.then(cleanup, cleanup);
+    return task;
+  }
+
+  async preloadScriptRefs(data: SceneNodeData, options?: LoadSceneOptions): Promise<void> {
+    const refs = collectScriptRefs(data);
+    if (refs.length === 0) {
+      return;
+    }
+    await Promise.all(refs.map((uri) => this.loadScript(uri, options)));
   }
 
   registerScene(uri: string, data: unknown): SceneNodeData {
@@ -229,19 +298,21 @@ export class Game_SceneCore {
     };
 
     const visit = async (nodeData: SceneNodeData, ancestors: ReadonlyArray<string>): Promise<void> => {
-      const refs = collectSceneRefs(nodeData);
-      if (refs.length === 0) {
-        return;
+      const sceneRefs = collectSceneRefs(nodeData);
+      const scriptRefs = collectScriptRefs(nodeData);
+      const tasks: Array<Promise<unknown>> = [];
+      for (const uri of scriptRefs) {
+        tasks.push(this.loadScript(uri, options));
       }
-      await Promise.all(
-        refs.map(async (ref) => {
-          if (ancestors.includes(ref)) {
-            throw new RangeError(`Circular scene reference detected: ${[...ancestors, ref].join(' -> ')}.`);
-          }
-          const childData = await loadRef(ref);
-          await visit(childData, [...ancestors, ref]);
-        }),
-      );
+      for (const ref of sceneRefs) {
+        if (ancestors.includes(ref)) {
+          throw new RangeError(`Circular scene reference detected: ${[...ancestors, ref].join(' -> ')}.`);
+        }
+        tasks.push(loadRef(ref).then((childData) => visit(childData, [...ancestors, ref])));
+      }
+      if (tasks.length > 0) {
+        await Promise.all(tasks);
+      }
     };
 
     await visit(data, rootUri ? [rootUri] : []);
@@ -345,6 +416,21 @@ export class Game_SceneCore {
     }
   }
 
+  #applyScript(node: Node, script: NodeScriptData, path: string, options: InstantiateOptions): void {
+    const def = options.resolveScript ? options.resolveScript(script.source) : this.#scripts.get(script.source);
+    if (!def) {
+      throw new TypeError(
+        `${path}: script "${script.source}" is not loaded. Call loadScript() or registerScript() first.`,
+      );
+    }
+    const validated = validateNodeScriptDef(def, path);
+    const mergedProps =
+      node.scriptSource === script.source && node.scriptProps
+        ? { ...node.getScriptData()?.props, ...script.props }
+        : script.props;
+    node.attachScript(script.source, validated, mergedProps);
+  }
+
   #applyConnections(node: Node, connections: ReadonlyArray<SignalConnectionData>, path: string): void {
     for (const [i, connection] of connections.entries()) {
       try {
@@ -400,6 +486,9 @@ export class Game_SceneCore {
     for (const [i, child] of data.children.entries()) {
       node.addChild(this.#restore(child, `${path}.children[${i}]`, options, stack));
     }
+    if (data.script) {
+      this.#applyScript(node, data.script, `${path}.script`, options);
+    }
     if (data.connections) {
       this.#applyConnections(node, data.connections, `${path}.connections`);
     }
@@ -425,6 +514,7 @@ export class Game_SceneCore {
     this.#instances.set(root, {
       scene: data.scene,
       baseProps: this.#serializeProps(root),
+      baseScript: root.getScriptData(),
       baseConnections: root.connections,
       ownedNodes: this.#snapshotOwnedDescendants(root),
     });
@@ -455,6 +545,9 @@ export class Game_SceneCore {
         root.addChild(this.#restore(child, `${path}.children[${i}]`, options, stack));
       }
     }
+    if (data.script) {
+      this.#applyScript(root, data.script, `${path}.script`, options);
+    }
     if (data.connections) {
       this.#applyConnections(root, data.connections, `${path}.connections`);
     }
@@ -472,6 +565,7 @@ export class Game_SceneCore {
   }
 
   #serializeExpanded(node: Node): ExpandedSceneNodeData {
+    const script = node.getScriptData();
     const connections = node.connections;
     const result: ExpandedSceneNodeData = {
       type: node.type,
@@ -479,6 +573,9 @@ export class Game_SceneCore {
       props: this.#serializeProps(node),
       children: node.children.map((child) => this.#serializeExpanded(child)),
     };
+    if (script) {
+      result.script = script;
+    }
     if (connections.length > 0) {
       result.connections = [...connections];
     }
@@ -488,6 +585,7 @@ export class Game_SceneCore {
   #serializePreservingInstances(node: Node): SceneNodeData {
     const record = this.#instances.get(node);
     if (!record) {
+      const script = node.getScriptData();
       const connections = node.connections;
       const result: InlineSceneNodeData = {
         type: node.type,
@@ -495,6 +593,9 @@ export class Game_SceneCore {
         props: this.#serializeProps(node),
         children: node.children.map((child) => this.#serializePreservingInstances(child)),
       };
+      if (script) {
+        result.script = script;
+      }
       if (connections.length > 0) {
         result.connections = [...connections];
       }
@@ -533,6 +634,18 @@ export class Game_SceneCore {
     }
     if (extraChildren.length > 0) {
       result.children = extraChildren;
+    }
+
+    const currentScript = node.getScriptData();
+    if (currentScript) {
+      if (!record.baseScript || record.baseScript.source !== currentScript.source) {
+        result.script = currentScript;
+      } else {
+        const scriptPropDiff = diffProps(currentScript.props ?? {}, record.baseScript.props ?? {});
+        if (Object.keys(scriptPropDiff).length > 0) {
+          result.script = { source: currentScript.source, props: scriptPropDiff };
+        }
+      }
     }
 
     const extraConnections = node.connections.filter(
