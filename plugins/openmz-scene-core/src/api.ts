@@ -10,7 +10,8 @@ export type {
 } from './nodes/define-node';
 export { Node } from './nodes/node';
 export type { NodeConstructor } from './nodes/node';
-export { Node2D } from './nodes/node-2d';
+export { NODE_2D_RENDER_LAYERS, Node2D } from './nodes/node-2d';
+export type { Node2DRenderLayer, ResolvedRenderLayer } from './nodes/node-2d';
 export { getEditorMeta, Prop } from './nodes/props';
 export type {
   EditorFieldMeta,
@@ -23,6 +24,7 @@ export type {
   PropStringOptions,
 } from './nodes/props';
 export { SceneTree2D } from './nodes/scene-tree-2d';
+export type { WorldTransform } from './nodes/scene-tree-2d';
 export * from './nodes/signal';
 export { ResourceManager } from './resource/resource-manager';
 export { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from './resource/uri';

@@ -1,10 +1,16 @@
 import type { Node } from './node';
 import { Node2D } from './node-2d';
+import type { ResolvedRenderLayer } from './node-2d';
 
-interface WorldTransform {
+export interface WorldTransform {
   worldX: number;
   worldY: number;
   worldVisible: boolean;
+  worldRenderLayer: ResolvedRenderLayer;
+  worldZIndex: number;
+  worldYSort: boolean;
+  sortWorldY: number | undefined;
+  treeOrder: number;
 }
 
 interface TreeView<T> {
@@ -87,6 +93,20 @@ export class SceneTree2D<T> {
         transform.worldX = (parent?.worldX ?? 0) + node.x;
         transform.worldY = (parent?.worldY ?? 0) + node.y;
         transform.worldVisible = (parent?.worldVisible ?? true) && node.visible;
+        transform.worldRenderLayer =
+          node.renderLayer === 'inherit' ? (parent?.worldRenderLayer ?? 'same') : node.renderLayer;
+        transform.worldZIndex = node.zAsRelative ? (parent?.worldZIndex ?? 0) + node.zIndex : node.zIndex;
+        if (parent?.node.ySort) {
+          transform.sortWorldY = transform.worldY;
+        } else if (parent?.sortWorldY !== undefined) {
+          transform.sortWorldY = parent.sortWorldY;
+        } else if (node.ySort) {
+          transform.sortWorldY = transform.worldY;
+        } else {
+          transform.sortWorldY = undefined;
+        }
+        transform.worldYSort = transform.sortWorldY !== undefined;
+        transform.treeOrder = i;
       }
       if ((changed || refreshAll) && transform.value !== undefined) {
         this.#view.update(transform.value, transform, changed);
@@ -125,6 +145,11 @@ export class SceneTree2D<T> {
       worldX: 0,
       worldY: 0,
       worldVisible: true,
+      worldRenderLayer: 'same',
+      worldZIndex: 0,
+      worldYSort: false,
+      sortWorldY: undefined,
+      treeOrder: 0,
       index: 0,
       subtreeEnd: 0,
       dirty: true,
@@ -145,7 +170,16 @@ export class SceneTree2D<T> {
     }
     binding.transform = transform;
     transform.disconnect ??= node.propertyChanged.connect((property) => {
-      if (property === 'x' || property === 'y' || property === 'visible' || this.#view.properties?.has(property)) {
+      if (
+        property === 'x' ||
+        property === 'y' ||
+        property === 'visible' ||
+        property === 'renderLayer' ||
+        property === 'zIndex' ||
+        property === 'zAsRelative' ||
+        property === 'ySort' ||
+        this.#view.properties?.has(property)
+      ) {
         transform.dirty = true;
         this.#firstDirty = Math.min(this.#firstDirty, transform.index);
         this.#dirtyEnd = Math.max(this.#dirtyEnd, transform.subtreeEnd);

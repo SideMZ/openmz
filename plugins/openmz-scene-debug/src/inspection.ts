@@ -150,12 +150,24 @@ interface NodeField {
   visible?: boolean;
 }
 
+const renderLayerLabels = {
+  below: '人物下方',
+  same: '与人物同层',
+  above: '人物上方',
+} as const;
+
 export function inspectNode(node: Node) {
   const fields: Array<NodeField> = [];
   if (isSpatialNode(node)) {
+    const layerLabel = renderLayerLabels[node.worldRenderLayer];
+    const orderParts = [layerLabel, `zIndex ${node.worldZIndex}`];
+    if (node.worldYSort) {
+      orderParts.push('Y排序');
+    }
     fields.push(
       { label: '局部', value: `(${node.x}, ${node.y}) px`, visible: node.visible },
       { label: '世界', value: `(${node.worldX}, ${node.worldY}) px`, visible: node.worldVisible },
+      { label: '层级', value: orderParts.join(' · ') },
     );
   }
   if (node.parent) {

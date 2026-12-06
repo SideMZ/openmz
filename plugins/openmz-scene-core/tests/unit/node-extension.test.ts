@@ -31,7 +31,16 @@ describe('third-party node extensions', () => {
 
     const data = scene.serialize(oak);
     expect(data.type).toBe('Surface');
-    expect(data.props).toEqual({ x: 0, y: 0, visible: true, material: { textures: { normal: oak.normalMap } } });
+    expect(data.props).toEqual({
+      x: 0,
+      y: 0,
+      visible: true,
+      renderLayer: 'inherit',
+      zIndex: 0,
+      zAsRelative: true,
+      ySort: false,
+      material: { textures: { normal: oak.normalMap } },
+    });
     const restored = scene.instantiate(data);
     assert.instanceOf(restored, PluginSurface);
     expect(restored.normalMap).toBe('res://oak.normal.png');
@@ -329,6 +338,15 @@ describe('third-party node extensions', () => {
 
     scene.register(ValidTree);
     expect(scene.registry.get('ValidTree')).toBe(ValidTree);
-    expect(scene.serialize(new ValidTree('pine')).props).toEqual({ x: 0, y: 0, visible: true, canopy: 2 });
+    expect(scene.serialize(new ValidTree('pine')).props).toEqual({
+      x: 0,
+      y: 0,
+      visible: true,
+      renderLayer: 'inherit',
+      zIndex: 0,
+      zAsRelative: true,
+      ySort: false,
+      canopy: 2,
+    });
   });
 });

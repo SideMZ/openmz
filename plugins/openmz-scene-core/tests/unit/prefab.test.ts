@@ -238,7 +238,17 @@ describe('reusable scenes / prefabs', () => {
           {
             type: 'PropCollider',
             id: 'trigger',
-            props: { x: 0, y: 0, visible: true, disabled: false, isTrigger: true },
+            props: {
+              x: 0,
+              y: 0,
+              visible: true,
+              renderLayer: 'inherit',
+              zIndex: 0,
+              zAsRelative: true,
+              ySort: false,
+              disabled: false,
+              isTrigger: true,
+            },
             children: [],
           },
         ],

@@ -6,7 +6,7 @@
 
 `Node` 和 `Node2D` 已注册。同级节点的 `id` 必须唯一且非空（不含 `/`、`.`、`..`），支持通过 `getNode('group/oak')` 按相对路径查询。
 
-`Node2D.x/y` 是相对父节点的整数像素，`visible` 控制可见性；只读的 `worldX/worldY/worldVisible` 累加或级联祖先状态，跳过纯逻辑分组的 `Node`。
+`Node2D.x/y` 是相对父节点的整数像素，`visible` 控制可见性，`renderLayer`（`'inherit' | 'below' | 'same' | 'above'`，默认 `'inherit'`，根回退 `'same'`）、`zIndex`（`-4096..4096`，默认 `0`）、`zAsRelative`（默认 `true`）与 `ySort`（默认 `false`）控制渲染层级与 Y 轴排序；只读的 `worldX/worldY/worldVisible/worldRenderLayer/worldZIndex/worldYSort` 累加或级联祖先状态，跳过纯逻辑分组的 `Node`。
 
 ```js
 const root = $gameScene.instantiate({

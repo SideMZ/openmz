@@ -1,5 +1,5 @@
 import { defaultScenePathTemplate, Game_MapScenes } from './manager.ts';
-import { MapRenderer } from './renderer.ts';
+import { compareTilemapChildren, MapRenderer } from './renderer.ts';
 
 declare global {
   interface Spriteset_Map {
@@ -9,6 +9,8 @@ declare global {
 }
 
 export function installSceneMap2D(scenePathTemplate = defaultScenePathTemplate): void {
+  Tilemap.prototype._compareChildOrder = compareTilemapChildren;
+
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the DataManager receiver and earlier plugins.
   const { createGameObjects, makeSaveContents, extractSaveContents } = DataManager;
   DataManager.createGameObjects = function () {

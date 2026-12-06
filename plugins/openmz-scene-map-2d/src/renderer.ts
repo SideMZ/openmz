@@ -1,7 +1,14 @@
 import { SceneTree2D } from '@openmz/plugin-scene-core';
-import type { Game_SceneCore, Node, Node2D } from '@openmz/plugin-scene-core';
+import type { Game_SceneCore, Node, Node2D, ResolvedRenderLayer } from '@openmz/plugin-scene-core';
 
 const channel = 'openmz-scene-map/2d';
+
+const RENDER_LAYER_Z: Readonly<Record<ResolvedRenderLayer, number>> = Object.freeze({
+  below: 1,
+  same: 3,
+  above: 5,
+});
+
 export interface MapSpriteView {
   readonly sprite: Sprite;
   readonly promptLayer: InstanceType<typeof PIXI.RenderLayer>;
@@ -13,16 +20,63 @@ declare module '@openmz/plugin-scene-core' {
   }
 }
 
+interface OrderedTilemapChild extends Tilemap.Child {
+  _isSceneMapNode?: boolean;
+  _sceneZIndex?: number;
+  _sceneYSort?: boolean;
+  _sceneSortY?: number;
+  _sceneTreeOrder?: number;
+}
+
+export function compareTilemapChildren(a: OrderedTilemapChild, b: OrderedTilemapChild): number {
+  if (a.z !== b.z) {
+    return a.z - b.z;
+  }
+  const azIndex = a._sceneZIndex ?? 0;
+  const bzIndex = b._sceneZIndex ?? 0;
+  if (azIndex !== bzIndex) {
+    return azIndex - bzIndex;
+  }
+  const aBucket = a._isSceneMapNode ? (a._sceneYSort ? 1 : 0) : 1;
+  const bBucket = b._isSceneMapNode ? (b._sceneYSort ? 1 : 0) : 1;
+  if (aBucket !== bBucket) {
+    return aBucket - bBucket;
+  }
+  if (aBucket === 1) {
+    const ay = a._isSceneMapNode ? (a._sceneSortY ?? a.y) : a.y;
+    const by = b._isSceneMapNode ? (b._sceneSortY ?? b.y) : b.y;
+    if (ay !== by) {
+      return ay - by;
+    }
+  }
+  const aScene = a._isSceneMapNode ? 1 : 0;
+  const bScene = b._isSceneMapNode ? 1 : 0;
+  if (aScene !== bScene) {
+    return aScene - bScene;
+  }
+  if (aScene === 1) {
+    return (a._sceneTreeOrder ?? 0) - (b._sceneTreeOrder ?? 0);
+  }
+  return a.spriteId - b.spriteId;
+}
+
 class Sprite_MapNode extends Sprite {
   #unbind?: () => void;
 
   readonly node: Node2D;
+  readonly _isSceneMapNode = true;
+  _sceneZIndex = 0;
+  _sceneYSort = false;
+  _sceneSortY = 0;
+  _sceneTreeOrder = 0;
 
   constructor(node: Node2D) {
     super();
     this.node = node;
     this.anchor.set(0.5, 1);
-    this.z = 3;
+    this.z = RENDER_LAYER_Z[node.worldRenderLayer];
+    this._sceneZIndex = node.worldZIndex;
+    this._sceneYSort = node.worldYSort;
   }
 
   bindView(bind: (view: MapSpriteView) => () => void, promptLayer: MapSpriteView['promptLayer']): void {
@@ -86,19 +140,23 @@ export class MapRenderer {
 
   pickNode(x: number, y: number): Node2D | undefined {
     const children = this.#tilemap.children;
-    for (let i = children.length - 1; i >= 0; i--) {
+    let picked: Sprite_MapNode | undefined;
+    let pickedOrder = -Infinity;
+    for (let i = 0; i < children.length; i++) {
       const sprite = children[i];
       if (
         // oxlint-disable-next-line @nkzw/no-instanceof -- Only renderer-owned sprites represent scene nodes.
         sprite instanceof Sprite_MapNode &&
         sprite.visible &&
         sprite.alpha > 0 &&
-        sprite.getBounds().rectangle.contains(x, y)
+        sprite.getBounds().rectangle.contains(x, y) &&
+        sprite.zIndex >= pickedOrder
       ) {
-        return sprite.node;
+        picked = sprite;
+        pickedOrder = sprite.zIndex;
       }
     }
-    return undefined;
+    return picked?.node;
   }
 
   #mount(root: Node): MountedTree {
@@ -110,8 +168,12 @@ export class MapRenderer {
       update: (sprite, transform, changed) => {
         if (changed) {
           sprite.visible = transform.worldVisible;
+          sprite.z = RENDER_LAYER_Z[transform.worldRenderLayer];
+          sprite._sceneZIndex = transform.worldZIndex;
+          sprite._sceneYSort = transform.worldYSort;
+          sprite._sceneTreeOrder = transform.treeOrder;
         }
-        this.#project(transform.worldX, transform.worldY, sprite);
+        this.#project(transform.worldX, transform.worldY, transform.sortWorldY, sprite);
       },
     });
     return { root, promptLayer, nodes };
@@ -124,7 +186,7 @@ export class MapRenderer {
     }
     const sprite = new Sprite_MapNode(node);
     try {
-      this.#project(node.worldX, node.worldY, sprite);
+      this.#project(node.worldX, node.worldY, node.worldYSort ? node.worldY : undefined, sprite);
       sprite.visible = node.worldVisible;
       this.#tilemap.addChild(sprite);
       this.#sprites.set(node, sprite);
@@ -162,11 +224,12 @@ export class MapRenderer {
     return true;
   }
 
-  #project(x: number, y: number, sprite: Sprite): void {
+  #project(x: number, y: number, sortWorldY: number | undefined, sprite: Sprite_MapNode): void {
     // Match Game_CharacterBase.screenX/screenY when the camera is between pixels.
     const { width, height } = this.#camera;
     sprite.x = Math.floor(this.#map.adjustX(x / width) * width);
     sprite.y = Math.floor(this.#map.adjustY(y / height) * height);
+    sprite._sceneSortY = sortWorldY === undefined ? 0 : Math.floor(this.#map.adjustY(sortWorldY / height) * height);
   }
 
   unmount(): void {

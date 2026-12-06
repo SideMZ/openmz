@@ -1,4 +1,4 @@
-import { Container, Point, RenderLayer } from 'pixi.js';
+import { Bounds, Container, Point, RenderLayer } from 'pixi.js';
 import { afterEach, assert, expect, expectTypeOf, it, vi } from 'vitest';
 import { Game_SceneCore, Node, Node2D, ResourceManager } from '@openmz/plugin-scene-core';
 import type { JsonValue } from '@openmz/plugin-scene-core';
@@ -9,9 +9,19 @@ import type { MapSpriteView } from '../../src/renderer';
 class MapSprite extends Container {
   anchor = new Point();
   z = 0;
+  spriteId = 0;
+}
+
+function makeCharacter(z: number, y: number, spriteId: number): Tilemap.Child {
+  const char = new MapSprite();
+  char.z = z;
+  char.y = y;
+  char.spriteId = spriteId;
+  return char;
 }
 vi.stubGlobal('Sprite', MapSprite);
 const { installSceneMap2D } = await import('../../src/hooks');
+const { compareTilemapChildren } = await import('../../src/renderer');
 
 function setup(scenePathTemplate = '') {
   class Oak extends Node2D {
@@ -25,6 +35,7 @@ function setup(scenePathTemplate = '') {
 
   class MapSpriteset {
     declare getSceneNodeSprite: Spriteset_Map['getSceneNodeSprite'];
+    declare pickSceneNode: Spriteset_Map['pickSceneNode'];
     _baseSprite = new Container();
     _tilemap = new Container();
     initialize() {
@@ -101,6 +112,14 @@ function setup(scenePathTemplate = '') {
     }
   }
 
+  vi.stubGlobal(
+    'Tilemap',
+    class {
+      _compareChildOrder() {
+        return 0;
+      }
+    },
+  );
   vi.stubGlobal('PIXI', { RenderLayer });
   vi.stubGlobal('Graphics', { width: 816, height: 624 });
   vi.stubGlobal('Spriteset_Map', MapSpriteset);
@@ -665,4 +684,113 @@ it('preloads referenced prefabs when loading a static map scene and saves expand
   assert.instanceOf(restoredTrunk, Oak);
   expect([restoredTrunk.worldX, restoredTrunk.worldY, restoredTrunk.visible]).toEqual([104, 58, false]);
   mapScene.destroy();
+});
+
+it('picks the topmost overlapping node according to tilemap zIndex order', () => {
+  const { Oak, scene, MapScene, restoreRoot } = setup();
+  const bounds = new Bounds(0, 0, 32, 32);
+  scene.extendNode('Oak', {
+    views: {
+      'openmz-scene-map/2d'(_node, { sprite }) {
+        vi.spyOn(sprite, 'getBounds').mockReturnValue(bounds);
+      },
+    },
+  });
+  const root = restoreRoot('Node', 'map');
+  const standing = root.addChild(new Oak('standing'));
+  const ground = root.addChild(new Oak('ground'));
+  const map = new MapScene();
+  map.createSpriteset();
+
+  const standingSprite = map._spriteset.getSceneNodeSprite?.(standing);
+  const groundSprite = map._spriteset.getSceneNodeSprite?.(ground);
+  assert.isDefined(standingSprite);
+  assert.isDefined(groundSprite);
+  standingSprite.z = 3;
+  standingSprite.zIndex = 5;
+  groundSprite.z = 1;
+  groundSprite.zIndex = 1;
+
+  expect(map._spriteset.pickSceneNode?.(10, 20)).toBe(standing);
+  groundSprite.zIndex = 8;
+  expect(map._spriteset.pickSceneNode?.(10, 20)).toBe(ground);
+  map.destroy();
+});
+
+it('sorts scene sprites with vanilla characters by renderLayer, worldZIndex, ySort rigid subtrees, and tree order', () => {
+  const { Oak, scene, MapScene, restoreRoot } = setup();
+  scene.extendNode('Oak', { views: { 'openmz-scene-map/2d': vi.fn() } });
+  const root = restoreRoot('Node', 'map');
+
+  // Ground layer (below, ySort = false): ordered by zIndex then treeOrder regardless of y.
+  const ground = root.addChild(new Node2D('ground'));
+  ground.renderLayer = 'below';
+  const carpet = ground.addChild(new Oak('carpet'));
+  carpet.y = 300;
+  carpet.zIndex = -10;
+  const leaf = ground.addChild(new Oak('leaf'));
+  leaf.y = 100; // higher on screen than carpet, still draws after carpet!
+  leaf.zIndex = 0;
+  const flower = ground.addChild(new Oak('flower'));
+  flower.y = 50; // higher on screen than leaf, still draws after leaf by tree order!
+  flower.zIndex = 0;
+
+  // World layer (same, ySort = true): rigid building prefab shares foot Y against player, sorts internally by tree order.
+  const world = root.addChild(new Node2D('world'));
+  world.renderLayer = 'same';
+  world.ySort = true;
+
+  const house = world.addChild(new Node2D('house'));
+  house.y = 200; // house foot at y = 200, ySort = false -> rigid visual unit
+  const wall = house.addChild(new Oak('wall'));
+  wall.y = 0;
+  const roof = house.addChild(new Oak('roof'));
+  roof.y = -96; // visually at y = 104, but shares house sortY = 200!
+  const sign = house.addChild(new Oak('sign'));
+  sign.y = -48; // visually at y = 152, shares house sortY = 200, draws after roof by tree order!
+
+  const canopy = root.addChild(new Oak('canopy'));
+  canopy.renderLayer = 'above';
+  canopy.y = 10;
+
+  const map = new MapScene();
+  map.createSpriteset();
+
+  const spriteOf = (node: Node2D): Tilemap.Child => {
+    const sprite = map._spriteset.getSceneNodeSprite?.(node);
+    assert.isDefined(sprite);
+    return sprite;
+  };
+  expect(Tilemap.prototype._compareChildOrder).toBe(compareTilemapChildren);
+  const playerBehind = makeCharacter(3, 150, 10);
+  const playerFront = makeCharacter(3, 220, 11);
+
+  const orderWithPlayerBehind = [
+    spriteOf(canopy),
+    spriteOf(sign),
+    spriteOf(roof),
+    spriteOf(wall),
+    playerBehind,
+    spriteOf(flower),
+    spriteOf(leaf),
+    spriteOf(carpet),
+  ].sort(compareTilemapChildren);
+
+  expect(orderWithPlayerBehind).toEqual([
+    spriteOf(carpet),
+    spriteOf(leaf),
+    spriteOf(flower),
+    playerBehind,
+    spriteOf(wall),
+    spriteOf(roof),
+    spriteOf(sign),
+    spriteOf(canopy),
+  ]);
+
+  const orderWithPlayerFront = [spriteOf(sign), spriteOf(roof), spriteOf(wall), playerFront].sort(
+    compareTilemapChildren,
+  );
+  expect(orderWithPlayerFront).toEqual([spriteOf(wall), spriteOf(roof), spriteOf(sign), playerFront]);
+
+  map.destroy();
 });

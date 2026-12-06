@@ -38,6 +38,24 @@ describe('offline scene data', () => {
       sign.visible = 0;
     }).toThrow(/boolean/);
     expect(sign.y).toBe(2);
+
+    // Ordering properties cascade through logical Node groups.
+    expect([tree.worldRenderLayer, tree.worldZIndex, tree.worldYSort]).toEqual(['same', 0, false]);
+    other.renderLayer = 'below';
+    other.zIndex = 10;
+    other.ySort = true;
+    sign.zIndex = 5;
+    expect([sign.worldRenderLayer, sign.worldZIndex, sign.worldYSort]).toEqual(['below', 15, true]);
+    sign.renderLayer = 'above';
+    sign.zAsRelative = false;
+    expect([sign.worldRenderLayer, sign.worldZIndex]).toEqual(['above', 5]);
+    expect(() => {
+      sign.zIndex = 5000;
+    }).toThrow(RangeError);
+    expect(() => {
+      // @ts-expect-error -- Verify runtime rejection for invalid renderLayer enum.
+      sign.renderLayer = 'top';
+    }).toThrow(TypeError);
   });
 
   it('restores registered subclasses in order without entering or readying them', () => {
@@ -90,13 +108,32 @@ describe('offline scene data', () => {
         x: 137,
         y: 92,
         visible: true,
+        renderLayer: 'inherit',
+        zIndex: 0,
+        zAsRelative: true,
+        ySort: false,
         material: {
           model: 'unknown/lit',
           textures: { baseColor: 'res://oak.png', normal: 'res://oak.normal.png' },
           params: { strength: 0.8, flags: [true, null] },
         },
       },
-      children: [{ type: 'Node2D', id: 'sign', props: { x: 12, y: 3, visible: false }, children: [] }],
+      children: [
+        {
+          type: 'Node2D',
+          id: 'sign',
+          props: {
+            x: 12,
+            y: 3,
+            visible: false,
+            renderLayer: 'inherit',
+            zIndex: 0,
+            zAsRelative: true,
+            ySort: false,
+          },
+          children: [],
+        },
+      ],
     };
     expect(Check(material2DSchema, data.props.material)).toBe(true);
     expect(Check(material2DSchema, { textures: { normal: 123 } })).toBe(false);
@@ -180,7 +217,20 @@ describe('offline scene data', () => {
     const schema = scene.getNodeSchema('PropNode');
     assert.isDefined(schema);
     expect(
-      Check(schema, { x: 0, y: 0, visible: true, tint: '#fff', blend: 'add', intensity: 0.8, icon: '', tags: [] }),
+      Check(schema, {
+        x: 0,
+        y: 0,
+        visible: true,
+        renderLayer: 'inherit',
+        zIndex: 0,
+        zAsRelative: true,
+        ySort: false,
+        tint: '#fff',
+        blend: 'add',
+        intensity: 0.8,
+        icon: '',
+        tags: [],
+      }),
     ).toBe(true);
     expect(getEditorMeta(PropNode.exports.intensity)).toEqual({ widget: 'slider', step: 0.05 });
     expect(getEditorMeta(PropNode.exports.icon)).toEqual({
