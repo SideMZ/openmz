@@ -1,5 +1,5 @@
 import { Guard } from 'typebox/guard';
-import { copyJson } from '../scene/schema';
+import { isJsonValue } from '../scene/schema';
 import type { JsonValue } from '../scene/schema';
 import { normalizeResourceDir, resolveRelativeUrl, resolveResourceUri, ResourceNotFoundError } from './uri';
 
@@ -88,7 +88,11 @@ export class ResourceManager {
 
   static async loadJson(uri: string): Promise<JsonValue> {
     const text = await this.loadText(uri);
-    return copyJson(JSON.parse(text), uri);
+    const parsed: unknown = JSON.parse(text);
+    if (!isJsonValue(parsed)) {
+      throw new TypeError(`${uri}: expected a JSON value.`);
+    }
+    return parsed;
   }
 
   static async loadOptionalJson(uri: string): Promise<JsonValue | undefined> {

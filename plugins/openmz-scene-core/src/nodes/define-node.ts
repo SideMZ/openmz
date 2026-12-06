@@ -77,6 +77,12 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
     ...own,
   });
 
+  const ownDefaults = ownEntries.map(([key, schema]) => {
+    const value = cloneExportDefault(schema, key, options.type);
+    const isPrimitive = value === null || typeof value !== 'object';
+    return [key, value, isPrimitive] as const;
+  });
+
   const slots = new WeakMap<Node, Map<string, JsonValue>>();
 
   class DefinedNode extends BaseClass {
@@ -86,8 +92,8 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
     constructor(id: string) {
       super(id);
       const values = new Map<string, JsonValue>();
-      for (const [key, schema] of ownEntries) {
-        values.set(key, cloneExportDefault(schema, key, options.type));
+      for (const [key, defaultValue, isPrimitive] of ownDefaults) {
+        values.set(key, isPrimitive ? defaultValue : structuredClone(defaultValue));
       }
       slots.set(this, values);
     }

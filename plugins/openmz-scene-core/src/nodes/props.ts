@@ -18,7 +18,7 @@ import { Format } from 'typebox/format';
 import { Guard } from 'typebox/guard';
 import { Check, Create, Errors } from 'typebox/value';
 import { resolveResourceUri } from '../resource/uri';
-import { checkContainers, jsonValueSchema } from '../scene/schema';
+import { checkContainers, isJsonValue } from '../scene/schema';
 import type { JsonValue } from '../scene/schema';
 
 export type NodeExports = Readonly<Record<string, TSchema>>;
@@ -197,7 +197,7 @@ function checkSchemaValue(schema: TSchema, value: unknown, propertyName: string,
     const detail = first?.message ? ` (${first.message})` : '';
     throw new TypeError(`${label}: invalid value${detail}.`);
   }
-  if (!Check(jsonValueSchema, value)) {
+  if (!isJsonValue(value)) {
     throw new TypeError(`${label}: expected a JSON value.`);
   }
   return value;
@@ -257,7 +257,7 @@ function applyMeta(schema: TSchema, options?: PropMetaOptions<unknown>): TSchema
                 return base;
               }
               const normalized = customNormalize(base);
-              if (!Check(jsonValueSchema, normalized)) {
+              if (!isJsonValue(normalized)) {
                 throw new TypeError('Normalized exported property must be a JSON value.');
               }
               return normalized;
@@ -443,11 +443,48 @@ export const Prop = {
 
   array<T extends TSchema>(item: T, options?: PropMetaOptions<Array<Static<T>>>): TArray<T> {
     const schema = Type.Array(item);
+    propRuntimes.set(schema, {
+      fastCheck(value, propertyName, nodeType) {
+        const label = `${nodeType}.${propertyName}`;
+        if (!Array.isArray(value)) {
+          throw new TypeError(`${label}: invalid value (Expected array).`);
+        }
+        const validated = new Array<JsonValue>(value.length);
+        for (let i = 0; i < value.length; i++) {
+          validated[i] = validateExportedValue(item, value[i], `${propertyName}[${i}]`, nodeType);
+        }
+        return validated;
+      },
+    });
     return applyMeta(schema, options);
   },
 
   object<T extends TProperties>(properties: T, options?: PropMetaOptions<Static<TObject<T>>>): TObject<T> {
     const schema = Type.Object(properties, { additionalProperties: false });
+    const propEntries = Object.entries(properties);
+    const allRequired = propEntries.every(([, propSchema]) => !Guard.HasPropertyKey(propSchema, '~optional'));
+    if (allRequired) {
+      propRuntimes.set(schema, {
+        fastCheck(value, propertyName, nodeType) {
+          const label = `${nodeType}.${propertyName}`;
+          if (!Guard.IsObject(value) || Guard.IsArray(value) || Guard.IsClassInstance(value)) {
+            throw new TypeError(`${label}: invalid value (Expected object).`);
+          }
+          const keys = Object.keys(value);
+          if (keys.length !== propEntries.length) {
+            return checkSchemaValue(schema, value, propertyName, nodeType);
+          }
+          const validated: Array<[string, JsonValue]> = [];
+          for (const [key, propSchema] of propEntries) {
+            if (!globalThis.Object.hasOwn(value, key)) {
+              return checkSchemaValue(schema, value, propertyName, nodeType);
+            }
+            validated.push([key, validateExportedValue(propSchema, value[key], `${propertyName}.${key}`, nodeType)]);
+          }
+          return Object.fromEntries(validated);
+        },
+      });
+    }
     return applyMeta(schema, options);
   },
 
