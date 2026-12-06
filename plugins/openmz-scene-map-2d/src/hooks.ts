@@ -1,6 +1,6 @@
 import { MapCamera2D } from './map-camera.ts';
 import { MapLayerHost } from './map-layers.ts';
-import { defaultScenePathTemplate, Game_MapScenes } from './map-scenes.ts';
+import { Game_MapScenes, readMapSceneUri } from './map-scenes.ts';
 import { compareTilemapChildren, MapRenderer } from './map-renderer.ts';
 
 declare global {
@@ -10,7 +10,20 @@ declare global {
   }
 }
 
-export function installSceneMap2D(scenePathTemplate = defaultScenePathTemplate): void {
+function activateCurrentMap(mapId: number): void {
+  let sceneUri: string | undefined;
+  try {
+    sceneUri = readMapSceneUri(globalThis.$dataMap);
+  } catch (error) {
+    SceneManager.catchException(error);
+    return;
+  }
+  void $gameMapScenes.activateMap(mapId, sceneUri).catch((error: unknown) => {
+    SceneManager.catchException(error);
+  });
+}
+
+export function installSceneMap2D(): void {
   Tilemap.prototype._compareChildOrder = compareTilemapChildren;
 
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the DataManager receiver and earlier plugins.
@@ -18,7 +31,7 @@ export function installSceneMap2D(scenePathTemplate = defaultScenePathTemplate):
   DataManager.createGameObjects = function () {
     globalThis.$gameMapScenes?.reset();
     createGameObjects.call(this);
-    globalThis.$gameMapScenes = new Game_MapScenes($gameScene, scenePathTemplate);
+    globalThis.$gameMapScenes = new Game_MapScenes($gameScene);
   };
   DataManager.makeSaveContents = function () {
     const contents = makeSaveContents.call(this);
@@ -36,9 +49,7 @@ export function installSceneMap2D(scenePathTemplate = defaultScenePathTemplate):
   const { setup } = Game_Map.prototype;
   Game_Map.prototype.setup = function (mapId) {
     setup.call(this, mapId);
-    void $gameMapScenes.activateMap(mapId).catch((error: unknown) => {
-      SceneManager.catchException(error);
-    });
+    activateCurrentMap(mapId);
   };
 
   Object.defineProperty(Spriteset_Map.prototype, 'mapCamera', {
@@ -101,7 +112,11 @@ export function installSceneMap2D(scenePathTemplate = defaultScenePathTemplate):
   };
 
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the scene receiver and earlier plugins.
-  const { createSpriteset, isReady } = Scene_Map.prototype;
+  const { onMapLoaded, createSpriteset, isReady } = Scene_Map.prototype;
+  Scene_Map.prototype.onMapLoaded = function () {
+    onMapLoaded.call(this);
+    activateCurrentMap($gameMap.mapId());
+  };
   Scene_Map.prototype.createSpriteset = function () {
     createSpriteset.call(this);
     this._spriteset.attachMapScene($gameMap.mapId());

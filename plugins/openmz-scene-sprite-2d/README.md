@@ -2,7 +2,7 @@
 
 在插件管理器中启用 `OpenMzSceneCore` 后即可启用 `OpenMzSceneSprite2D`（配合 `OpenMzSceneMap2D` 时自动在地图上渲染，也支持在离线或其它视图通道中独立复用 `Sprite2D` 节点）。
 
-将横排两帧的图片放在 `img/pictures/OakAtlas.png`，并把下面的场景保存为 `data/scenes/Map001.json`。启用 `OpenMzSceneMap2D` 并使用默认路径模板时，进入 1 号地图即可在 `(168, 144)` 看到第一帧。将 `frame` 改为 `1` 可显示第二帧。
+将横排两帧的图片放在 `img/pictures/OakAtlas.png`，把下面的场景保存为 `data/scenes/Map001.json`，并在 1 号地图备注中添加 `<scene:res://data/scenes/Map001.json>`。启用 `OpenMzSceneMap2D` 后，进入 1 号地图即可在 `(168, 144)` 看到第一帧。将 `frame` 改为 `1` 可显示第二帧。
 
 ```json
 {

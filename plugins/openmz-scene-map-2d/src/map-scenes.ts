@@ -1,8 +1,6 @@
 import { collectSceneRefs, readSceneData, ResourceManager } from '@openmz/plugin-scene-core';
 import type { Game_SceneCore, Node, SceneNodeData } from '@openmz/plugin-scene-core';
 
-export const defaultScenePathTemplate = 'res://data/scenes/Map%1.json';
-
 export type MapSceneSaveData = Record<number, SceneNodeData>;
 
 declare global {
@@ -22,40 +20,35 @@ function validateMapId(mapId: number): number {
   return mapId;
 }
 
-function formatScenePath(template: string, mapId: number): string {
-  const padded = String(validateMapId(mapId)).padStart(3, '0');
-  const uri = template.replaceAll('%1', padded);
-  ResourceManager.resolve(uri, '');
-  return uri;
-}
-
-function normalizeTemplate(template: string): string {
-  if (typeof template !== 'string') {
-    throw new TypeError('Scene path template must be a string.');
-  }
-  const trimmed = template.trim();
-  if (trimmed) {
-    formatScenePath(trimmed, 1);
-  }
-  return trimmed;
-}
-
 function isPlainObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function readMapSceneUri(dataMap: Pick<RMMZ.DataMap, 'meta'> | null | undefined): string | undefined {
+  const raw = dataMap?.meta?.scene;
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (typeof raw !== 'string') {
+    throw new TypeError('Map <scene:...> meta tag must specify a res:// scene URI.');
+  }
+  const uri = raw.trim();
+  if (!uri) {
+    throw new TypeError('Map <scene:...> meta tag must specify a non-empty res:// scene URI.');
+  }
+  ResourceManager.resolve(uri, '');
+  return uri;
 }
 
 export class Game_MapScenes {
   readonly #scene: Game_SceneCore;
   readonly #roots = new Map<number, Node>();
-  readonly #missingStatic = new Set<number>();
   readonly #pendingLoads = new Map<number, Promise<Node | undefined>>();
-  readonly #scenePathTemplate: string;
   #activeMapId?: number;
   #generation = 0;
 
-  constructor(scene: Game_SceneCore, scenePathTemplate = defaultScenePathTemplate) {
+  constructor(scene: Game_SceneCore) {
     this.#scene = scene;
-    this.#scenePathTemplate = normalizeTemplate(scenePathTemplate);
   }
 
   currentRoot(): Node | undefined {
@@ -79,7 +72,7 @@ export class Game_MapScenes {
     return root;
   }
 
-  activateMap(mapId: number): Promise<Node | undefined> {
+  activateMap(mapId: number, sceneUri?: string): Promise<Node | undefined> {
     if (this.#activeMapId !== mapId) {
       this.currentRoot()?.deactivateTree();
     }
@@ -93,7 +86,7 @@ export class Game_MapScenes {
       existing.activateTree();
       return Promise.resolve(existing);
     }
-    if (!this.#scenePathTemplate || this.#missingStatic.has(mapId)) {
+    if (!sceneUri) {
       return Promise.resolve(undefined);
     }
     const pending = this.#pendingLoads.get(mapId);
@@ -102,22 +95,16 @@ export class Game_MapScenes {
     }
 
     const generation = this.#generation;
-    const uri = formatScenePath(this.#scenePathTemplate, mapId);
-
-    const task = ResourceManager.loadOptionalJson(uri).then(
+    const task = ResourceManager.loadJson(sceneUri).then(
       (raw) => {
         if (generation !== this.#generation) {
-          return undefined;
-        }
-        if (raw === undefined) {
-          this.#missingStatic.add(mapId);
           return undefined;
         }
         const data = readSceneData(raw);
         if (collectSceneRefs(data).length === 0) {
           return this.#mountLoaded(mapId, data);
         }
-        return this.#scene.preloadSceneRefs(data, uri).then(() => {
+        return this.#scene.preloadSceneRefs(data, sceneUri).then(() => {
           if (generation !== this.#generation) {
             return undefined;
           }
@@ -147,7 +134,6 @@ export class Game_MapScenes {
     this.#activeMapId = undefined;
     this.#generation++;
     this.#roots.clear();
-    this.#missingStatic.clear();
     this.#pendingLoads.clear();
   }
 

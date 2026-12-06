@@ -1,11 +1,11 @@
 # OpenMzSceneMap2D
 
-为原版 `Scene_Map` 接入 SceneCore 的二维节点，提供地图场景 JSON 自动加载、地图切换生命周期驱动、MZ 存档持久化以及脚底 Y 轴遮挡投影。插件管理器依次启用 `OpenMzSceneCore`、`OpenMzSceneMap2D` 和提供节点的插件。
+为原版 `Scene_Map` 接入 SceneCore 的二维节点，提供基于地图备注的场景 JSON 绑定加载、地图切换生命周期驱动、MZ 存档持久化以及脚底 Y 轴遮挡投影。插件管理器依次启用 `OpenMzSceneCore`、`OpenMzSceneMap2D` 和提供节点的插件。
 
-## 自动加载、生命周期与存档
+## 场景绑定、生命周期与存档
 
-- **静态场景 JSON** 的路径由插件参数 `scenePathTemplate` 指定，默认为 `res://data/scenes/Map%1.json`（`%1` 替换为三位补零地图编号，留空可禁用自动加载）。首次进入地图时，管理器通过 `ResourceManager.loadOptionalJson(uri)` 读取场景数据，再调用 `$gameScene.instantiate(data)` 创建节点树。文件缺失时跳过。
-- **生命周期驱动**：换图时，`Game_Map.setup` 通知 `$gameMapScenes` 停用旧地图根节点并激活新地图。读档时，`$gameMapScenes` 恢复节点树并激活当前地图；如果存档没有当前地图的记录，则按路径模板加载。`Scene_Map` 将视图挂载到自己的 `Spriteset_Map`，进入菜单或战斗时只销毁视图，地图逻辑树保持活跃。
+- **地图备注绑定场景**：在地图属性的备注栏写入 `<scene:res://...>` 即可为该地图绑定静态场景 JSON（例如 `<scene:res://data/scenes/Map001.json>`）。首次进入地图时，管理器通过 `ResourceManager.loadJson(uri)` 读取场景数据并调用 `$gameScene.instantiate(data)` 创建节点树；未写 `<scene:...>` 标签的地图不会发起加载。
+- **生命周期驱动**：换图时，`Game_Map.setup` 通知 `$gameMapScenes` 停用旧地图根节点并激活新地图。读档时，`$gameMapScenes` 恢复节点树并激活当前地图；如果存档没有当前地图的记录，则在 `Scene_Map.onMapLoaded` 读取当前地图的 `<scene:...>` 备注并加载。`Scene_Map` 将视图挂载到自己的 `Spriteset_Map`，进入菜单或战斗时只销毁视图，地图逻辑树保持活跃。
 - **存档持久化**：通过 `DataManager.makeSaveContents` / `extractSaveContents` 自动随 MZ 存档序列化与恢复所有已装载或修改过的地图场景树。新游戏和读档都会通过 `DataManager.createGameObjects` 创建本局的 `Game_MapScenes` 实例。
 
 ## 在 1 号地图放置橡树
@@ -29,7 +29,7 @@ $gameScene.extendNode('Oak', {
 });
 ```
 
-使用默认路径模板时，将以下内容保存到 `data/scenes/Map001.json`。首次进入 1 号地图时，插件会在地图像素坐标 `(168, 144)` 显示橡树。
+将以下内容保存到 `data/scenes/Map001.json`，并在 1 号地图的备注栏中添加 `<scene:res://data/scenes/Map001.json>`。首次进入 1 号地图时，插件会在地图像素坐标 `(168, 144)` 显示橡树。
 
 ```json
 {

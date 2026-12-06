@@ -23,7 +23,7 @@ vi.stubGlobal('Sprite', MapSprite);
 const { installSceneMap2D } = await import('../../src/hooks');
 const { compareTilemapChildren } = await import('../../src/map-renderer');
 
-function setup(scenePathTemplate = '') {
+function setup(mapMeta: Record<number, Record<string, string | boolean>> = {}) {
   class Oak extends Node2D {
     static override readonly type: string = 'Oak';
   }
@@ -32,6 +32,10 @@ function setup(scenePathTemplate = '') {
   const camera = { x: 0, y: 0 };
   const destroyed = vi.fn();
   const catchException = vi.fn();
+
+  function setDataMap(mapId: number | null) {
+    vi.stubGlobal('$dataMap', mapId === null ? null : { meta: mapMeta[mapId] ?? {} });
+  }
 
   class MapSpriteset {
     declare readonly mapCamera: Spriteset_Map['mapCamera'];
@@ -55,6 +59,7 @@ function setup(scenePathTemplate = '') {
   class FakeGameMap {
     setup(mapId: number) {
       currentMapId = mapId;
+      setDataMap(mapId);
     }
     mapId() {
       return currentMapId;
@@ -118,6 +123,10 @@ function setup(scenePathTemplate = '') {
 
   class MapScene {
     _spriteset = new MapSpriteset();
+    onMapLoaded() {
+      setDataMap(gameMap.mapId());
+      this.createSpriteset();
+    }
     createSpriteset() {
       this._spriteset.initialize();
       this._spriteset.update();
@@ -150,9 +159,10 @@ function setup(scenePathTemplate = '') {
   vi.stubGlobal('Scene_Map', MapScene);
   vi.stubGlobal('$gameScene', scene);
   vi.stubGlobal('$gameMap', gameMap);
+  vi.stubGlobal('$dataMap', null);
 
   vi.stubGlobal('$gameMapScenes', undefined);
-  installSceneMap2D(scenePathTemplate);
+  installSceneMap2D();
   dataManager.createGameObjects();
 
   function restoreRoot(type: string, id = 'map') {
@@ -174,6 +184,7 @@ function setup(scenePathTemplate = '') {
     destroyed,
     restoreRoot,
     dataManager,
+    setDataMap,
     getGameMap: () => gameMap,
     catchException,
   };
@@ -340,8 +351,11 @@ it('reuses world positions on camera moves and updates only affected subtrees af
   map.destroy();
 });
 
-it('auto-loads static map JSON on map switch, drives activate/deactivate without deactivating on menu push, and persists across saves', async () => {
-  const { Oak, scene, MapScene, dataManager, getGameMap } = setup('res://data/scenes/Map%1.json');
+it('loads map scenes declared in map note meta, skips unbound maps, and persists across saves', async () => {
+  const { Oak, scene, MapScene, dataManager, getGameMap } = setup({
+    1: { scene: ' res://data/scenes/Map001.json ' },
+    2: { scene: 'res://data/scenes/Town.json' },
+  });
   const events: Array<string> = [];
   class TracedOak extends Oak {
     static override readonly type = 'TracedOak';
@@ -370,7 +384,7 @@ it('auto-loads static map JSON on map switch, drives activate/deactivate without
       },
     ],
     [
-      'res://data/scenes/Map002.json',
+      'res://data/scenes/Town.json',
       {
         type: 'Node',
         id: 'map2',
@@ -381,16 +395,20 @@ it('auto-loads static map JSON on map switch, drives activate/deactivate without
   ]);
 
   let releaseMap1: (() => void) | undefined;
-  const loadSpy = vi.spyOn(ResourceManager, 'loadOptionalJson').mockImplementation((uri: string) => {
+  const loadSpy = vi.spyOn(ResourceManager, 'loadJson').mockImplementation((uri: string) => {
+    const data = files.get(uri);
+    if (!data) {
+      return Promise.reject(new Error(`Missing ${uri}`));
+    }
     if (uri === 'res://data/scenes/Map001.json') {
       return new Promise((resolve) => {
-        releaseMap1 = () => resolve(files.get(uri));
+        releaseMap1 = () => resolve(data);
       });
     }
-    return Promise.resolve(files.get(uri));
+    return Promise.resolve(data);
   });
 
-  // Entering Map 1 triggers async static load and blocks Scene_Map.isReady until loaded.
+  // Entering Map 1 triggers async scene load from <scene:...> and blocks Scene_Map.isReady until loaded.
   expect($gameMapScenes.currentRoot()).toBeUndefined();
   expect($gameMapScenes.root(2)).toBeUndefined();
   expect(loadSpy).not.toHaveBeenCalled();
@@ -414,7 +432,7 @@ it('auto-loads static map JSON on map switch, drives activate/deactivate without
   mapScene.destroy();
   expect(events).toEqual(['enter:oak1', 'ready:oak1']);
   const returned = new MapScene();
-  returned.createSpriteset();
+  returned.onMapLoaded();
   expect(bound).toHaveBeenCalledTimes(2);
   expect(events).toEqual(['enter:oak1', 'ready:oak1']);
 
@@ -433,15 +451,12 @@ it('auto-loads static map JSON on map switch, drives activate/deactivate without
   expect($gameMapScenes.currentRoot()?.id).toBe('map2');
   expect($gameMapScenes.root(1)).toBe(firstRoot);
 
-  // Missing static JSON (Map 3) does not fail and is not fetched repeatedly.
+  // Map 3 has no <scene:...> meta tag, so it does not fetch anything.
   getGameMap().setup(3);
-  await Promise.resolve();
   await Promise.resolve();
   expect($gameMapScenes.root(3)).toBeUndefined();
   expect(events).toEqual(['enter:oak1', 'ready:oak1', 'exit:oak1', 'enter:oak2', 'ready:oak2', 'exit:oak2']);
-  getGameMap().setup(3);
-  await Promise.resolve();
-  expect(loadSpy.mock.calls.filter(([uri]) => uri === 'res://data/scenes/Map003.json')).toHaveLength(1);
+  expect(loadSpy).toHaveBeenCalledTimes(2);
 
   // Switch back to Map 1 (already instantiated: re-enters without re-readying or re-fetching).
   getGameMap().setup(1);
@@ -477,7 +492,9 @@ it('auto-loads static map JSON on map switch, drives activate/deactivate without
 });
 
 it.each(['resolve', 'reject'] as const)('ignores an old game load when it finishes with %s', async (result) => {
-  const { dataManager, getGameMap, catchException, scene } = setup('res://data/scenes/Map%1.json');
+  const { dataManager, getGameMap, catchException, scene } = setup({
+    1: { scene: 'res://data/scenes/Map001.json' },
+  });
   let resolveOld!: (value: JsonValue) => void;
   let rejectOld!: (error: Error) => void;
   const oldLoad = new Promise<JsonValue>((resolve, reject) => {
@@ -485,7 +502,7 @@ it.each(['resolve', 'reject'] as const)('ignores an old game load when it finish
     rejectOld = reject;
   });
   const data = { type: 'Oak', id: 'oak', props: {}, children: [] };
-  vi.spyOn(ResourceManager, 'loadOptionalJson').mockReturnValueOnce(oldLoad).mockResolvedValueOnce(data);
+  vi.spyOn(ResourceManager, 'loadJson').mockReturnValueOnce(oldLoad).mockResolvedValueOnce(data);
   const instantiate = vi.spyOn(scene, 'instantiate');
   getGameMap().setup(1);
   const previous = $gameMapScenes;
@@ -503,14 +520,29 @@ it.each(['resolve', 'reject'] as const)('ignores an old game load when it finish
 });
 
 it('reports a failed map load once even when the scene mounts its spriteset', async () => {
-  const { MapScene, getGameMap, catchException } = setup('res://data/scenes/Map%1.json');
+  const { MapScene, getGameMap, catchException } = setup({
+    1: { scene: 'res://data/scenes/Map001.json' },
+  });
   const error = new Error('Invalid map JSON');
-  vi.spyOn(ResourceManager, 'loadOptionalJson').mockRejectedValue(error);
+  vi.spyOn(ResourceManager, 'loadJson').mockRejectedValue(error);
   getGameMap().setup(1);
   const map = new MapScene();
   map.createSpriteset();
   await vi.waitFor(() => expect(catchException).toHaveBeenCalledExactlyOnceWith(error));
   map.destroy();
+});
+
+it.each([
+  { scene: true },
+  { scene: '   ' },
+  { scene: 'data/scenes/Map001.json' },
+])('reports invalid <scene:...> map meta tag %o', (meta) => {
+  const { getGameMap, catchException } = setup({ 1: meta });
+  const loadSpy = vi.spyOn(ResourceManager, 'loadJson');
+  getGameMap().setup(1);
+  expect(loadSpy).not.toHaveBeenCalled();
+  expect(catchException).toHaveBeenCalledOnce();
+  expect(catchException.mock.calls[0]?.[0]).toBeInstanceOf(TypeError);
 });
 
 it('stores loaded scene roots by map ID', () => {
@@ -521,19 +553,23 @@ it('stores loaded scene roots by map ID', () => {
   });
 });
 
-it('loads the current static scene on restore and retries a missing file after loading a save', async () => {
-  const { dataManager, MapScene } = setup('res://data/scenes/Map%1.json');
-  const load = vi.spyOn(ResourceManager, 'loadOptionalJson').mockResolvedValueOnce(undefined);
+it('loads the scene from map meta in Scene_Map.onMapLoaded when restoring a save without saved map scenes', async () => {
+  const { dataManager, MapScene } = setup({ 1: { scene: 'res://data/scenes/Map001.json' } });
+  const load = vi.spyOn(ResourceManager, 'loadJson').mockResolvedValueOnce({
+    type: 'Oak',
+    id: 'oak',
+    props: {},
+    children: [],
+  });
   dataManager.extractSaveContents({ mapId: 1 });
+  expect(load).not.toHaveBeenCalled();
   const map = new MapScene();
+  map.onMapLoaded();
   expect(map.isReady()).toBe(false);
   await vi.waitFor(() => expect(map.isReady()).toBe(true));
-  const saved = dataManager.makeSaveContents();
-  load.mockResolvedValueOnce({ type: 'Oak', id: 'oak', props: {}, children: [] });
-  dataManager.extractSaveContents(saved);
-  await vi.waitFor(() => expect(map.isReady()).toBe(true));
   expect($gameMapScenes.root(1)?.id).toBe('oak');
-  expect(load).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenCalledExactlyOnceWith('res://data/scenes/Map001.json');
+  map.destroy();
 });
 
 it('mounts only the spriteset created by Scene_Map', () => {
@@ -648,7 +684,9 @@ it('releases partially bound views on failure and still runs engine destruction 
 });
 
 it('preloads referenced prefabs when loading a static map scene and saves expanded state', async () => {
-  const { Oak, scene, MapScene, dataManager, getGameMap } = setup('res://data/scenes/Map%1.json');
+  const { Oak, scene, MapScene, dataManager, getGameMap } = setup({
+    1: { scene: 'res://data/scenes/Map001.json' },
+  });
   const bound = vi.fn();
   scene.extendNode('Oak', { views: { 'openmz-scene-map/2d': bound } });
 
@@ -680,9 +718,6 @@ it('preloads referenced prefabs when loading a static map scene and saves expand
     ],
   ]);
 
-  vi.spyOn(ResourceManager, 'loadOptionalJson').mockImplementation((uri: string) =>
-    Promise.resolve(files.has(uri) ? structuredClone(files.get(uri)) : undefined),
-  );
   vi.spyOn(ResourceManager, 'loadJson').mockImplementation((uri: string) => {
     const value = files.get(uri);
     return value ? Promise.resolve(structuredClone(value)) : Promise.reject(new Error(`Missing ${uri}`));
