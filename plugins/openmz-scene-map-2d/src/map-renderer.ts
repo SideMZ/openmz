@@ -1,6 +1,6 @@
 import { SceneTree2D } from '@openmz/plugin-scene-core';
 import type { Game_SceneCore, Node, Node2D, ResolvedRenderLayer } from '@openmz/plugin-scene-core';
-import type { ReadonlyMapCamera2D } from './map-camera.ts';
+import type { MapCameraRect, ReadonlyMapCamera2D } from './map-camera.ts';
 
 const channel = 'openmz-scene-map/2d';
 
@@ -98,7 +98,96 @@ class Sprite_MapNode extends Sprite {
   }
 }
 
-type MountedTree = { root: Node; nodes: SceneTree2D<Sprite_MapNode> };
+interface SpriteEntry {
+  readonly node: Node2D;
+  readonly primary: Sprite_MapNode;
+  readonly bindView: (view: MapSpriteView) => () => void;
+  readonly clones: Array<Sprite_MapNode>;
+  worldVisible: boolean;
+  z: number;
+  zIndex: number;
+  ySort: boolean;
+  treeOrder: number;
+}
+
+function resolveSpriteWorldBounds(
+  worldX: number,
+  worldY: number,
+  sprite: Sprite_MapNode,
+  camera: ReadonlyMapCamera2D,
+): MapCameraRect {
+  if (typeof sprite.getLocalBounds === 'function') {
+    const local = sprite.getLocalBounds();
+    if (
+      Number.isFinite(local.minX) &&
+      Number.isFinite(local.minY) &&
+      Number.isFinite(local.maxX) &&
+      Number.isFinite(local.maxY) &&
+      local.maxX > local.minX &&
+      local.maxY > local.minY
+    ) {
+      const sx = sprite.scale?.x ?? 1;
+      const sy = sprite.scale?.y ?? 1;
+      const x1 = local.minX * sx;
+      const x2 = local.maxX * sx;
+      const y1 = local.minY * sy;
+      const y2 = local.maxY * sy;
+      const minLocalX = Math.min(x1, x2);
+      const maxLocalX = Math.max(x1, x2);
+      const minLocalY = Math.min(y1, y2);
+      const maxLocalY = Math.max(y1, y2);
+      const rotation = sprite.rotation ?? 0;
+      if (rotation === 0) {
+        return {
+          minX: worldX + minLocalX,
+          minY: worldY + minLocalY,
+          maxX: worldX + maxLocalX,
+          maxY: worldY + maxLocalY,
+        };
+      }
+      const cos = Math.cos(rotation);
+      const sin = Math.sin(rotation);
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const cx of [minLocalX, maxLocalX]) {
+        for (const cy of [minLocalY, maxLocalY]) {
+          const rx = cx * cos - cy * sin;
+          const ry = cx * sin + cy * cos;
+          minX = Math.min(minX, rx);
+          maxX = Math.max(maxX, rx);
+          minY = Math.min(minY, ry);
+          maxY = Math.max(maxY, ry);
+        }
+      }
+      return {
+        minX: worldX + minX,
+        minY: worldY + minY,
+        maxX: worldX + maxX,
+        maxY: worldY + maxY,
+      };
+    }
+  }
+  const marginX = Math.max(camera.tileWidth, 48);
+  const marginY = Math.max(camera.tileHeight, 48);
+  return {
+    minX: worldX - marginX,
+    minY: worldY - marginY,
+    maxX: worldX + marginX,
+    maxY: worldY + marginY,
+  };
+}
+
+function applyOrdering(target: Sprite_MapNode, entry: SpriteEntry): void {
+  target.visible = entry.worldVisible;
+  target.z = entry.z;
+  target._sceneZIndex = entry.zIndex;
+  target._sceneYSort = entry.ySort;
+  target._sceneTreeOrder = entry.treeOrder;
+}
+
+type MountedTree = { root: Node; nodes: SceneTree2D<SpriteEntry> };
 
 export class MapRenderer {
   readonly #scene: Game_SceneCore;
@@ -106,6 +195,7 @@ export class MapRenderer {
   readonly #promptLayer: MapSpriteView['promptLayer'];
   readonly #camera: ReadonlyMapCamera2D;
   readonly #sprites = new WeakMap<Node2D, Sprite_MapNode>();
+  readonly #scratchPositions: Array<{ x: number; y: number }> = [];
   #tree?: MountedTree;
 
   constructor(
@@ -164,51 +254,131 @@ export class MapRenderer {
   }
 
   #mount(root: Node): MountedTree {
-    const nodes = new SceneTree2D<Sprite_MapNode>({
+    const nodes = new SceneTree2D<SpriteEntry>({
       bind: (node) => this.#bind(node),
-      release: (sprite) => this.#release(sprite),
-      update: (sprite, transform, changed) => {
+      release: (entry) => this.#release(entry),
+      update: (entry, transform, changed) => {
         if (changed) {
-          sprite.visible = transform.worldVisible;
-          sprite.z = RENDER_LAYER_Z[transform.worldRenderLayer];
-          sprite._sceneZIndex = transform.worldZIndex;
-          sprite._sceneYSort = transform.worldYSort;
-          sprite._sceneTreeOrder = transform.treeOrder;
+          entry.worldVisible = transform.worldVisible;
+          entry.z = RENDER_LAYER_Z[transform.worldRenderLayer];
+          entry.zIndex = transform.worldZIndex;
+          entry.ySort = transform.worldYSort;
+          entry.treeOrder = transform.treeOrder;
+          applyOrdering(entry.primary, entry);
+          for (const clone of entry.clones) {
+            applyOrdering(clone, entry);
+          }
         }
-        this.#project(transform.worldX, transform.worldY, transform.sortWorldY, sprite);
+        this.#project(transform.worldX, transform.worldY, transform.sortWorldY, entry);
       },
     });
     return { root, nodes };
   }
 
-  #bind(node: Node2D): Sprite_MapNode | undefined {
+  #bind(node: Node2D): SpriteEntry | undefined {
     const bindView = this.#scene.resolveNodeView(node, channel);
     if (!bindView) {
       return undefined;
     }
-    const sprite = new Sprite_MapNode(node);
+    const primary = new Sprite_MapNode(node);
+    const entry: SpriteEntry = {
+      node,
+      primary,
+      bindView,
+      clones: [],
+      worldVisible: node.worldVisible,
+      z: RENDER_LAYER_Z[node.worldRenderLayer],
+      zIndex: node.worldZIndex,
+      ySort: node.worldYSort,
+      treeOrder: 0,
+    };
     try {
-      this.#project(node.worldX, node.worldY, node.worldYSort ? node.worldY : undefined, sprite);
-      sprite.visible = node.worldVisible;
-      this.#tilemap.addChild(sprite);
-      this.#sprites.set(node, sprite);
-      sprite.bindView(bindView, this.#promptLayer);
-      return sprite;
+      applyOrdering(primary, entry);
+      this.#tilemap.addChild(primary);
+      this.#sprites.set(node, primary);
+      primary.bindView(bindView, this.#promptLayer);
+      this.#project(node.worldX, node.worldY, node.worldYSort ? node.worldY : undefined, entry);
+      return entry;
     } catch (error) {
-      this.#release(sprite);
+      this.#release(entry);
       throw error;
     }
   }
 
-  #release(sprite: Sprite_MapNode): void {
-    this.#sprites.delete(sprite.node);
-    sprite.destroy();
+  #release(entry: SpriteEntry): void {
+    this.#sprites.delete(entry.node);
+    for (const clone of entry.clones) {
+      clone.destroy();
+    }
+    entry.clones.length = 0;
+    entry.primary.destroy();
   }
 
-  #project(x: number, y: number, sortWorldY: number | undefined, sprite: Sprite_MapNode): void {
-    sprite.x = this.#camera.projectX(x);
-    sprite.y = this.#camera.projectY(y);
-    sprite._sceneSortY = sortWorldY === undefined ? 0 : this.#camera.projectY(sortWorldY);
+  #ensureClone(entry: SpriteEntry, index: number): Sprite_MapNode {
+    const existing = entry.clones[index];
+    if (existing) {
+      return existing;
+    }
+    const clone = new Sprite_MapNode(entry.node);
+    applyOrdering(clone, entry);
+    this.#tilemap.addChild(clone);
+    clone.bindView(entry.bindView, this.#promptLayer);
+    entry.clones[index] = clone;
+    return clone;
+  }
+
+  #hideClones(entry: SpriteEntry, fromIndex = 0): void {
+    for (let i = fromIndex; i < entry.clones.length; i++) {
+      entry.clones[i].visible = false;
+    }
+  }
+
+  #project(x: number, y: number, sortWorldY: number | undefined, entry: SpriteEntry): void {
+    const { primary } = entry;
+    const camera = this.#camera;
+    if (!camera.loopHorizontal && !camera.loopVertical) {
+      primary.x = camera.projectX(x);
+      primary.y = camera.projectY(y);
+      primary._sceneSortY = sortWorldY === undefined ? 0 : camera.projectY(sortWorldY);
+      this.#hideClones(entry);
+      return;
+    }
+
+    if (!entry.worldVisible) {
+      primary.visible = false;
+      this.#hideClones(entry);
+      return;
+    }
+
+    const positions = this.#scratchPositions;
+    positions.length = 0;
+    const bounds = resolveSpriteWorldBounds(x, y, primary, camera);
+    camera.forEachProjectedBounds(x, y, bounds, (sx, sy) => {
+      positions.push({ x: sx, y: sy });
+    });
+
+    if (positions.length === 0) {
+      primary.x = camera.projectX(x);
+      primary.y = camera.projectY(y);
+      primary._sceneSortY = sortWorldY === undefined ? 0 : camera.projectY(sortWorldY);
+      this.#hideClones(entry);
+      return;
+    }
+
+    const sortOffsetY = sortWorldY === undefined ? 0 : Math.floor(sortWorldY) - Math.floor(y);
+    primary.visible = true;
+    primary.x = positions[0].x;
+    primary.y = positions[0].y;
+    primary._sceneSortY = sortWorldY === undefined ? 0 : positions[0].y + sortOffsetY;
+
+    for (let i = 1; i < positions.length; i++) {
+      const clone = this.#ensureClone(entry, i - 1);
+      applyOrdering(clone, entry);
+      clone.x = positions[i].x;
+      clone.y = positions[i].y;
+      clone._sceneSortY = sortWorldY === undefined ? 0 : positions[i].y + sortOffsetY;
+    }
+    this.#hideClones(entry, positions.length - 1);
   }
 
   unmount(): void {

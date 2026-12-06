@@ -949,3 +949,58 @@ it('preloads deduplicated texture resources during map activation and mounts syn
   expect(mapScene._spriteset._tilemap.children).toHaveLength(2);
   mapScene.destroy();
 });
+
+it('renders wrapped sprite copies across looping map seams and hides clones when away from edges', () => {
+  const { Oak, scene, MapScene, camera, getGameMap, restoreRoot } = setup();
+  const map = getGameMap();
+  vi.spyOn(map, 'width').mockReturnValue(17);
+  vi.spyOn(map, 'height').mockReturnValue(13);
+  vi.spyOn(map, 'tileWidth').mockReturnValue(48);
+  vi.spyOn(map, 'tileHeight').mockReturnValue(48);
+  vi.spyOn(map, 'isLoopHorizontal').mockReturnValue(true);
+  vi.spyOn(map, 'isLoopVertical').mockReturnValue(true);
+
+  const localBounds = new Bounds(-24, -48, 24, 0);
+  const cleanup = vi.fn();
+  scene.extendNode('Oak', {
+    views: {
+      'openmz-scene-map/2d'(_node, { sprite }) {
+        vi.spyOn(sprite, 'getLocalBounds').mockReturnValue(localBounds);
+        return cleanup;
+      },
+    },
+  });
+
+  const root = restoreRoot('Node2D', 'loopMap');
+  const sign = root.addChild(new Oak('sign'));
+  sign.x = 216;
+  sign.y = 168;
+
+  // Position camera so y=168 straddles the top/bottom seam (top copy at y=12, bottom copy at y=636).
+  camera.x = 0;
+  camera.y = 156 / 48;
+
+  const mapScene = new MapScene();
+  mapScene.createSpriteset();
+
+  const visibleChildren = () => mapScene._spriteset._tilemap.children.filter((child) => child.visible);
+  expect(visibleChildren().map((child) => [child.x, child.y])).toEqual([
+    [216, 12],
+    [216, 636],
+  ]);
+
+  // Scroll away from the seam so only one copy is visible -> wrap clone hides cleanly.
+  camera.y = 0;
+  mapScene.update();
+  expect(visibleChildren().map((child) => [child.x, child.y])).toEqual([[216, 168]]);
+
+  // Scroll to corner seam (both X and Y straddle) -> 4 visible copies (primary + 3 clones).
+  camera.x = 210 / 48;
+  camera.y = 156 / 48;
+  mapScene.update();
+  expect(visibleChildren()).toHaveLength(4);
+
+  // Destroying spriteset cleans up primary and all clones.
+  mapScene.destroy();
+  expect(cleanup).toHaveBeenCalledTimes(4);
+});
