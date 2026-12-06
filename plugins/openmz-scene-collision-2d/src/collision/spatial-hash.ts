@@ -7,16 +7,24 @@ interface CellRange {
   readonly maxCy: number;
 }
 
+// Pack signed 26-bit cell coordinates into an exact IEEE-754 safe integer key (supports ±33.5M cells per axis).
+const CELL_OFFSET = 33_554_432;
+const CELL_STRIDE = 67_108_864;
+
+function cellKey(cx: number, cy: number): number {
+  return (cy + CELL_OFFSET) * CELL_STRIDE + (cx + CELL_OFFSET);
+}
+
 export class SpatialHash<T> {
-  readonly #cellSize: number;
-  readonly #cells = new Map<string, Set<T>>();
+  readonly #invCellSize: number;
+  readonly #cells = new Map<number, Set<T>>();
   readonly #entries = new Map<T, CellRange>();
 
   constructor(cellSize = 96) {
     if (!Number.isFinite(cellSize) || cellSize <= 0) {
       throw new RangeError(`SpatialHash cellSize must be a positive finite number, received ${String(cellSize)}.`);
     }
-    this.#cellSize = cellSize;
+    this.#invCellSize = 1 / cellSize;
   }
 
   get size(): number {
@@ -69,10 +77,15 @@ export class SpatialHash<T> {
       return [];
     }
     const { minCx, maxCx, minCy, maxCy } = this.#rangeFor(bounds);
+    if (minCx === maxCx && minCy === maxCy) {
+      const bucket = this.#cells.get(cellKey(minCx, minCy));
+      return bucket ? [...bucket] : [];
+    }
     const results = new Set<T>();
     for (let cy = minCy; cy <= maxCy; cy++) {
+      const rowBase = (cy + CELL_OFFSET) * CELL_STRIDE;
       for (let cx = minCx; cx <= maxCx; cx++) {
-        const bucket = this.#cells.get(`${cx},${cy}`);
+        const bucket = this.#cells.get(rowBase + (cx + CELL_OFFSET));
         if (bucket) {
           for (const item of bucket) {
             results.add(item);
@@ -83,13 +96,44 @@ export class SpatialHash<T> {
     return [...results];
   }
 
+  forEachInBounds(bounds: AABB, visitor: (item: T) => void): void {
+    if (this.#entries.size === 0) {
+      return;
+    }
+    const { minCx, maxCx, minCy, maxCy } = this.#rangeFor(bounds);
+    if (minCx === maxCx && minCy === maxCy) {
+      const bucket = this.#cells.get(cellKey(minCx, minCy));
+      if (bucket) {
+        for (const item of bucket) {
+          visitor(item);
+        }
+      }
+      return;
+    }
+    const seen = new Set<T>();
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      const rowBase = (cy + CELL_OFFSET) * CELL_STRIDE;
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const bucket = this.#cells.get(rowBase + (cx + CELL_OFFSET));
+        if (bucket) {
+          for (const item of bucket) {
+            if (!seen.has(item)) {
+              seen.add(item);
+              visitor(item);
+            }
+          }
+        }
+      }
+    }
+  }
+
   clear(): void {
     this.#cells.clear();
     this.#entries.clear();
   }
 
   #rangeFor(bounds: AABB): CellRange {
-    const inv = 1 / this.#cellSize;
+    const inv = this.#invCellSize;
     return {
       minCx: Math.floor(bounds.minX * inv),
       maxCx: Math.floor(bounds.maxX * inv),
@@ -100,8 +144,9 @@ export class SpatialHash<T> {
 
   #addToCells(item: T, range: CellRange): void {
     for (let cy = range.minCy; cy <= range.maxCy; cy++) {
+      const rowBase = (cy + CELL_OFFSET) * CELL_STRIDE;
       for (let cx = range.minCx; cx <= range.maxCx; cx++) {
-        const key = `${cx},${cy}`;
+        const key = rowBase + (cx + CELL_OFFSET);
         let bucket = this.#cells.get(key);
         if (!bucket) {
           bucket = new Set();
@@ -114,8 +159,9 @@ export class SpatialHash<T> {
 
   #removeFromCells(item: T, range: CellRange): void {
     for (let cy = range.minCy; cy <= range.maxCy; cy++) {
+      const rowBase = (cy + CELL_OFFSET) * CELL_STRIDE;
       for (let cx = range.minCx; cx <= range.maxCx; cx++) {
-        const key = `${cx},${cy}`;
+        const key = rowBase + (cx + CELL_OFFSET);
         const bucket = this.#cells.get(key);
         if (!bucket) {
           continue;

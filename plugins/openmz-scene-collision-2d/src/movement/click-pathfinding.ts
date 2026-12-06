@@ -1,10 +1,9 @@
 import { getCharacterCollisionShape } from './character-hitbox.ts';
 import type { CharacterHitboxConfig, Vec2 } from './character-hitbox.ts';
-import type { MapCollisionWorld, MoveOptions } from '../collision/world.ts';
+import type { MapCollisionWorld, MoveOptions, SweepOptions } from '../collision/world.ts';
 
 const SUBDIVISIONS = 4;
 const MAX_SEARCH_NODES = 512;
-const MOVE_EPSILON = 1e-5;
 
 const NEIGHBORS: ReadonlyArray<Vec2> = [
   { x: 0, y: -1 },
@@ -37,8 +36,51 @@ interface PathNode {
   readonly point: Vec2;
   readonly distance: number;
   readonly cost: number;
+  readonly score: number;
   readonly parent?: PathNode;
   readonly direction?: Vec2;
+}
+
+function pushHeap(heap: Array<PathNode>, node: PathNode): void {
+  let index = heap.length;
+  heap.push(node);
+  while (index > 0) {
+    const parentIndex = (index - 1) >> 1;
+    const parent = heap[parentIndex];
+    if (parent.score <= node.score) {
+      break;
+    }
+    heap[index] = parent;
+    index = parentIndex;
+  }
+  heap[index] = node;
+}
+
+function popHeap(heap: Array<PathNode>): PathNode {
+  const top = heap[0];
+  const last = heap.pop();
+  if (last && heap.length > 0) {
+    let index = 0;
+    const length = heap.length;
+    while (true) {
+      const left = index * 2 + 1;
+      const right = left + 1;
+      let smallest = index;
+      if (left < length && heap[left].score < heap[smallest].score) {
+        smallest = left;
+      }
+      if (right < length && heap[right].score < heap[smallest].score) {
+        smallest = right;
+      }
+      if (smallest === index) {
+        break;
+      }
+      heap[index] = heap[smallest];
+      index = smallest;
+    }
+    heap[index] = last;
+  }
+  return top;
 }
 
 function routeTo(node: PathNode, map: ClickPathMap): Array<Vec2> {
@@ -63,14 +105,23 @@ export function findClickPath(start: Vec2, goal: Vec2, context: ClickPathContext
   const { map, world, hitbox, moveOptions } = context;
   const tw = map.tileWidth();
   const th = map.tileHeight();
-  const probeOptions = { ...moveOptions, mask: hitbox.mask, cornerNudge: 0 };
+
+  // Sync the spatial index once up front instead of on every A* neighbor probe.
+  world.sync();
+  const probeOptions: SweepOptions = {
+    mask: hitbox.mask,
+    includeTiles: moveOptions.includeTiles,
+    exclude: moveOptions.exclude,
+    extraObstacles: moveOptions.extraObstacles,
+    maxStep: moveOptions.maxStep,
+    skipSync: true,
+  };
 
   function canCross(from: Vec2, to: Vec2): boolean {
     const dx = map.deltaX(to.x, from.x) * tw;
     const dy = map.deltaY(to.y, from.y) * th;
     const shape = getCharacterCollisionShape(from.x, from.y, tw, th, hitbox);
-    const result = world.moveAndSlide(shape, dx, dy, probeOptions);
-    return !result.collided && Math.hypot(result.x - dx, result.y - dy) <= MOVE_EPSILON;
+    return world.canSweep(shape, dx, dy, probeOptions);
   }
 
   if (canCross(start, goal)) {
@@ -78,19 +129,14 @@ export function findClickPath(start: Vec2, goal: Vec2, context: ClickPathContext
   }
 
   const distanceToGoal = (point: Vec2) => Math.hypot(map.deltaX(goal.x, point.x), map.deltaY(goal.y, point.y));
-  const root: PathNode = { col: 0, row: 0, point: start, distance: distanceToGoal(start), cost: 0 };
-  const open = [root];
-  const costs = new Map([['0,0', 0]]);
+  const startDist = distanceToGoal(start);
+  const root: PathNode = { col: 0, row: 0, point: start, distance: startDist, cost: 0, score: startDist };
+  const open: Array<PathNode> = [root];
+  const costs = new Map<string, number>([['0,0', 0]]);
   let closest = root;
 
   for (let expanded = 0; open.length > 0 && expanded < MAX_SEARCH_NODES; expanded++) {
-    let index = 0;
-    for (let i = 1; i < open.length; i++) {
-      if (open[i].cost + open[i].distance < open[index].cost + open[index].distance) {
-        index = i;
-      }
-    }
-    const [current] = open.splice(index, 1);
+    const current = popHeap(open);
     if (current.cost > (costs.get(`${current.col},${current.row}`) ?? Infinity)) {
       continue;
     }
@@ -114,8 +160,9 @@ export function findClickPath(start: Vec2, goal: Vec2, context: ClickPathContext
       if (!canCross(current.point, point)) {
         continue;
       }
+      const distance = distanceToGoal(point);
       costs.set(key, cost);
-      open.push({ col, row, point, distance: distanceToGoal(point), cost, parent: current, direction });
+      pushHeap(open, { col, row, point, distance, cost, score: cost + distance, parent: current, direction });
     }
   }
 

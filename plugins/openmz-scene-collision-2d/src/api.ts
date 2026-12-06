@@ -22,7 +22,13 @@ export {
 } from './collision/triggers.ts';
 export type { TriggerBody, TriggerEventCandidate, TriggerUpdateResult } from './collision/triggers.ts';
 export { MapCollisionWorld } from './collision/world.ts';
-export type { CollisionQueryOptions, MapCollisionWorldOptions, MoveOptions, MoveResult } from './collision/world.ts';
+export type {
+  CollisionQueryOptions,
+  MapCollisionWorldOptions,
+  MoveOptions,
+  MoveResult,
+  SweepOptions,
+} from './collision/world.ts';
 
 export {
   characterFootPosition,

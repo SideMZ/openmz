@@ -146,12 +146,10 @@ export function installEventCollisionAndTriggers(
     const dy = ($gameMap.yWithDirection(y, d) - y) * th;
     const hitbox = this.pixelHitbox();
     const startShape = getCharacterCollisionShape(x, y, tw, th, hitbox);
-    const result = $gameMapCollision.moveAndSlide(startShape, dx, dy, {
+    return $gameMapCollision.canSweep(startShape, dx, dy, {
       includeTiles: false,
       mask: hitbox.mask,
-      cornerNudge: 0,
     });
-    return !result.collided;
   };
 
   Game_CharacterBase.prototype.moveTowardPixel = function (targetX, targetY, moveOptions) {

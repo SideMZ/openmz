@@ -48,6 +48,22 @@ describe('SpatialHash', () => {
     hash.remove('wide');
     expect(hash.size).toBe(1);
   });
+
+  it('handles negative coordinates and deduplicates in forEachInBounds', () => {
+    const hash = new SpatialHash<string>(32);
+    hash.insert('neg', { minX: -50, minY: -50, maxX: -10, maxY: -10 });
+    hash.insert('origin', { minX: -4, minY: -4, maxX: 4, maxY: 4 });
+
+    const visited: Array<string> = [];
+    hash.forEachInBounds({ minX: -60, minY: -60, maxX: 10, maxY: 10 }, (item) => visited.push(item));
+    expect(new Set(visited)).toEqual(new Set(['neg', 'origin']));
+    expect(visited).toHaveLength(2);
+
+    // Single-cell fast path.
+    const single: Array<string> = [];
+    hash.forEachInBounds({ minX: -45, minY: -45, maxX: -40, maxY: -40 }, (item) => single.push(item));
+    expect(single).toEqual(['neg']);
+  });
 });
 
 describe('MapCollisionWorld', () => {
@@ -376,6 +392,26 @@ describe('MapCollisionWorld', () => {
     const player = createRectShape(80, 45, 100, 67);
     const result = world.moveAndSlide(player, 2, 0, { cornerNudge: 6 });
     expect(world.testOverlap(result.shape)).toBe(false);
+    world.dispose();
+  });
+
+  it('detects thin walls and open paths via lightweight canSweep', () => {
+    const root = new Node2D('root');
+    const thinWall = new Collider2D('thin');
+    thinWall.x = 60;
+    thinWall.y = 0;
+    thinWall.width = 4;
+    thinWall.height = 100;
+    thinWall.anchorX = 0;
+    thinWall.anchorY = 0;
+    root.addChild(thinWall);
+
+    const world = new MapCollisionWorld();
+    world.setRoot(root);
+
+    const actor = createRectShape(20, 40, 30, 50);
+    expect(world.canSweep(actor, 25, 0, { maxStep: 4 })).toBe(true);
+    expect(world.canSweep(actor, 80, 0, { maxStep: 4 })).toBe(false);
     world.dispose();
   });
 });

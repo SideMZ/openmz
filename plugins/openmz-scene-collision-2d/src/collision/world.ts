@@ -1,7 +1,7 @@
 import { SceneTree2D } from '@openmz/plugin-scene-core';
 import type { Node } from '@openmz/plugin-scene-core';
 import { Collider2D } from './collider-2d.ts';
-import { aabbIntersects, computeOverlap, expandAabb, shapeBounds, translateShape } from './shapes.ts';
+import { aabbIntersects, computeOverlap, expandAabb, shapeBounds, translateShape, unionAabb } from './shapes.ts';
 import type { AABB, CollisionShape } from './shapes.ts';
 import { SpatialHash } from './spatial-hash.ts';
 import { collectTileObstacles } from './tile-collider.ts';
@@ -55,6 +55,11 @@ export interface MoveOptions extends CollisionQueryOptions {
   readonly cornerNudge?: number;
   readonly maxStep?: number;
   readonly solverIterations?: number;
+}
+
+export interface SweepOptions extends CollisionQueryOptions {
+  readonly maxStep?: number;
+  readonly skipSync?: boolean;
 }
 
 export interface MoveResult {
@@ -190,25 +195,25 @@ export class MapCollisionWorld {
     for (const { ox, oy } of offsets) {
       const queryBounds = translateAabb(bounds, -ox, -oy);
       const queryShape = translateShape(shape, -ox, -oy);
-      for (const entry of this.#spatialHash.query(queryBounds)) {
+      this.#spatialHash.forEachInBounds(queryBounds, (entry) => {
         const { node } = entry;
         if (exclude?.has(node) || seen?.has(node)) {
-          continue;
+          return;
         }
         if (!includeTriggers && node.isTrigger) {
-          continue;
+          return;
         }
         if (!node.matches(mask, layer)) {
-          continue;
+          return;
         }
         if (!aabbIntersects(queryBounds, entry.bounds)) {
-          continue;
+          return;
         }
         if (computeOverlap(queryShape, entry.shape)) {
           seen?.add(node);
           hits.push(node);
         }
-      }
+      });
     }
     return hits;
   }
@@ -229,19 +234,19 @@ export class MapCollisionWorld {
     for (const { ox, oy } of offsets) {
       const queryBounds = translateAabb(bounds, -ox, -oy);
       const queryShape = translateShape(shape, -ox, -oy);
-      for (const entry of this.#spatialHash.query(queryBounds)) {
+      this.#spatialHash.forEachInBounds(queryBounds, (entry) => {
         const { node } = entry;
         if (!node.isTrigger || exclude?.has(node) || seen?.has(node) || !node.matches(mask, layer)) {
-          continue;
+          return;
         }
         if (!aabbIntersects(queryBounds, entry.bounds)) {
-          continue;
+          return;
         }
         if (computeOverlap(queryShape, entry.shape)) {
           seen?.add(node);
           hits.push(node);
         }
-      }
+      });
     }
     return hits;
   }
@@ -267,12 +272,40 @@ export class MapCollisionWorld {
     this.sync();
     const bounds = shapeBounds(shape);
     const obstacles = this.#collectSolidObstacles(bounds, options);
-    for (const obstacle of obstacles) {
-      if (aabbIntersects(bounds, obstacle.bounds) && computeOverlap(shape, obstacle.shape)) {
-        return true;
+    return this.#overlapsAny(shape, obstacles);
+  }
+
+  /**
+   * Lightweight swept collision probe without trigger queries or slide resolution.
+   * Returns `true` when `shape` can move by `(dx, dy)` without hitting any solid obstacle.
+   */
+  canSweep(shape: CollisionShape, dx: number, dy: number, options: SweepOptions = {}): boolean {
+    if (!options.skipSync) {
+      this.sync();
+    }
+    const startBounds = shapeBounds(shape);
+    const endShape = translateShape(shape, dx, dy);
+    const sweptBounds = unionAabb(startBounds, shapeBounds(endShape));
+    const obstacles = this.#collectSolidObstacles(sweptBounds, options);
+    if (obstacles.length === 0) {
+      return true;
+    }
+
+    const distance = Math.hypot(dx, dy);
+    if (distance <= EPSILON) {
+      return !this.#overlapsAny(shape, obstacles);
+    }
+
+    const maxStep = Math.max(1, options.maxStep ?? DEFAULT_MAX_STEP);
+    const steps = distance > maxStep ? Math.ceil(distance / maxStep) : 1;
+    for (let step = 1; step <= steps; step++) {
+      const t = step / steps;
+      const candidate = step === steps ? endShape : translateShape(shape, dx * t, dy * t);
+      if (this.#overlapsAny(candidate, obstacles)) {
+        return false;
       }
     }
-    return false;
+    return true;
   }
 
   moveAndSlide(shape: CollisionShape, dx: number, dy: number, options: MoveOptions = {}): MoveResult {
@@ -290,68 +323,80 @@ export class MapCollisionWorld {
     let totalX = 0;
     let totalY = 0;
 
-    const distance = Math.hypot(dx, dy);
-    const steps = distance > maxStep ? Math.ceil(distance / maxStep) : 1;
-    const stepX = dx / steps;
-    const stepY = dy / steps;
+    // Pre-collect all candidate solid obstacles across the full swept motion envelope once.
+    const startBounds = shapeBounds(shape);
+    const endBounds = shapeBounds(translateShape(shape, dx, dy));
+    const sweepMargin = Math.max(cornerNudge, maxStep) + 2;
+    const obstacles = this.#collectSolidObstacles(expandAabb(unionAabb(startBounds, endBounds), sweepMargin), options);
 
-    for (let step = 0; step < steps; step++) {
-      if (Math.abs(stepX) > EPSILON) {
-        const attempted = translateShape(current, stepX, 0);
-        const res = this.#resolvePosition(attempted, options, solverIterations, hitColliderSet);
-        if (res.hitTile) {
-          hitTile = true;
-        }
-        const movedX = stepX + res.pushX;
-        const blockedX = res.collided && Math.abs(movedX) < Math.abs(stepX) - EPSILON;
-        if (blockedX && cornerNudge > 0 && Math.abs(dy) <= EPSILON) {
-          const nudged = this.#tryCornerNudge(current, stepX, 0, cornerNudge, options);
-          if (nudged) {
-            current = translateShape(current, nudged.dx, nudged.dy);
-            totalX += nudged.dx;
-            totalY += nudged.dy;
+    if (obstacles.length === 0) {
+      current = translateShape(shape, dx, dy);
+      totalX = dx;
+      totalY = dy;
+    } else {
+      const distance = Math.hypot(dx, dy);
+      const steps = distance > maxStep ? Math.ceil(distance / maxStep) : 1;
+      const stepX = dx / steps;
+      const stepY = dy / steps;
+
+      for (let step = 0; step < steps; step++) {
+        if (Math.abs(stepX) > EPSILON) {
+          const attempted = translateShape(current, stepX, 0);
+          const res = this.#resolvePosition(attempted, obstacles, solverIterations, hitColliderSet);
+          if (res.hitTile) {
+            hitTile = true;
+          }
+          const movedX = stepX + res.pushX;
+          const blockedX = res.collided && Math.abs(movedX) < Math.abs(stepX) - EPSILON;
+          if (blockedX && cornerNudge > 0 && Math.abs(dy) <= EPSILON) {
+            const nudged = this.#tryCornerNudge(current, stepX, 0, cornerNudge, obstacles);
+            if (nudged) {
+              current = translateShape(current, nudged.dx, nudged.dy);
+              totalX += nudged.dx;
+              totalY += nudged.dy;
+            } else {
+              current = res.shape;
+              totalX += movedX;
+              totalY += res.pushY;
+              hitX = true;
+            }
           } else {
             current = res.shape;
             totalX += movedX;
             totalY += res.pushY;
-            hitX = true;
-          }
-        } else {
-          current = res.shape;
-          totalX += movedX;
-          totalY += res.pushY;
-          if (blockedX) {
-            hitX = true;
+            if (blockedX) {
+              hitX = true;
+            }
           }
         }
-      }
 
-      if (Math.abs(stepY) > EPSILON) {
-        const attempted = translateShape(current, 0, stepY);
-        const res = this.#resolvePosition(attempted, options, solverIterations, hitColliderSet);
-        if (res.hitTile) {
-          hitTile = true;
-        }
-        const movedY = stepY + res.pushY;
-        const blockedY = res.collided && Math.abs(movedY) < Math.abs(stepY) - EPSILON;
-        if (blockedY && cornerNudge > 0 && Math.abs(dx) <= EPSILON) {
-          const nudged = this.#tryCornerNudge(current, 0, stepY, cornerNudge, options);
-          if (nudged) {
-            current = translateShape(current, nudged.dx, nudged.dy);
-            totalX += nudged.dx;
-            totalY += nudged.dy;
+        if (Math.abs(stepY) > EPSILON) {
+          const attempted = translateShape(current, 0, stepY);
+          const res = this.#resolvePosition(attempted, obstacles, solverIterations, hitColliderSet);
+          if (res.hitTile) {
+            hitTile = true;
+          }
+          const movedY = stepY + res.pushY;
+          const blockedY = res.collided && Math.abs(movedY) < Math.abs(stepY) - EPSILON;
+          if (blockedY && cornerNudge > 0 && Math.abs(dx) <= EPSILON) {
+            const nudged = this.#tryCornerNudge(current, 0, stepY, cornerNudge, obstacles);
+            if (nudged) {
+              current = translateShape(current, nudged.dx, nudged.dy);
+              totalX += nudged.dx;
+              totalY += nudged.dy;
+            } else {
+              current = res.shape;
+              totalX += res.pushX;
+              totalY += movedY;
+              hitY = true;
+            }
           } else {
             current = res.shape;
             totalX += res.pushX;
             totalY += movedY;
-            hitY = true;
-          }
-        } else {
-          current = res.shape;
-          totalX += res.pushX;
-          totalY += movedY;
-          if (blockedY) {
-            hitY = true;
+            if (blockedY) {
+              hitY = true;
+            }
           }
         }
       }
@@ -377,9 +422,19 @@ export class MapCollisionWorld {
     this.#tileMap = undefined;
   }
 
+  #overlapsAny(shape: CollisionShape, obstacles: ReadonlyArray<ResolvedObstacle>): boolean {
+    const bounds = shapeBounds(shape);
+    for (const obstacle of obstacles) {
+      if (aabbIntersects(bounds, obstacle.bounds) && computeOverlap(shape, obstacle.shape)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   #resolvePosition(
     initial: CollisionShape,
-    options: CollisionQueryOptions,
+    obstacles: ReadonlyArray<ResolvedObstacle>,
     iterations: number,
     hitColliders: Set<Collider2D>,
   ) {
@@ -391,7 +446,6 @@ export class MapCollisionWorld {
 
     for (let iter = 0; iter < iterations; iter++) {
       const bounds = shapeBounds(current);
-      const obstacles = this.#collectSolidObstacles(bounds, options);
       let deepest: { x: number; y: number; depth: number } | undefined;
 
       for (const obstacle of obstacles) {
@@ -430,7 +484,7 @@ export class MapCollisionWorld {
     stepX: number,
     stepY: number,
     maxNudge: number,
-    options: CollisionQueryOptions,
+    obstacles: ReadonlyArray<ResolvedObstacle>,
   ): { dx: number; dy: number } | undefined {
     const moveAlongX = Math.abs(stepX) > EPSILON;
     const stepMag = moveAlongX ? Math.abs(stepX) : Math.abs(stepY);
@@ -439,15 +493,15 @@ export class MapCollisionWorld {
       const posTest = moveAlongX ? translateShape(current, stepX, offset) : translateShape(current, offset, stepY);
       const negTest = moveAlongX ? translateShape(current, stepX, -offset) : translateShape(current, -offset, stepY);
 
-      const posClear = !this.testOverlap(posTest, options);
-      const negClear = !this.testOverlap(negTest, options);
+      const posClear = !this.#overlapsAny(posTest, obstacles);
+      const negClear = !this.#overlapsAny(negTest, obstacles);
 
       if (posClear && !negClear) {
         if (offset <= stepMag) {
           return moveAlongX ? { dx: stepX, dy: offset } : { dx: offset, dy: stepY };
         }
         const sideTest = moveAlongX ? translateShape(current, 0, stepMag) : translateShape(current, stepMag, 0);
-        if (!this.testOverlap(sideTest, options)) {
+        if (!this.#overlapsAny(sideTest, obstacles)) {
           return moveAlongX ? { dx: 0, dy: stepMag } : { dx: stepMag, dy: 0 };
         }
         return undefined;
@@ -457,7 +511,7 @@ export class MapCollisionWorld {
           return moveAlongX ? { dx: stepX, dy: -offset } : { dx: -offset, dy: stepY };
         }
         const sideTest = moveAlongX ? translateShape(current, 0, -stepMag) : translateShape(current, -stepMag, 0);
-        if (!this.testOverlap(sideTest, options)) {
+        if (!this.#overlapsAny(sideTest, obstacles)) {
           return moveAlongX ? { dx: 0, dy: -stepMag } : { dx: -stepMag, dy: 0 };
         }
         return undefined;
@@ -499,10 +553,10 @@ export class MapCollisionWorld {
 
     for (const { ox, oy } of this.#loopOffsets()) {
       const queryBounds = translateAabb(searchBounds, -ox, -oy);
-      for (const entry of this.#spatialHash.query(queryBounds)) {
+      this.#spatialHash.forEachInBounds(queryBounds, (entry) => {
         const { node } = entry;
         if (node.isTrigger || exclude?.has(node) || !node.matches(mask, layer)) {
-          continue;
+          return;
         }
         obstacles.push({
           shape: translateShape(entry.shape, ox, oy),
@@ -510,7 +564,7 @@ export class MapCollisionWorld {
           collider: node,
           isTile: false,
         });
-      }
+      });
     }
 
     const tileMap = this.#tileMap ?? this.#tileMapProvider?.();
@@ -526,9 +580,13 @@ export class MapCollisionWorld {
 
     if (options.extraObstacles) {
       for (const extra of options.extraObstacles) {
+        const extraBounds = shapeBounds(extra);
+        if (!aabbIntersects(searchBounds, extraBounds)) {
+          continue;
+        }
         obstacles.push({
           shape: extra,
-          bounds: shapeBounds(extra),
+          bounds: extraBounds,
           isTile: false,
         });
       }
