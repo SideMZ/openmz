@@ -4,9 +4,11 @@ import { Window_NodeProperties } from './node-properties-window';
 export class Window_NodeInspector extends Window_Base {
   readonly tree: Window_NodeTree;
   readonly #properties: Window_NodeProperties;
+  readonly #defaultTreeHeight: number;
 
   constructor(rect: Rectangle, root: Node) {
     super(rect);
+    this.#defaultTreeHeight = rect.height;
     const bounds = new Rectangle(0, 0, rect.width, rect.height);
     this.tree = this.addChild(new Window_NodeTree(bounds, root));
     this.#properties = this.addChild(new Window_NodeProperties(bounds));
@@ -16,11 +18,28 @@ export class Window_NodeInspector extends Window_Base {
     this.#properties.hide();
   }
 
-  sync(selected: Node | undefined, reveal: boolean): void {
+  handlePropertiesClick(): boolean {
+    return this.#properties.handleClick();
+  }
+
+  sync(selected: Node | undefined, reveal: boolean, maxHeight = Graphics.boxHeight): void {
+    const budget = Math.max(this.tree.fittingHeight(3), Math.floor(maxHeight));
     const properties = this.#properties;
+    const targetTreeHeight = selected
+      ? Math.min(this.#defaultTreeHeight, Math.max(this.tree.fittingHeight(3), Math.floor(budget * 0.42)))
+      : Math.min(this.#defaultTreeHeight, budget);
+    if (this.tree.height !== targetTreeHeight) {
+      this.tree.height = targetTreeHeight;
+      this.tree.createContents();
+      this.tree.refresh();
+    }
+    properties.y = this.tree.height - this.tree.padding;
     properties.visible = !!selected;
     if (selected) {
-      properties.refresh(selected);
+      properties.setMaxHeight(budget - properties.y);
+      properties.sync(selected);
+    } else {
+      properties.sync(undefined);
     }
     const height = properties.visible ? properties.y + properties.height : this.tree.height;
     if (this.height !== height) {
@@ -32,8 +51,9 @@ export class Window_NodeInspector extends Window_Base {
 
 class Window_NodeTree extends Window_Selectable {
   readonly root: Node;
+  // Accessed by overridden Window_Selectable methods that may run during super(rect) -> initialize(rect).
+  private _rows: Array<{ node: Node; indent: number }> = [];
   readonly #expanded = new WeakSet<Node>();
-  readonly #rows: Array<{ node: Node; indent: number }> = [];
   readonly #disconnect: Array<() => void> = [];
   #dirty = true;
   #selected?: Node;
@@ -60,14 +80,14 @@ class Window_NodeTree extends Window_Selectable {
     if (this.#dirty || selected !== this.#selected || reveal) {
       if (this.#dirty) {
         this.#disconnectAll();
-        this.#rows.length = 0;
+        this._rows.length = 0;
         this.#visit(this.root, 0);
         this.#dirty = false;
         this.scrollTo(0, this.scrollY());
         this.refresh();
       }
       this.#selected = selected;
-      this.select(this.#rows.findIndex(({ node }) => node === selected));
+      this.select(this._rows.findIndex(({ node }) => node === selected));
       if (reveal) {
         this.clearScrollStatus();
         this.ensureCursorVisible(false);
@@ -76,7 +96,7 @@ class Window_NodeTree extends Window_Selectable {
   }
 
   #visit(node: Node, depth: number): void {
-    this.#rows.push({ node, indent: Math.min(depth * 16, this.innerWidth / 2) });
+    this._rows.push({ node, indent: Math.min(depth * 16, this.innerWidth / 2) });
     this.#disconnect.push(node.childAdded.connect(this.#invalidate), node.childRemoved.connect(this.#invalidate));
     if (this.#expanded.has(node)) {
       for (const child of node.children) {
@@ -91,7 +111,7 @@ class Window_NodeTree extends Window_Selectable {
     }
     const { x, y } = this.toLocal({ x: TouchInput.x, y: TouchInput.y });
     const index = this.hitTest(x, y);
-    const row = this.#rows[index];
+    const row = this._rows[index];
     if (!row) {
       return;
     }
@@ -110,7 +130,7 @@ class Window_NodeTree extends Window_Selectable {
   }
 
   override maxItems(): number {
-    return this.#rows.length;
+    return this._rows?.length ?? 0;
   }
 
   override isScrollEnabled(): boolean {
@@ -118,7 +138,7 @@ class Window_NodeTree extends Window_Selectable {
   }
 
   override drawItem(index: number): void {
-    const { node, indent } = this.#rows[index];
+    const { node, indent } = this._rows[index];
     const rect = this.itemRect(index);
     const x = rect.x + indent;
     const arrowWidth = this.itemHeight();

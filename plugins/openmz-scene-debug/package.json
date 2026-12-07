@@ -4,6 +4,7 @@
   "description": "Playtest debug overlay for map passability, tile inspection, scene node trees, and 2D collision wireframes.",
   "private": true,
   "type": "module",
+  "exports": "./src/api.ts",
   "scripts": {
     "build": "openmz build",
     "test": "vitest run",

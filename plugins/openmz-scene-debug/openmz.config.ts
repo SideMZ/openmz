@@ -5,6 +5,9 @@ export default defineConfig({
     entry: './src/index.ts',
     outFile: './dist/OpenMzSceneDebug.js',
     transformPrototype: false,
-    bundleOptions: { transform: { target: 'es2020' } },
+    bundleOptions: {
+      transform: { target: 'es2020' },
+      name: 'OpenMz.SceneDebug',
+    },
   },
 });

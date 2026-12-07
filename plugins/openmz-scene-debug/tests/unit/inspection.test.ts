@@ -1,0 +1,151 @@
+import { PolygonShape2D, RectShape2D, SolidBody2D, TriggerArea2D } from '@openmz/plugin-scene-collision-2d';
+import {
+  defineScript,
+  defineSignal,
+  Game_SceneCore,
+  getEditorMeta,
+  Node,
+  Node2D,
+  Prop,
+} from '@openmz/plugin-scene-core';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { applyNodeFieldEdit, formatPropValue, inspectNode } from '../../src/inspection';
+import { resolveDebugLayerOrder, snapCameraPixel } from '../../src/runtime-globals';
+
+describe('node inspection and boolean live edit', () => {
+  const previousScene = globalThis.$gameScene;
+  const previousOpenMz = globalThis.OpenMz;
+
+  beforeEach(() => {
+    const scene = new Game_SceneCore();
+    scene.register(SolidBody2D);
+    scene.register(TriggerArea2D);
+    scene.register(RectShape2D);
+    scene.register(PolygonShape2D);
+    globalThis.$gameScene = scene;
+    globalThis.OpenMz = {
+      SceneCore: { getEditorMeta },
+    };
+  });
+
+  afterEach(() => {
+    globalThis.$gameScene = previousScene;
+    globalThis.OpenMz = previousOpenMz;
+  });
+
+  it('introspects exported properties grouped by x-editor metadata and toggles booleans', () => {
+    class CustomLamp extends Node.make({
+      type: 'CustomLamp',
+      extends: Node2D,
+      exports: {
+        lit: Prop.bool({ default: true, group: 'Lighting', order: 1 }),
+        locked: Prop.bool({ default: false, group: 'Lighting', order: 2, readOnly: true }),
+        secret: Prop.string({ default: 'hidden', group: 'Lighting', hidden: true }),
+        radius: Prop.number({ default: 64, group: 'Lighting', order: 3, unit: 'px' }),
+        angle: Prop.angle({ default: Math.PI / 2, group: 'Lighting', order: 4 }),
+        icon: Prop.resource({ default: '', group: 'Lighting', order: 5, kind: 'texture' }),
+      },
+      signals: {
+        switched: defineSignal<[on: boolean]>(),
+      },
+    }) {}
+    $gameScene.register(CustomLamp);
+
+    const lamp = new CustomLamp('lamp1');
+    lamp.x = 12;
+    lamp.y = 24;
+
+    const info = inspectNode(lamp);
+    expect(info.name).toBe('lamp1');
+    expect(info.summary.map((field) => field.label)).toEqual(['局部', '世界', '层级']);
+
+    const lighting = info.sections.find((section) => section.title === 'Lighting');
+    expect(lighting).toBeDefined();
+    expect(lighting?.fields.map((field) => field.label)).toEqual(['lit', 'locked', 'radius', 'angle', 'icon']);
+
+    const litField = lighting?.fields[0];
+    expect(litField?.value).toBe('开');
+    expect(litField?.edit).toEqual({ kind: 'boolean', target: 'node', key: 'lit', value: true });
+
+    const lockedField = lighting?.fields[1];
+    expect(lockedField?.edit).toBeUndefined();
+
+    expect(lighting?.fields[2]?.value).toBe('64 px');
+    expect(lighting?.fields[3]?.value).toBe('1.571 rad (90°)');
+    expect(lighting?.fields[4]?.value).toBe('(未设置)');
+
+    const changes: Array<string> = [];
+    lamp.propertyChanged.connect((prop) => changes.push(prop));
+    expect(litField?.edit && applyNodeFieldEdit(lamp, litField.edit)).toBe(true);
+    expect(lamp.lit).toBe(false);
+    expect(changes).toEqual(['lit']);
+
+    const transform = info.sections.find((section) => section.title === '变换');
+    const visibleField = transform?.fields.find((field) => field.label === 'visible');
+    expect(visibleField?.edit).toEqual({ kind: 'boolean', target: 'node', key: 'visible', value: true });
+    expect(visibleField?.edit && applyNodeFieldEdit(lamp, visibleField.edit)).toBe(true);
+    expect(lamp.visible).toBe(false);
+  });
+
+  it('formats collision bitmasks, shape points, scripts, and signal connections', () => {
+    const root = new Node2D('root');
+    const body = new SolidBody2D('wall');
+    body.layer = 5;
+    body.mask = 2_147_483_647;
+    const poly = new PolygonShape2D('poly');
+    body.addChild(poly);
+    root.addChild(body);
+
+    const script = defineScript({
+      props: {
+        speed: Prop.number({ default: 3, unit: 'px/s' }),
+      },
+      signals: {
+        ping: defineSignal(),
+      },
+    });
+    $gameScene.registerScript('test/mover', script);
+    body.attachScript('test/mover', script, { speed: 4.5 });
+    body.connectAction({ from: '.', signal: 'ping', to: '.', action: 'disable', oneShot: true });
+
+    const bodyInfo = inspectNode(body);
+    const collisionSection = bodyInfo.sections.find((section) => section.title === '碰撞');
+    expect(collisionSection?.fields).toEqual([
+      { label: 'layer', value: '5 (L0,L2)', edit: undefined },
+      { label: 'mask', value: 'ALL (全层)', edit: undefined },
+      {
+        label: 'disabled',
+        value: '关',
+        edit: { kind: 'boolean', target: 'node', key: 'disabled', value: false },
+      },
+    ]);
+
+    const scriptSection = bodyInfo.sections.find((section) => section.title === '脚本');
+    expect(scriptSection?.fields).toEqual([
+      { label: '脚本源', value: 'test/mover' },
+      { label: 'speed', value: '4.5 px/s' },
+    ]);
+
+    const connSection = bodyInfo.sections.find((section) => section.title === '信号连线 (1)');
+    expect(connSection?.fields).toEqual([{ label: '#1', value: '..ping → ..disable [单次]' }]);
+
+    const polyInfo = inspectNode(poly);
+    const shapeSection = polyInfo.sections.find((section) => section.title === '形状');
+    expect(shapeSection?.fields[0]?.value).toBe('[3 点] (-16,0) (16,0) …');
+  });
+
+  it('formats rect objects cleanly and reuses OpenMz.SceneMap2D runtime helpers when present', () => {
+    expect(formatPropValue('region', { x: 8, y: 16, width: 32, height: 48 })).toBe('(8, 16) 32×48');
+    expect(resolveDebugLayerOrder()).toBe(400);
+    expect(snapCameraPixel(48 + 1e-10)).toBe(48);
+
+    globalThis.OpenMz = {
+      SceneMap2D: {
+        MAP_LAYER_ORDER: { DEBUG: 450 },
+        snapCameraPixel: (origin: number) => Math.floor(origin) + 1000,
+      },
+    };
+    expect(resolveDebugLayerOrder()).toBe(450);
+    expect(snapCameraPixel(12.4)).toBe(1012);
+  });
+});

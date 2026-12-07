@@ -1,5 +1,7 @@
-import type { AABB, CollisionShape } from '@openmz/plugin-scene-collision-2d';
+import type { AABB, buildActionProbeShape, CollisionShape, shapeBounds } from '@openmz/plugin-scene-collision-2d';
+import type { Node } from '@openmz/plugin-scene-core';
 import type { ReadonlyMapCamera2D } from '@openmz/plugin-scene-map-2d';
+import { getSceneCollision2DRuntime } from '../runtime-globals';
 
 interface OverlayStyle {
   readonly stroke: number;
@@ -7,68 +9,17 @@ interface OverlayStyle {
   readonly width: number;
 }
 
+export interface CollisionOverlayHelpers {
+  readonly shapeBounds: typeof shapeBounds;
+  readonly buildActionProbeShape: typeof buildActionProbeShape;
+}
+
 const SOLID_STYLE: OverlayStyle = { stroke: 0xff_5c_5c, fill: 'rgba(255, 92, 92, 0.16)', width: 1.5 };
 const TRIGGER_STYLE: OverlayStyle = { stroke: 0xff_c8_45, fill: 'rgba(255, 200, 69, 0.16)', width: 1.5 };
+const SELECTED_COLLIDER_STYLE: OverlayStyle = { stroke: 0xff_f0_66, fill: 'rgba(255, 240, 102, 0.28)', width: 2.5 };
 const EVENT_STYLE: OverlayStyle = { stroke: 0x6b_e6_75, fill: 'rgba(107, 230, 117, 0.14)', width: 1.5 };
 const PLAYER_STYLE: OverlayStyle = { stroke: 0x56_e5_ff, fill: 'rgba(86, 229, 255, 0.2)', width: 2 };
 const ACTION_PROBE_STYLE: OverlayStyle = { stroke: 0xa6_ff_78, fill: 'rgba(166, 255, 120, 0.08)', width: 1 };
-
-function boundsOf(shape: CollisionShape): AABB {
-  if (shape.kind === 'rect') {
-    return { minX: shape.minX, minY: shape.minY, maxX: shape.maxX, maxY: shape.maxY };
-  }
-  if (shape.kind === 'circle') {
-    return {
-      minX: shape.cx - shape.radius,
-      minY: shape.cy - shape.radius,
-      maxX: shape.cx + shape.radius,
-      maxY: shape.cy + shape.radius,
-    };
-  }
-  if (shape.kind === 'capsule') {
-    return {
-      minX: Math.min(shape.ax, shape.bx) - shape.radius,
-      minY: Math.min(shape.ay, shape.by) - shape.radius,
-      maxX: Math.max(shape.ax, shape.bx) + shape.radius,
-      maxY: Math.max(shape.ay, shape.by) + shape.radius,
-    };
-  }
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const v of shape.vertices) {
-    if (v.x < minX) {
-      minX = v.x;
-    }
-    if (v.y < minY) {
-      minY = v.y;
-    }
-    if (v.x > maxX) {
-      maxX = v.x;
-    }
-    if (v.y > maxY) {
-      maxY = v.y;
-    }
-  }
-  return { minX, minY, maxX, maxY };
-}
-
-function actionProbe(actorShape: CollisionShape, direction: RMMZ.Direction, reachPx: number): CollisionShape {
-  const { minX, minY, maxX, maxY } = boundsOf(actorShape);
-  const reach = Math.max(1, reachPx);
-
-  if (direction === 8) {
-    return { kind: 'rect', minX, minY: minY - reach, maxX, maxY: minY };
-  }
-  if (direction === 2) {
-    return { kind: 'rect', minX, minY: maxY, maxX, maxY: maxY + reach };
-  }
-  if (direction === 4) {
-    return { kind: 'rect', minX: minX - reach, minY, maxX: minX, maxY };
-  }
-  return { kind: 'rect', minX: maxX, minY, maxX: maxX + reach, maxY };
-}
 
 interface ShapeView {
   readonly graphics: PIXI.Graphics;
@@ -79,19 +30,36 @@ interface ShapeView {
 export class CollisionOverlay {
   readonly container = new PIXI.Container({ eventMode: 'none' });
   readonly #shapes: Array<ShapeView> = [];
+  readonly #helpers?: Partial<CollisionOverlayHelpers>;
   #shapeCount = 0;
 
-  update(camera?: ReadonlyMapCamera2D): void {
+  constructor(helpers?: Partial<CollisionOverlayHelpers>) {
+    this.#helpers = helpers;
+  }
+
+  /**
+   * Synchronize active collision wireframes for the current frame.
+   * Returns `true` when `selectedNode` matched one or more active collider shapes.
+   */
+  update(camera?: ReadonlyMapCamera2D, selectedNode?: Node): boolean {
     const world = globalThis.$gameMapCollision;
-    const active = Boolean(world && camera);
+    const runtime = getSceneCollision2DRuntime();
+    const resolveBounds = this.#helpers?.shapeBounds ?? runtime?.shapeBounds;
+    const resolveActionProbe = this.#helpers?.buildActionProbeShape ?? runtime?.buildActionProbeShape;
+    const active = Boolean(world && camera && resolveBounds);
     this.container.visible = active;
-    if (!world || !camera) {
-      return;
+    if (!world || !camera || !resolveBounds) {
+      return false;
     }
 
     this.#shapeCount = 0;
-    world.forEachActiveCollider((owner, shape) => {
-      this.#drawShape(shape, camera, owner.isTrigger ? TRIGGER_STYLE : SOLID_STYLE);
+    const selectedShapes: Array<CollisionShape> = [];
+    world.forEachActiveCollider((owner, shape, shapeNode) => {
+      if (selectedNode && (owner === selectedNode || shapeNode === selectedNode)) {
+        selectedShapes.push(shape);
+        return;
+      }
+      this.#drawShape(shape, camera, resolveBounds, owner.isTrigger ? TRIGGER_STYLE : SOLID_STYLE);
     });
 
     for (const event of $gameMap.events()) {
@@ -100,22 +68,39 @@ export class CollisionOverlay {
       }
       const shape = event.getCollisionShape?.();
       if (shape) {
-        this.#drawShape(shape, camera, EVENT_STYLE);
+        this.#drawShape(shape, camera, resolveBounds, EVENT_STYLE);
       }
     }
 
     const playerShape = $gamePlayer.getCollisionShape?.();
     if (playerShape) {
-      this.#drawShape(playerShape, camera, PLAYER_STYLE);
-      this.#drawShape(actionProbe(playerShape, $gamePlayer.direction(), world.actionReach), camera, ACTION_PROBE_STYLE);
+      this.#drawShape(playerShape, camera, resolveBounds, PLAYER_STYLE);
+      if (resolveActionProbe) {
+        this.#drawShape(
+          resolveActionProbe(playerShape, $gamePlayer.direction(), world.actionReach),
+          camera,
+          resolveBounds,
+          ACTION_PROBE_STYLE,
+        );
+      }
+    }
+
+    for (const shape of selectedShapes) {
+      this.#drawShape(shape, camera, resolveBounds, SELECTED_COLLIDER_STYLE);
     }
 
     while (this.#shapes.length > this.#shapeCount) {
       this.#shapes.pop()?.graphics.destroy();
     }
+    return selectedShapes.length > 0;
   }
 
-  #drawShape(shape: CollisionShape, camera: ReadonlyMapCamera2D, style: OverlayStyle): void {
+  #drawShape(
+    shape: CollisionShape,
+    camera: ReadonlyMapCamera2D,
+    resolveBounds: (target: CollisionShape) => AABB,
+    style: OverlayStyle,
+  ): void {
     if (shape.kind === 'circle') {
       const key = `c:${shape.radius}`;
       camera.forEachProjectedCircle(shape.cx, shape.cy, shape.radius, (sx, sy) => {
@@ -139,7 +124,7 @@ export class CollisionOverlay {
     }
 
     if (shape.kind === 'capsule') {
-      const bounds = boundsOf(shape);
+      const bounds = resolveBounds(shape);
       const ax = shape.ax - bounds.minX;
       const ay = shape.ay - bounds.minY;
       const bx = shape.bx - bounds.minX;
@@ -172,7 +157,7 @@ export class CollisionOverlay {
     }
 
     // Convex polygon
-    const bounds = boundsOf(shape);
+    const bounds = resolveBounds(shape);
     const localPts: Array<number> = [];
     for (const v of shape.vertices) {
       localPts.push(v.x - bounds.minX, v.y - bounds.minY);

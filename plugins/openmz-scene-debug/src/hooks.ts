@@ -2,7 +2,8 @@ import type { Node } from '@openmz/plugin-scene-core';
 // Load the optional map plugin's Spriteset_Map declarations at type-check time.
 import type {} from '@openmz/plugin-scene-map-2d';
 import { inspectCell, isSpatialNode } from './inspection';
-import { snapCameraPixel, Sprite_MapDebug } from './overlay/map-debug-sprite';
+import { Sprite_MapDebug } from './overlay/map-debug-sprite';
+import { resolveDebugLayerOrder, snapCameraPixel } from './runtime-globals';
 import { containsTouch, Window_DebugTabs, Window_MapDebug, windowMargin } from './ui/map-debug-window';
 import { Window_NodeInspector } from './ui/node-inspector-window';
 
@@ -62,11 +63,9 @@ export function installMapDebug(key: string): void {
   };
 }
 
-const DEBUG_LAYER_ORDER = 400;
-
 function createMapDebug(scene: Scene_Map, key: string): MapDebugState {
   const sprite = new Sprite_MapDebug();
-  const host = scene._spriteset.ensureMapLayer?.('debug', DEBUG_LAYER_ORDER) ?? scene._spriteset._baseSprite;
+  const host = scene._spriteset.ensureMapLayer?.('debug', resolveDebugLayerOrder()) ?? scene._spriteset._baseSprite;
   host.addChild(sprite);
   const width = Math.min(354, Graphics.boxWidth - windowMargin * 2);
   const tabHeight = Window_DebugTabs.prototype.fittingHeight(1);
@@ -115,13 +114,18 @@ function mapDebugCellAt(spriteset: Spriteset_Map, canvasX: number, canvasY: numb
   };
 }
 
+function panelTopY(tabs: Window_DebugTabs): number {
+  return tabs.visible ? tabs.y + tabs.height + windowMargin : windowMargin;
+}
+
 function updateMapDebug(scene: Scene_Map, debug: MapDebugState): void {
   const origin = scene._spriteset._tilemap.origin;
-  debug.sprite.updatePassage(origin, scene._spriteset.mapCamera);
+  const camera = scene._spriteset.mapCamera;
+  debug.sprite.updatePassage(origin, camera);
   updateMapDebugSelection(scene, debug);
   const { x, y } = debug.pinnedCell ?? debug.hoveredCell ?? $gamePlayer;
   const valid = $gameMap.isValid(x, y);
-  debug.sprite.updateCursor(origin, x, y, valid);
+  debug.sprite.updateCursor(origin, x, y, valid, camera);
   if (debug.mapWindow.visible) {
     refreshMapDebugWindow(debug, x, y, valid);
   }
@@ -153,7 +157,7 @@ function updateMapDebugSelection(scene: Scene_Map, debug: MapDebugState): void {
   mapWindow.visible = !showNodes;
   if (nodeWindow) {
     nodeWindow.visible = showNodes;
-    if (showNodes && clickedTab < 0) {
+    if (showNodes && clickedTab < 0 && !nodeWindow.handlePropertiesClick()) {
       debug.selectedNode = nodeWindow.tree.clickedNode() ?? debug.selectedNode;
     }
   }
@@ -180,10 +184,10 @@ function updateMapDebugSelection(scene: Scene_Map, debug: MapDebugState): void {
     debug.selectedNode = undefined;
   }
   const selected = debug.selectedNode;
-  debug.nodeWindow?.sync(selected, reveal);
-  debug.sprite.setOutlinedSprite(
-    selected && isSpatialNode(selected) ? spriteset.getSceneNodeSprite?.(selected) : undefined,
-  );
+  const maxPanelHeight = Math.max(72, Graphics.boxHeight - panelTopY(tabs) - windowMargin);
+  debug.nodeWindow?.sync(selected, reveal, maxPanelHeight);
+  const outlinedSprite = selected && isSpatialNode(selected) ? spriteset.getSceneNodeSprite?.(selected) : undefined;
+  debug.sprite.updateSceneOverlays(root, spriteset.mapCamera, selected, outlinedSprite);
 }
 
 function refreshMapDebugWindow(debug: MapDebugState, x: number, y: number, valid: boolean): void {
@@ -201,9 +205,14 @@ function refreshMapDebugWindow(debug: MapDebugState, x: number, y: number, valid
 }
 
 function updateMapDebugWindowPlacement({ tabs, mapWindow, nodeWindow }: MapDebugState): void {
-  const panel = nodeWindow?.visible ? nodeWindow : mapWindow;
-  panel.y = tabs.visible ? tabs.y + tabs.height + windowMargin : windowMargin;
-  panel.scale.set(Math.min(1, (Graphics.boxHeight - panel.y - windowMargin) / panel.height));
+  const y = panelTopY(tabs);
+  if (nodeWindow?.visible) {
+    nodeWindow.y = y;
+    nodeWindow.scale.set(1);
+  } else {
+    mapWindow.y = y;
+    mapWindow.scale.set(Math.min(1, (Graphics.boxHeight - mapWindow.y - windowMargin) / mapWindow.height));
+  }
 }
 
 function destroyMapDebug(scene: Scene_Map): void {
