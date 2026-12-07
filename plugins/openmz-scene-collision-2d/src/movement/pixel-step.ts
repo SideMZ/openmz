@@ -63,6 +63,7 @@ export function stepCharacterPixelMove(
   const th = context.map.tileHeight();
   const shape = getCharacterCollisionShape(character._realX, character._realY, tw, th, context.hitbox);
 
+  const includeTriggers = context.moveOptions?.includeTriggers ?? true;
   if (Math.abs(dxPx) <= PIXEL_MOVEMENT_EPSILON && Math.abs(dyPx) <= PIXEL_MOVEMENT_EPSILON) {
     character._pixelMoving = false;
     return {
@@ -74,7 +75,9 @@ export function stepCharacterPixelMove(
       collided: false,
       hitColliders: [],
       hitTile: false,
-      triggers: context.world.queryTriggers(shape, { mask: context.hitbox.mask }),
+      triggers: includeTriggers
+        ? context.world.queryTriggers(shape, { mask: context.hitbox.mask, layer: context.hitbox.layer })
+        : [],
     };
   }
 
@@ -94,11 +97,14 @@ export function stepCharacterPixelMove(
           collided: false,
           hitColliders: [],
           hitTile: false,
-          triggers: context.world.queryTriggers(movedShape, { mask: context.hitbox.mask }),
+          triggers: includeTriggers
+            ? context.world.queryTriggers(movedShape, { mask: context.hitbox.mask, layer: context.hitbox.layer })
+            : [],
         };
       })()
     : context.world.moveAndSlide(shape, dxPx, dyPx, {
         mask: context.hitbox.mask,
+        layer: context.hitbox.layer,
         ...context.moveOptions,
       });
 

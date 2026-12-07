@@ -444,3 +444,52 @@ it('respects custom followerSpacing and default eventHitbox options', () => {
     mask: 3,
   });
 });
+
+it('ignores player input during an active pixel move task, collides followers with events, and honors character layer', () => {
+  const { player, events, walk, world } = createParty(false, true);
+  player.setThrough(false);
+  player.setPixelPosition(120, 144);
+  player.startPixelMoveTo(168, 144);
+  walk(4, 1);
+  // Task moves player right (+x), ignoring left input (dir8=4).
+  expect(player._realX).toBeGreaterThan(2);
+  player.stopPixelMove();
+
+  // Follower collides with a normal-priority event blocking its path.
+  const followerEnv = createParty(false, true);
+  followerEnv.player.setThrough(false);
+  followerEnv.player.setPixelPosition(120, 144);
+  followerEnv.first.setPixelPosition(72, 144);
+  followerEnv.events.push({
+    _realX: 2,
+    _realY: 3,
+    _erased: false,
+    _pageIndex: 0,
+    isThrough: () => false,
+    isNormalPriority: () => true,
+    isTriggerIn: () => false,
+    pos: (x, y) => x === 2 && y === 3,
+    start: vi.fn(),
+  });
+  followerEnv.walk(6, 12);
+  expect(followerEnv.first._realX).toBeLessThan(2);
+
+  // SolidBody2D.mask filters movement when character hitbox specifies layer.
+  const root = new Node2D('root');
+  const body = new SolidBody2D('body');
+  body.mask = 0b01;
+  const rect = new RectShape2D('rect');
+  rect.width = 48;
+  rect.height = 48;
+  body.addChild(rect);
+  body.x = 168;
+  body.y = 144;
+  root.addChild(body);
+  root.activateTree();
+  world.setRoot(root);
+  events.splice(0, events.length);
+  player.setPixelHitbox({ ...player.pixelHitbox(), layer: 0b10 });
+  player.setPixelPosition(120, 144);
+  walk(6, 20);
+  expect(player._realX).toBeGreaterThan(3);
+});

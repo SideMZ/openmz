@@ -1249,3 +1249,47 @@ it.each(['resolve', 'reject'] as const)(
     expect(catchException).not.toHaveBeenCalled();
   },
 );
+
+it('routes synchronous save validation and onEnterTree errors through async rejections', async () => {
+  const { scene, dataManager, catchException, MapScene } = setup({
+    1: { scene: 'res://data/scenes/Map001.json' },
+  });
+
+  dataManager.createGameObjects();
+  const corruptedContents = { mapId: 1 };
+  Reflect.set(corruptedContents, 'openmzSceneMap2d', 'corrupted-save-payload');
+  expect(() => dataManager.extractSaveContents(corruptedContents)).not.toThrow();
+  await Promise.resolve();
+  expect(catchException).toHaveBeenCalledWith(expect.any(TypeError));
+
+  catchException.mockClear();
+  class BoomNode extends Node2D {
+    static override readonly type = 'BoomNode';
+
+    override onEnterTree(): void {
+      throw new Error('boom on enter');
+    }
+  }
+  scene.register(BoomNode);
+
+  dataManager.createGameObjects();
+  await expect(
+    $gameMapScenes.restoreSaveData(
+      {
+        1: {
+          type: 'BoomNode',
+          id: 'boom',
+          props: {},
+          children: [],
+        },
+      },
+      1,
+    ),
+  ).rejects.toThrow('boom on enter');
+
+  catchException.mockClear();
+  const map = new MapScene();
+  map.onMapLoaded();
+  await Promise.resolve();
+  expect(catchException).not.toHaveBeenCalled();
+});

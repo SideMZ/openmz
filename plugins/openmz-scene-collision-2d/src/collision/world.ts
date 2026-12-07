@@ -67,6 +67,7 @@ export interface MoveOptions extends CollisionQueryOptions {
   readonly cornerNudge?: number;
   readonly maxStep?: number;
   readonly solverIterations?: number;
+  readonly includeTriggers?: boolean;
 }
 
 export interface SweepOptions extends CollisionQueryOptions {
@@ -134,6 +135,9 @@ export class MapCollisionWorld {
   readonly #triggers = new TriggerTracker();
   readonly #tileCache = new TilePassabilityCache();
   readonly #ownerActiveCounts = new Map<CollisionObject2D, number>();
+  #cachedLoopMapW = 0;
+  #cachedLoopMapH = 0;
+  #cachedLoopOffsets: ReadonlyArray<{ readonly ox: number; readonly oy: number }> = ZERO_LOOP_OFFSETS;
   readonly #tree = new SceneTree2D<ShapeBinding>({
     properties: COLLISION_PROPS,
     bind(node) {
@@ -340,6 +344,10 @@ export class MapCollisionWorld {
     return this.#triggers.update(body, overlapping);
   }
 
+  syncBodyTriggers(body: TriggerBody, overlapping: ReadonlyArray<TriggerArea2D>): TriggerUpdateResult {
+    return this.#triggers.update(body, overlapping);
+  }
+
   activeTriggersFor(body: TriggerBody): ReadonlyArray<TriggerArea2D> {
     return this.#triggers.activeTriggersFor(body);
   }
@@ -542,7 +550,7 @@ export class MapCollisionWorld {
       }
     }
 
-    const triggers = this.queryTriggers(current, options);
+    const triggers = options.includeTriggers === false ? [] : this.queryTriggers(current, options);
     return {
       x: totalX,
       y: totalY,
@@ -674,6 +682,12 @@ export class MapCollisionWorld {
     }
     const mapW = loopH ? tileMap.width() * tileMap.tileWidth() : 0;
     const mapH = loopV ? tileMap.height() * tileMap.tileHeight() : 0;
+    if (mapW === 0 && mapH === 0) {
+      return ZERO_LOOP_OFFSETS;
+    }
+    if (mapW === this.#cachedLoopMapW && mapH === this.#cachedLoopMapH) {
+      return this.#cachedLoopOffsets;
+    }
     const xs = mapW > 0 ? [-mapW, 0, mapW] : [0];
     const ys = mapH > 0 ? [-mapH, 0, mapH] : [0];
     const offsets: Array<{ readonly ox: number; readonly oy: number }> = [];
@@ -682,6 +696,9 @@ export class MapCollisionWorld {
         offsets.push({ ox, oy });
       }
     }
+    this.#cachedLoopMapW = mapW;
+    this.#cachedLoopMapH = mapH;
+    this.#cachedLoopOffsets = offsets;
     return offsets;
   }
 
@@ -719,7 +736,7 @@ export class MapCollisionWorld {
       for (const rect of collectTileObstacles(tileMap, searchBounds, undefined, this.#tileCache)) {
         obstacles.push({
           shape: rect,
-          bounds: shapeBounds(rect),
+          bounds: rect,
           isTile: true,
         });
       }

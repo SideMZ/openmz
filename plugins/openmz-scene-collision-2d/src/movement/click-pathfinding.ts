@@ -101,6 +101,13 @@ function routeTo(node: PathNode, map: ClickPathMap): Array<Vec2> {
   return points.reverse();
 }
 
+const GRID_KEY_OFFSET = 524_288;
+const GRID_KEY_STRIDE = 1_048_576;
+
+function gridKey(col: number, row: number): number {
+  return (row + GRID_KEY_OFFSET) * GRID_KEY_STRIDE + (col + GRID_KEY_OFFSET);
+}
+
 export function findClickPath(start: Vec2, goal: Vec2, context: ClickPathContext): ClickPath {
   const { map, world, hitbox, moveOptions } = context;
   const tw = map.tileWidth();
@@ -110,6 +117,7 @@ export function findClickPath(start: Vec2, goal: Vec2, context: ClickPathContext
   world.sync();
   const probeOptions: SweepOptions = {
     mask: hitbox.mask,
+    layer: hitbox.layer,
     includeTiles: moveOptions.includeTiles,
     exclude: moveOptions.exclude,
     extraObstacles: moveOptions.extraObstacles,
@@ -132,12 +140,12 @@ export function findClickPath(start: Vec2, goal: Vec2, context: ClickPathContext
   const startDist = distanceToGoal(start);
   const root: PathNode = { col: 0, row: 0, point: start, distance: startDist, cost: 0, score: startDist };
   const open: Array<PathNode> = [root];
-  const costs = new Map<string, number>([['0,0', 0]]);
+  const costs = new Map<number, number>([[gridKey(0, 0), 0]]);
   let closest = root;
 
   for (let expanded = 0; open.length > 0 && expanded < MAX_SEARCH_NODES; expanded++) {
     const current = popHeap(open);
-    if (current.cost > (costs.get(`${current.col},${current.row}`) ?? Infinity)) {
+    if (current.cost > (costs.get(gridKey(current.col, current.row)) ?? Infinity)) {
       continue;
     }
     if (current.distance < closest.distance) {
@@ -151,7 +159,7 @@ export function findClickPath(start: Vec2, goal: Vec2, context: ClickPathContext
       // Anchor the lattice at the player's real position so the first segment starts without snapping.
       const col = map.roundX((current.col + direction.x) / SUBDIVISIONS) * SUBDIVISIONS;
       const row = map.roundY((current.row + direction.y) / SUBDIVISIONS) * SUBDIVISIONS;
-      const key = `${col},${row}`;
+      const key = gridKey(col, row);
       const cost = current.cost + Math.hypot(direction.x, direction.y) / SUBDIVISIONS;
       if (cost >= (costs.get(key) ?? Infinity)) {
         continue;

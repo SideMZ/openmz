@@ -38,13 +38,18 @@ function collectEventCandidates(
   origin: Game_CharacterBase,
   triggers: Array<number>,
   defaultEventHitbox: CharacterHitboxConfig,
+  normalPriorityFilter?: boolean,
 ): Array<TriggerEventCandidate<Game_Event>> {
   const tw = $gameMap.tileWidth();
   const th = $gameMap.tileHeight();
   const candidates: Array<TriggerEventCandidate<Game_Event>> = [];
 
   for (const event of $gameMap.events()) {
-    if (event._erased || event._pageIndex < 0) {
+    if (event._erased || event._pageIndex < 0 || !event.isTriggerIn(triggers)) {
+      continue;
+    }
+    const normalPriority = event.isNormalPriority();
+    if (normalPriorityFilter !== undefined && normalPriority !== normalPriorityFilter) {
       continue;
     }
     const hitbox = event._pixelHitbox ?? defaultEventHitbox;
@@ -52,8 +57,8 @@ function collectEventCandidates(
     candidates.push({
       event,
       shape: getCharacterCollisionShape(pos.x, pos.y, tw, th, hitbox),
-      normalPriority: event.isNormalPriority(),
-      matchesTrigger: event.isTriggerIn(triggers),
+      normalPriority,
+      matchesTrigger: true,
     });
   }
 
@@ -240,7 +245,7 @@ export function installEventCollisionAndTriggers(
       return;
     }
     const playerShape = this.getCollisionShape();
-    const candidates = collectEventCandidates(this, triggers, eventHitbox);
+    const candidates = collectEventCandidates(this, triggers, eventHitbox, false);
     const hits = findOverlappingEvents(playerShape, playerShape, candidates, false);
     for (const event of hits) {
       event.start();
@@ -296,7 +301,7 @@ export function installEventCollisionAndTriggers(
     }
     const playerShape = this.getCollisionShape();
     const touchProbe = buildTouchProbeShape(playerShape, touchExpand);
-    const candidates = collectEventCandidates(this, [1, 2], eventHitbox);
+    const candidates = collectEventCandidates(this, [1, 2], eventHitbox, true);
     const hits = findOverlappingEvents(touchProbe, playerShape, candidates, true);
     if (hits.length > 0) {
       hits[0].start();

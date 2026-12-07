@@ -73,9 +73,9 @@ export class TilePassabilityCache {
     this.#flags = undefined;
   }
 
-  getTileFlags(map: TilePassabilityMap, x: number, y: number): number {
+  prepare(map: TilePassabilityMap): Uint8Array | undefined {
     if (map._tileEvents && map._tileEvents.length > 0) {
-      return readTileFlagsUncached(map, x, y);
+      return undefined;
     }
 
     const width = map.width();
@@ -99,14 +99,42 @@ export class TilePassabilityCache {
       this.#flags = new Uint8Array(Math.max(0, width * height));
     }
 
-    const index = y * width + x;
-    let flags = this.#flags[index];
+    return this.#flags;
+  }
+
+  getTileFlags(map: TilePassabilityMap, x: number, y: number): number {
+    const cached = this.prepare(map);
+    if (!cached) {
+      return readTileFlagsUncached(map, x, y);
+    }
+
+    const index = y * this.#width + x;
+    let flags = cached[index];
     if ((flags & BIT_CACHED) === 0) {
       flags = readTileFlagsUncached(map, x, y);
-      this.#flags[index] = flags;
+      cached[index] = flags;
     }
     return flags;
   }
+}
+
+function readCachedTileFlags(
+  map: TilePassabilityMap,
+  cachedFlags: Uint8Array | undefined,
+  mapWidth: number,
+  x: number,
+  y: number,
+): number {
+  if (!cachedFlags) {
+    return readTileFlagsUncached(map, x, y);
+  }
+  const index = y * mapWidth + x;
+  let flags = cachedFlags[index];
+  if ((flags & BIT_CACHED) === 0) {
+    flags = readTileFlagsUncached(map, x, y);
+    cachedFlags[index] = flags;
+  }
+  return flags;
 }
 
 /**
@@ -137,9 +165,7 @@ export function collectTileObstacles(
 
   const halfEdge = Math.min(edgeThickness * 0.5, tw * 0.25, th * 0.25);
   const obstacles: Array<RectShape> = [];
-  const flagsOf = cache
-    ? (x: number, y: number) => cache.getTileFlags(map, x, y)
-    : (x: number, y: number) => readTileFlagsUncached(map, x, y);
+  const cachedFlags = cache?.prepare(map);
 
   for (let ty = minTy; ty <= maxTy; ty++) {
     const wrappedTy = wrapCoordinate(ty, mapHeight, loopV);
@@ -153,7 +179,7 @@ export function collectTileObstacles(
         continue;
       }
 
-      const flags = flagsOf(wrappedTx, wrappedTy);
+      const flags = readCachedTileFlags(map, cachedFlags, mapWidth, wrappedTx, wrappedTy);
       if ((flags & 0x0f) === 0) {
         obstacles.push(createRectShape(px, py, px + tw, py + th));
         continue;
@@ -170,7 +196,7 @@ export function collectTileObstacles(
         if (!map.isValid(nx, ny)) {
           continue;
         }
-        const neighborFlags = flagsOf(nx, ny);
+        const neighborFlags = readCachedTileFlags(map, cachedFlags, mapWidth, nx, ny);
         if ((neighborFlags & 0x0f) === 0) {
           continue;
         }

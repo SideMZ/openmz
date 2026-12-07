@@ -136,4 +136,12 @@ describe('pixel-move-task', () => {
     expect(budgetFrames).toBe(3);
     expect(budgetMock.getPos().x).toBeCloseTo(20, 4);
   });
+
+  it('uses exact actor speed below 0.5px without clamping up', () => {
+    const mock = createMockTaskActor({ x: 0, y: 0, speed: 0.375 });
+    const outcome = stepPixelMoveTask(createMoveToPixelTask(20, 0), mock.actor);
+    expect(outcome.done).toBe(false);
+    expect(outcome.moved).toBe(true);
+    expect(mock.getPos().x).toBeCloseTo(0.375, 5);
+  });
 });

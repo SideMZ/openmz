@@ -11,6 +11,7 @@ export interface CharacterHitboxConfig {
   readonly offsetX: number;
   readonly offsetY: number;
   readonly mask: number;
+  readonly layer?: number;
 }
 
 export interface Vec2 {

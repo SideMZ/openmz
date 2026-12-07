@@ -1,4 +1,6 @@
-import type { Vec2 } from './character-hitbox.ts';
+import { defaultCharacterHitbox } from './character-hitbox.ts';
+import type { CharacterHitboxConfig, Vec2 } from './character-hitbox.ts';
+import { collectCharacterDynamicObstacles } from './player.ts';
 
 const EPSILON = 1e-6;
 
@@ -8,7 +10,13 @@ function isPixelFollowing(): boolean {
   return Boolean($gamePlayer._pixelMoveActive) && !$gamePlayer.isJumping() && !$gamePlayer.isInVehicle();
 }
 
-function moveFollowerTo(follower: Game_Follower, x: number, y: number, maxDistance = Infinity): void {
+function moveFollowerTo(
+  follower: Game_Follower,
+  x: number,
+  y: number,
+  eventHitbox: CharacterHitboxConfig,
+  maxDistance = Infinity,
+): void {
   const dx = $gameMap.deltaX(x, follower._realX);
   const dy = $gameMap.deltaY(y, follower._realY);
   const distance = Math.hypot(dx, dy);
@@ -18,10 +26,17 @@ function moveFollowerTo(follower: Game_Follower, x: number, y: number, maxDistan
     return;
   }
   const scale = Math.min(1, maxDistance / distance);
-  follower.moveByPixelVector(dx * scale * $gameMap.tileWidth(), dy * scale * $gameMap.tileHeight());
+  follower.moveByPixelVector(dx * scale * $gameMap.tileWidth(), dy * scale * $gameMap.tileHeight(), {
+    extraObstacles: collectCharacterDynamicObstacles(follower, eventHitbox),
+  });
 }
 
-function followTrail(followers: ReadonlyArray<Game_Follower>, trail: Array<TrailPoint>, spacing: number): void {
+function followTrail(
+  followers: ReadonlyArray<Game_Follower>,
+  trail: Array<TrailPoint>,
+  spacing: number,
+  eventHitbox: CharacterHitboxConfig,
+): void {
   let end = trail.length - 1;
   const last = trail[end];
   const x = $gamePlayer._realX;
@@ -45,12 +60,15 @@ function followTrail(followers: ReadonlyArray<Game_Follower>, trail: Array<Trail
     const progress = Math.max(0, Math.min(1, rawProgress));
     const targetX = $gameMap.roundX(from.x + $gameMap.deltaX(to.x, from.x) * progress);
     const targetY = $gameMap.roundY(from.y + $gameMap.deltaY(to.y, from.y) * progress);
-    moveFollowerTo(follower, targetX, targetY);
+    moveFollowerTo(follower, targetX, targetY, eventHitbox);
   }
   trail.splice(0, end - 1);
 }
 
-export function installFollowerPixelMovement(followerSpacing = 1): void {
+export function installFollowerPixelMovement(
+  followerSpacing = 1,
+  eventHitbox: CharacterHitboxConfig = defaultCharacterHitbox,
+): void {
   const spacing = Number.isFinite(followerSpacing) && followerSpacing > 0 ? followerSpacing : 1;
   const trails = new WeakMap<Game_Followers, Array<TrailPoint>>();
   let frameStart: Vec2 | undefined;
@@ -103,7 +121,7 @@ export function installFollowerPixelMovement(followerSpacing = 1): void {
       trails.delete(this);
       const speed = $gamePlayer.distancePerFrame();
       for (const follower of followers) {
-        moveFollowerTo(follower, $gamePlayer._realX, $gamePlayer._realY, speed);
+        moveFollowerTo(follower, $gamePlayer._realX, $gamePlayer._realY, eventHitbox, speed);
         follower.update();
       }
       if (this.areGathered()) {
@@ -122,7 +140,7 @@ export function installFollowerPixelMovement(followerSpacing = 1): void {
       trail.push({ ...start, distance: 0 });
       trails.set(this, trail);
     }
-    followTrail(followers, trail, spacing);
+    followTrail(followers, trail, spacing, eventHitbox);
     update.call(this);
   };
 }

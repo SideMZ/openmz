@@ -9,6 +9,7 @@ import type { PixelMovementOptions } from './options.ts';
 import { PIXEL_MOVEMENT_EPSILON, stepCharacterPixelMove } from './pixel-step.ts';
 
 const CLICK_EPSILON = 1e-5;
+const syncedTriggersInFrame = new WeakSet<Game_Player>();
 
 interface ClickRoute {
   readonly goal: Vec2;
@@ -37,26 +38,29 @@ declare global {
   }
 }
 
-function collectPlayerDynamicObstacles(player: Game_Player, eventHitbox: CharacterHitboxConfig): Array<CollisionShape> {
+export function collectCharacterDynamicObstacles(
+  character: Game_CharacterBase,
+  eventHitbox: CharacterHitboxConfig,
+): Array<CollisionShape> {
   const tw = $gameMap.tileWidth();
   const th = $gameMap.tileHeight();
   const obstacles: Array<CollisionShape> = [];
 
   for (const event of $gameMap.events()) {
-    if (event._erased || event._pageIndex < 0) {
+    if (event === character || event._erased || event._pageIndex < 0) {
       continue;
     }
     if (!event.isThrough() && event.isNormalPriority() && !event._pixelNoHitbox) {
-      const localX = player._realX + $gameMap.deltaX(event._realX, player._realX);
-      const localY = player._realY + $gameMap.deltaY(event._realY, player._realY);
+      const localX = character._realX + $gameMap.deltaX(event._realX, character._realX);
+      const localY = character._realY + $gameMap.deltaY(event._realY, character._realY);
       obstacles.push(getCharacterCollisionShape(localX, localY, tw, th, event._pixelHitbox ?? eventHitbox));
     }
   }
 
   for (const vehicle of [$gameMap.boat(), $gameMap.ship()]) {
-    if (vehicle && !vehicle.isThrough() && vehicle._mapId === $gameMap.mapId()) {
-      const localX = player._realX + $gameMap.deltaX(vehicle._realX, player._realX);
-      const localY = player._realY + $gameMap.deltaY(vehicle._realY, player._realY);
+    if (vehicle && vehicle !== character && !vehicle.isThrough() && vehicle._mapId === $gameMap.mapId()) {
+      const localX = character._realX + $gameMap.deltaX(vehicle._realX, character._realX);
+      const localY = character._realY + $gameMap.deltaY(vehicle._realY, character._realY);
       obstacles.push(getCharacterCollisionShape(localX, localY, tw, th, eventHitbox));
     }
   }
@@ -140,8 +144,15 @@ function installCharacterPixelMovement(options: PixelMovementOptions): void {
   // oxlint-disable-next-line typescript/unbound-method -- Preserve Game_Player.update.
   const { update: updatePlayer } = Game_Player.prototype;
   Game_Player.prototype.update = function (sceneActive) {
+    syncedTriggersInFrame.delete(this);
     updatePlayer.call(this, sceneActive);
-    $gameMapCollision.updateBodyTriggers(this, this.getCollisionShape(), { mask: this.pixelHitbox().mask });
+    if (!syncedTriggersInFrame.delete(this)) {
+      const hitbox = this.pixelHitbox();
+      $gameMapCollision.updateBodyTriggers(this, this.getCollisionShape(), {
+        mask: hitbox.mask,
+        layer: hitbox.layer,
+      });
+    }
   };
 }
 
@@ -178,6 +189,10 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
   };
 
   Game_Player.prototype.moveByInput = function () {
+    if (this._pixelMoveTask !== undefined) {
+      clickRoutes.delete(this);
+      return;
+    }
     if (!this.canMove() || this.isInVehicle() || this.isJumping() || this.isMoveRouteForcing()) {
       clickRoutes.delete(this);
       this._pixelMoving = false;
@@ -201,7 +216,7 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
     const speedPx = this.distancePerFrame() * $gameMap.tileWidth();
     const moveOptions: MoveOptions = {
       cornerNudge: dir8 > 0 ? options.cornerNudge : 0,
-      extraObstacles: collectPlayerDynamicObstacles(this, options.eventHitbox),
+      extraObstacles: collectCharacterDynamicObstacles(this, options.eventHitbox),
     };
     let step: Vec2 | undefined;
     if (goal) {
@@ -218,7 +233,7 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
     const { x: dx, y: dy } = step;
     const route = clickRoutes.get(this);
     const result = this.executePixelMove(dx, dy, moveOptions);
-    if (route && Math.hypot(result.x - dx, result.y - dy) > CLICK_EPSILON) {
+    if (route && Math.hypot(result.x, result.y) <= PIXEL_MOVEMENT_EPSILON) {
       if (route.retried && !this._pixelMoving) {
         route.next = route.points.length;
       } else {
@@ -233,7 +248,7 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
     const cached = clickRoutes.get(this);
     let route: ClickRoute;
     const sameGoal = cached?.goal.x === goal.x && cached.goal.y === goal.y;
-    const reuse = sameGoal && (cached.next < cached.points.length || TouchInput.isLongPressed());
+    const reuse = sameGoal && (cached.next < cached.points.length || !cached.needsReplan || TouchInput.isLongPressed());
     if (this._pixelMoveActive && reuse && !cached.needsReplan) {
       route = cached;
     } else {
@@ -291,7 +306,8 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
         this.updateEncounterCount();
       },
     });
-    $gameMapCollision.updateBodyTriggers(this, result.shape, { mask: hitbox.mask });
+    $gameMapCollision.syncBodyTriggers(this, result.triggers);
+    syncedTriggersInFrame.add(this);
     if (!$gameMap.isEventRunning()) {
       if (Math.hypot(result.x, result.y) > PIXEL_MOVEMENT_EPSILON) {
         this.checkEventTriggerHere([1, 2]);
@@ -319,5 +335,5 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
     }
   };
 
-  installFollowerPixelMovement(options.followerSpacing);
+  installFollowerPixelMovement(options.followerSpacing, options.eventHitbox);
 }

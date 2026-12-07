@@ -68,7 +68,10 @@ export function createMoveTowardCharacterTask(
  */
 export function stepPixelMoveTask(task: PixelMoveTask, actor: PixelTaskActor): PixelTaskStepOutcome {
   const foot = actor.getFootPosition();
-  const maxStep = Math.max(0.5, actor.getStepSpeedPx());
+  const maxStep = actor.getStepSpeedPx();
+  if (maxStep <= 0) {
+    return { done: false, moved: false, nextTask: task };
+  }
   const deltaOf = (from: Vec2, to: Vec2): Vec2 =>
     actor.deltaPosition ? actor.deltaPosition(from, to) : { x: to.x - from.x, y: to.y - from.y };
 
@@ -229,7 +232,11 @@ export function installPixelMoveTasks(): void {
     for (const follower of followers.data()) {
       follower.setPixelPosition(footX, footY);
     }
-    $gameMapCollision.updateBodyTriggers(this, this.getCollisionShape(), { mask: this.pixelHitbox().mask });
+    const hitbox = this.pixelHitbox();
+    $gameMapCollision.updateBodyTriggers(this, this.getCollisionShape(), {
+      mask: hitbox.mask,
+      layer: hitbox.layer,
+    });
   };
 
   Game_CharacterBase.prototype.setPosition = function (x, y) {

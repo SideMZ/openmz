@@ -147,7 +147,11 @@ export class Game_MapScenes {
     return task;
   }
 
-  #activateResolvedMap(mapId: number, sceneUri: string | undefined, trackPending: boolean): Promise<Node | undefined> {
+  async #activateResolvedMap(
+    mapId: number,
+    sceneUri: string | undefined,
+    trackPending: boolean,
+  ): Promise<Node | undefined> {
     const existing = this.#roots.get(mapId);
     if (existing) {
       if (trackPending) {
@@ -159,7 +163,7 @@ export class Game_MapScenes {
       const { textures, atlases } = this.#collectUncachedResources(existing);
       if (textures.length === 0 && atlases.length === 0) {
         existing.activateTree();
-        return Promise.resolve(existing);
+        return existing;
       }
       const generation = this.#generation;
       const task = Promise.all([
@@ -185,7 +189,7 @@ export class Game_MapScenes {
       return trackPending ? this.#trackPending(mapId, task) : task;
     }
     if (!sceneUri) {
-      return Promise.resolve(undefined);
+      return undefined;
     }
     if (trackPending) {
       const pending = this.#pendingLoads.get(mapId);
@@ -222,13 +226,13 @@ export class Game_MapScenes {
     return trackPending ? this.#trackPending(mapId, task) : task;
   }
 
-  activateMap(mapId: number, sceneUri?: string): Promise<Node | undefined> {
+  async activateMap(mapId: number, sceneUri?: string): Promise<Node | undefined> {
     if (this.#activeMapId !== mapId) {
       this.currentRoot()?.deactivateTree();
     }
     if (!Number.isSafeInteger(mapId) || mapId <= 0) {
       this.#activeMapId = undefined;
-      return Promise.resolve(undefined);
+      return undefined;
     }
     this.#activeMapId = mapId;
 
@@ -275,7 +279,7 @@ export class Game_MapScenes {
     return maps;
   }
 
-  restoreSaveData(data: unknown, currentMapId?: number): Promise<Node | undefined> {
+  async restoreSaveData(data: unknown, currentMapId?: number): Promise<Node | undefined> {
     this.reset();
     if (data !== undefined && data !== null) {
       if (!isPlainObject(data)) {

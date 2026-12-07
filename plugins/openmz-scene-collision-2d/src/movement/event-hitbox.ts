@@ -51,6 +51,7 @@ export function parseHitboxNote(
   let offsetX = base.offsetX;
   let offsetY = base.offsetY;
   let mask = base.mask;
+  let layer = base.layer;
 
   const attrs = match[2] ?? '';
   for (const attrMatch of attrs.matchAll(ATTR_RE)) {
@@ -75,12 +76,18 @@ export function parseHitboxNote(
       }
     } else if (key === 'mask') {
       mask = clampMask(num, mask);
+    } else if (key === 'layer') {
+      layer = clampMask(num, layer ?? mask);
     }
   }
 
   return {
     kind: 'config',
-    config: Object.freeze({ shape, radius, width, height, offsetX, offsetY, mask }),
+    config: Object.freeze(
+      layer !== undefined
+        ? { shape, radius, width, height, offsetX, offsetY, mask, layer }
+        : { shape, radius, width, height, offsetX, offsetY, mask },
+    ),
   };
 }
 
