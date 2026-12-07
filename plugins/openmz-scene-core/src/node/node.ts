@@ -1,14 +1,14 @@
 import { Guard } from 'typebox/guard';
-import { cloneSignalConnection } from '../scene/schema.ts';
-import type { JsonObject, NodeScriptData, SignalConnectionData } from '../scene/schema.ts';
-import { NodeConnectionGraph } from './connection-graph.ts';
-import type { BoundSignalConnection, ConnectActionOptions, ConnectionChangeKind } from './connection-graph.ts';
-import { defineNode } from './define-node.ts';
-import { validateExportedValue } from './props.ts';
-import type { NodeExports } from './props.ts';
-import { NodeScriptAttachment } from './script.ts';
-import type { AnyNodeScriptDef } from './script.ts';
-import { createSignal, defineSignal } from './signal.ts';
+import { cloneSignalConnection } from '../schema/schema.ts';
+import type { JsonObject, NodeScriptData, SignalConnectionData } from '../schema/schema.ts';
+import { defineNode } from '../script/define-node.ts';
+import { validateExportedValue } from '../script/props.ts';
+import type { NodeExports } from '../script/props.ts';
+import { NodeScriptAttachment } from '../script/script.ts';
+import type { AnyNodeScriptDef } from '../script/script.ts';
+import { NodeConnectionGraph } from '../signal/connection-graph.ts';
+import type { BoundSignalConnection, ConnectActionOptions, ConnectionChangeKind } from '../signal/connection-graph.ts';
+import { createSignal, defineSignal } from '../signal/signal.ts';
 import type {
   ActionMapOf,
   NODE_ACTIONS,
@@ -22,8 +22,8 @@ import type {
   SignalDef,
   SignalListener,
   SignalMapOf,
-} from './signal.ts';
-import { NodeSignalHub } from './signal-hub.ts';
+} from '../signal/signal.ts';
+import { NodeSignalHub } from '../signal/signal-hub.ts';
 
 export type { BoundSignalConnection, ConnectActionOptions, ConnectionChangeKind };
 

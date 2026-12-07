@@ -1,7 +1,7 @@
 import { Type } from 'typebox';
 import { Node } from './node.ts';
 import { Node2D } from './node-2d.ts';
-import { Prop } from './props.ts';
+import { Prop } from '../script/props.ts';
 
 export interface Sprite2DRegion {
   readonly x: number;

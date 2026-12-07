@@ -1,5 +1,5 @@
 import type { Game_SceneCore } from '../../src/scene/scene.ts';
-import type { Material2D } from '../../src/scene/schema.ts';
+import type { Material2D } from '../../src/schema/schema.ts';
 import type { Surface } from './surface.ts';
 
 export interface LitSpriteView {

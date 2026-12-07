@@ -1,10 +1,10 @@
 import { Guard } from 'typebox/guard';
-import { copyJson } from '../scene/schema.ts';
-import type { JsonObject, JsonValue, NodeScriptData } from '../scene/schema.ts';
-import type { Node, NodeConstructor } from './node.ts';
+import type { Node, NodeConstructor } from '../node/node.ts';
+import { copyJson } from '../schema/schema.ts';
+import type { JsonObject, JsonValue, NodeScriptData } from '../schema/schema.ts';
+import type { NodeSignals, SignalConnectOptions, SignalListener } from '../signal/signal.ts';
 import { cloneExportDefault, validateExportedValue } from './props.ts';
 import type { ExportedProps, NodeExports } from './props.ts';
-import type { NodeSignals, SignalConnectOptions, SignalListener } from './signal.ts';
 
 export interface NodeScriptContext<
   Host extends Node = Node,

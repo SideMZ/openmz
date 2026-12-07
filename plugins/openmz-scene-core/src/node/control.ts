@@ -1,7 +1,7 @@
 import { Node } from './node.ts';
-import { Prop } from './props.ts';
-import { defineSignal } from './signal.ts';
-import type { ReadonlySignal } from './signal.ts';
+import { Prop } from '../script/props.ts';
+import { defineSignal } from '../signal/signal.ts';
+import type { ReadonlySignal } from '../signal/signal.ts';
 
 export const CONTROL_MOUSE_FILTERS = ['stop', 'pass', 'ignore'] as const;
 export type ControlMouseFilter = (typeof CONTROL_MOUSE_FILTERS)[number];

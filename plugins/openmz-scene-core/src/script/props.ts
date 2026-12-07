@@ -18,8 +18,8 @@ import { Format } from 'typebox/format';
 import { Guard } from 'typebox/guard';
 import { Check, Create, Errors } from 'typebox/value';
 import { resolveResourceUri } from '../resource/uri.ts';
-import { checkContainers, isJsonValue } from '../scene/schema.ts';
-import type { JsonValue } from '../scene/schema.ts';
+import { checkContainers, isJsonValue } from '../schema/schema.ts';
+import type { JsonValue } from '../schema/schema.ts';
 
 export type NodeExports = Readonly<Record<string, TSchema>>;
 

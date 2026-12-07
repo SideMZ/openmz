@@ -1,10 +1,10 @@
 import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { Node } from '../../src/node/node.ts';
 import { Node2D } from '../../src/node/node-2d.ts';
-import { Prop } from '../../src/node/props.ts';
 import { Game_SceneCore } from '../../src/scene/scene.ts';
-import { material2DSchema } from '../../src/scene/schema.ts';
-import type { Material2D } from '../../src/scene/schema.ts';
+import { material2DSchema } from '../../src/schema/schema.ts';
+import type { Material2D } from '../../src/schema/schema.ts';
+import { Prop } from '../../src/script/props.ts';
 import { installLighting } from '../fixtures/lighting.ts';
 import type { LitSpriteView } from '../fixtures/lighting.ts';
 import { Surface as PluginSurface } from '../fixtures/surface.ts';

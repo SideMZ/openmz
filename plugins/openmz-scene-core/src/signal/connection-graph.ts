@@ -1,6 +1,6 @@
-import { cloneSignalConnection, signalConnectionEqual } from '../scene/schema.ts';
-import type { SignalConnectionData } from '../scene/schema.ts';
-import type { Node } from './node.ts';
+import type { Node } from '../node/node.ts';
+import { cloneSignalConnection, signalConnectionEqual } from '../schema/schema.ts';
+import type { SignalConnectionData } from '../schema/schema.ts';
 
 export type ConnectionChangeKind = 'added' | 'removed' | 'updated' | 'cleared';
 
