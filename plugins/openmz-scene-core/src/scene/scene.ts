@@ -1,6 +1,7 @@
 import { Type } from 'typebox';
 import type { TObject } from 'typebox';
 import { Guard } from 'typebox/guard';
+import { Control } from '../node/control.ts';
 import { Node } from '../node/node.ts';
 import type { NodeConstructor } from '../node/node.ts';
 import { Node2D } from '../node/node-2d.ts';
@@ -160,6 +161,7 @@ export class Game_SceneCore {
     this.register(Node);
     this.register(Node2D);
     this.register(Sprite2D);
+    this.register(Control);
   }
 
   register(node: NodeConstructor): void {

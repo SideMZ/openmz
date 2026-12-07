@@ -2,6 +2,8 @@ import { Type } from 'typebox';
 import type { ResourceManager as SceneResourceManager } from './resource/manager.ts';
 import { Game_SceneCore, PackedScene } from './scene/scene.ts';
 
+export { Control, CONTROL_MOUSE_FILTERS } from './node/control.ts';
+export type { ControlMouseFilter, ControlRect } from './node/control.ts';
 export type {
   DefinedNodeActions,
   DefinedNodeConstructor,
