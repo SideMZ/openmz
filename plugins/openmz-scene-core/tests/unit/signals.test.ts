@@ -527,4 +527,36 @@ describe('Godot-style signal system', () => {
       ['cleared', undefined],
     ]);
   });
+
+  it('resolves relative sibling and ancestor connections declared on child nodes during instantiate', () => {
+    const scene = new Game_SceneCore();
+    scene.register(ButtonNode);
+    scene.register(LampNode);
+
+    const root = scene.instantiate({
+      type: 'Node2D',
+      id: 'root',
+      props: {},
+      children: [
+        { type: 'ButtonNode', id: 'btn', props: {}, children: [] },
+        {
+          type: 'LampNode',
+          id: 'lamp',
+          props: {},
+          children: [],
+          connections: [{ from: '../btn', signal: 'pressed', to: '.', action: 'toggleProp', args: ['lit'] }],
+        },
+      ],
+    });
+
+    const btn = root.getNode('btn');
+    const lamp = root.getNode('lamp');
+    // oxlint-disable-next-line @nkzw/no-instanceof -- Narrow restored nodes in unit test.
+    if (!(btn instanceof ButtonNode) || !(lamp instanceof LampNode)) {
+      throw new Error('Expected button and lamp nodes.');
+    }
+    expect(lamp.lit).toBe(false);
+    btn.emitSignal('pressed', 'player');
+    expect(lamp.lit).toBe(true);
+  });
 });

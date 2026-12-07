@@ -1,4 +1,5 @@
 import { Guard } from 'typebox/guard';
+import { jsonEqual } from '../scene/schema';
 import type { JsonValue } from '../scene/schema';
 import { emitNodePropertyChanged, Node } from './node';
 import type { NodeConstructor } from './node';
@@ -216,7 +217,8 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
           throw new TypeError(`Cannot set exported property "${key}" on uninitialized ${options.type}.`);
         }
         const nextValue = validateExportedValue(schema, rawValue, key, this.type);
-        if (!Object.is(values.get(key), nextValue)) {
+        const currentValue = values.get(key);
+        if (currentValue === undefined || !jsonEqual(currentValue, nextValue)) {
           values.set(key, nextValue);
           emitNodePropertyChanged(this, key);
         }

@@ -32,7 +32,7 @@ export type {
   PropResourceOptions,
   PropStringOptions,
 } from './nodes/props';
-export { SceneTree2D } from './nodes/scene-tree-2d';
+export { SceneTree2D, SceneTree2DHost } from './nodes/scene-tree-2d';
 export type { WorldTransform } from './nodes/scene-tree-2d';
 export { defineScript, validateNodeScriptDef } from './nodes/script';
 export type { AnyNodeScriptDef, NodeScriptAction, NodeScriptContext, NodeScriptDef } from './nodes/script';

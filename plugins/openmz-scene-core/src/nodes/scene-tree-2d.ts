@@ -20,65 +20,116 @@ interface TreeView<T> {
   properties?: ReadonlySet<string>;
 }
 
-interface Transform<T> extends WorldTransform {
-  node: Node2D;
-  value?: T;
-  parent?: Transform<T>;
+interface HostSpatialEntry extends WorldTransform {
+  readonly node: Node2D;
+  parent?: HostSpatialEntry;
   index: number;
   subtreeEnd: number;
   dirty: boolean;
-  disconnect?: () => void;
+  disconnectProp?: () => void;
 }
 
-interface Binding<T> {
-  disconnectAdded: () => void;
-  disconnectRemoved: () => void;
-  value?: T;
-  transform?: Transform<T>;
+interface HostNodeEntry {
+  readonly node: Node;
+  readonly disconnectAdded: () => void;
+  readonly disconnectRemoved: () => void;
+  epoch: number;
+  spatial?: HostSpatialEntry;
 }
 
-/** Tracks world transforms for one consumer and the spatial ancestors of its bound nodes. */
-export class SceneTree2D<T> {
-  readonly #view: TreeView<T>;
-  readonly #bindings = new Map<Node, Binding<T>>();
-  readonly #transforms: Array<Transform<T>> = [];
-  #root?: Node;
+interface HostConsumerSlot {
+  firstDirty: number;
+  dirtyEnd: number;
+  bindNode(spatial: HostSpatialEntry): void;
+  releaseNode(spatial: HostSpatialEntry): void;
+  releaseAll(): void;
+  matchesProperty(property: string): boolean;
+}
+
+const SPATIAL_PROPS = new Set<string>(['x', 'y', 'visible', 'renderLayer', 'zIndex', 'zAsRelative', 'ySort']);
+const hostByRoot = new WeakMap<Node, SceneTree2DHost>();
+
+/**
+ * Shared spatial tree host for a root `Node`.
+ * Maintains a single set of `childAdded`/`childRemoved`/`propertyChanged` listeners and computes
+ * world transforms once per frame regardless of how many `SceneTree2D` consumers observe the tree.
+ */
+export class SceneTree2DHost {
+  static forRoot(root: Node): SceneTree2DHost {
+    let host = hostByRoot.get(root);
+    if (!host) {
+      host = new SceneTree2DHost(root);
+      hostByRoot.set(root, host);
+    }
+    return host;
+  }
+
+  readonly #root: Node;
+  readonly #entries = new Map<Node, HostNodeEntry>();
+  readonly #transforms: Array<HostSpatialEntry> = [];
+  readonly #consumers = new Set<HostConsumerSlot>();
+  #epoch = 0;
   #treeChanged = true;
   #firstDirty = Infinity;
   #dirtyEnd = 0;
 
-  constructor(view: TreeView<T>) {
-    this.#view = view;
+  private constructor(root: Node) {
+    this.#root = root;
   }
 
-  forEach(visitor: (value: T) => void): void {
-    for (const { value } of this.#transforms) {
-      if (value !== undefined) {
-        visitor(value);
+  get transforms(): ReadonlyArray<HostSpatialEntry> {
+    return this.#transforms;
+  }
+
+  attach(consumer: HostConsumerSlot): void {
+    this.#consumers.add(consumer);
+    for (const spatial of this.#transforms) {
+      consumer.bindNode(spatial);
+    }
+    consumer.firstDirty = 0;
+    consumer.dirtyEnd = this.#transforms.length;
+  }
+
+  detach(consumer: HostConsumerSlot): void {
+    this.#consumers.delete(consumer);
+    let releaseError: unknown;
+    let hasError = false;
+    try {
+      consumer.releaseAll();
+    } catch (error) {
+      releaseError = error;
+      hasError = true;
+    }
+    consumer.firstDirty = Infinity;
+    consumer.dirtyEnd = 0;
+    if (this.#consumers.size === 0) {
+      this.#disposeEntries();
+      if (hostByRoot.get(this.#root) === this) {
+        hostByRoot.delete(this.#root);
       }
+    }
+    if (hasError) {
+      throw releaseError;
     }
   }
 
-  sync(root: Node, refreshAll = false): void {
-    if (this.#root !== root) {
-      if (this.#root) {
-        this.clear();
-      }
-      this.#root = root;
-    }
+  syncLayout(): void {
     if (this.#treeChanged) {
       this.#treeChanged = false;
-      const removed = new Map(this.#bindings);
+      this.#epoch++;
       this.#transforms.length = 0;
-      this.#visit(root, removed);
-      this.#release(removed);
-      this.#firstDirty = 0;
-      this.#dirtyEnd = this.#transforms.length;
+      this.#visit(this.#root, undefined);
+      this.#cleanupRemoved();
     }
-    const start = refreshAll ? 0 : this.#firstDirty;
-    const end = refreshAll ? this.#transforms.length : this.#dirtyEnd;
+
+    const start = this.#firstDirty;
+    const end = this.#dirtyEnd;
+    if (start >= end) {
+      return;
+    }
     this.#firstDirty = Infinity;
     this.#dirtyEnd = 0;
+
     // Each subtree occupies one contiguous range in preorder.
     let changedEnd = 0;
     for (let i = start; i < end; i++) {
@@ -87,8 +138,7 @@ export class SceneTree2D<T> {
         changedEnd = Math.max(changedEnd, transform.subtreeEnd);
         transform.dirty = false;
       }
-      const changed = i < changedEnd;
-      if (changed) {
+      if (i < changedEnd) {
         const { node, parent } = transform;
         transform.worldX = (parent?.worldX ?? 0) + node.x;
         transform.worldY = (parent?.worldY ?? 0) + node.y;
@@ -107,9 +157,10 @@ export class SceneTree2D<T> {
         }
         transform.worldYSort = transform.sortWorldY !== undefined;
         transform.treeOrder = i;
-      }
-      if ((changed || refreshAll) && transform.value !== undefined) {
-        this.#view.update(transform.value, transform, changed);
+        for (const consumer of this.#consumers) {
+          consumer.firstDirty = Math.min(consumer.firstDirty, i);
+          consumer.dirtyEnd = Math.max(consumer.dirtyEnd, i + 1);
+        }
       }
     }
   }
@@ -118,30 +169,41 @@ export class SceneTree2D<T> {
     this.#treeChanged = true;
   };
 
-  #visit(node: Node, removed: Map<Node, Binding<T>>, parent?: Transform<T>): void {
-    removed.delete(node);
-    let binding = this.#bindings.get(node);
-    if (!binding) {
-      binding = {
+  #markRangeDirty(start: number, end: number): void {
+    this.#firstDirty = Math.min(this.#firstDirty, start);
+    this.#dirtyEnd = Math.max(this.#dirtyEnd, end);
+    for (const consumer of this.#consumers) {
+      consumer.firstDirty = Math.min(consumer.firstDirty, start);
+      consumer.dirtyEnd = Math.max(consumer.dirtyEnd, end);
+    }
+  }
+
+  #visit(node: Node, parent?: HostSpatialEntry): void {
+    let entry = this.#entries.get(node);
+    const isNewEntry = !entry;
+    if (!entry) {
+      entry = {
+        node,
         disconnectAdded: node.childAdded.connect(this.#invalidate),
         disconnectRemoved: node.childRemoved.connect(this.#invalidate),
+        epoch: this.#epoch,
       };
-      this.#bindings.set(node, binding);
-      // oxlint-disable-next-line @nkzw/no-instanceof -- Only spatial nodes can bind a 2D view.
-      if (node instanceof Node2D) {
-        binding.value = this.#view.bind(node);
-      }
+      this.#entries.set(node, entry);
+    } else {
+      entry.epoch = this.#epoch;
     }
+
     // oxlint-disable-next-line @nkzw/no-instanceof -- Logical groups inherit their nearest spatial ancestor.
     if (!(node instanceof Node2D)) {
       for (const child of node.children) {
-        this.#visit(child, removed, parent);
+        this.#visit(child, parent);
       }
       return;
     }
-    const transform: Transform<T> = binding.transform ?? {
+
+    const hadSpatial = entry.spatial !== undefined;
+    const spatial: HostSpatialEntry = entry.spatial ?? {
       node,
-      value: binding.value,
       worldX: 0,
       worldY: 0,
       worldVisible: true,
@@ -154,65 +216,191 @@ export class SceneTree2D<T> {
       subtreeEnd: 0,
       dirty: true,
     };
-    transform.parent = parent;
-    transform.index = this.#transforms.length;
-    transform.dirty = true;
-    this.#transforms.push(transform);
-    for (const child of node.children) {
-      this.#visit(child, removed, transform);
-    }
-    transform.subtreeEnd = this.#transforms.length;
-    if (transform.value === undefined && transform.subtreeEnd === transform.index + 1) {
-      this.#transforms.pop();
-      transform.disconnect?.();
-      binding.transform = undefined;
-      return;
-    }
-    binding.transform = transform;
-    transform.disconnect ??= node.propertyChanged.connect((property) => {
-      if (
-        property === 'x' ||
-        property === 'y' ||
-        property === 'visible' ||
-        property === 'renderLayer' ||
-        property === 'zIndex' ||
-        property === 'zAsRelative' ||
-        property === 'ySort' ||
-        this.#view.properties?.has(property)
-      ) {
-        transform.dirty = true;
-        this.#firstDirty = Math.min(this.#firstDirty, transform.index);
-        this.#dirtyEnd = Math.max(this.#dirtyEnd, transform.subtreeEnd);
+    const parentChanged = hadSpatial && spatial.parent !== parent;
+    const prevIndex = spatial.index;
+    const nextIndex = this.#transforms.length;
+    spatial.parent = parent;
+    spatial.index = nextIndex;
+    this.#transforms.push(spatial);
+
+    if (!hadSpatial) {
+      entry.spatial = spatial;
+      for (const consumer of this.#consumers) {
+        consumer.bindNode(spatial);
       }
-    });
+      spatial.disconnectProp = node.propertyChanged.connect((property) => {
+        if (SPATIAL_PROPS.has(property)) {
+          spatial.dirty = true;
+          this.#markRangeDirty(spatial.index, spatial.subtreeEnd);
+          return;
+        }
+        for (const consumer of this.#consumers) {
+          if (consumer.matchesProperty(property)) {
+            consumer.firstDirty = Math.min(consumer.firstDirty, spatial.index);
+            consumer.dirtyEnd = Math.max(consumer.dirtyEnd, spatial.subtreeEnd);
+          }
+        }
+      });
+    }
+
+    for (const child of node.children) {
+      this.#visit(child, spatial);
+    }
+    spatial.subtreeEnd = this.#transforms.length;
+
+    if (!hadSpatial || isNewEntry || parentChanged) {
+      spatial.dirty = true;
+      this.#markRangeDirty(spatial.index, spatial.subtreeEnd);
+    } else if (prevIndex !== nextIndex) {
+      spatial.treeOrder = nextIndex;
+      for (const consumer of this.#consumers) {
+        consumer.firstDirty = Math.min(consumer.firstDirty, nextIndex);
+        consumer.dirtyEnd = Math.max(consumer.dirtyEnd, nextIndex + 1);
+      }
+    }
   }
 
-  #release(nodes: Map<Node, Binding<T>>): void {
+  #cleanupRemoved(): void {
     const errors: Array<unknown> = [];
-    for (const [node, binding] of nodes) {
-      this.#bindings.delete(node);
-      binding.disconnectAdded();
-      binding.disconnectRemoved();
-      binding.transform?.disconnect?.();
-      if (binding.value !== undefined) {
-        try {
-          this.#view.release(binding.value);
-        } catch (error) {
-          errors.push(error);
+    for (const [node, entry] of this.#entries) {
+      if (entry.epoch === this.#epoch) {
+        continue;
+      }
+      this.#entries.delete(node);
+      entry.disconnectAdded();
+      entry.disconnectRemoved();
+      if (entry.spatial) {
+        entry.spatial.disconnectProp?.();
+        for (const consumer of this.#consumers) {
+          try {
+            consumer.releaseNode(entry.spatial);
+          } catch (error) {
+            errors.push(error);
+          }
         }
       }
     }
-    if (errors.length) {
-      throw new AggregateError(errors, 'Failed to release scene tree bindings.');
+    if (errors.length === 1) {
+      throw errors[0];
+    }
+    if (errors.length > 1) {
+      throw new AggregateError(errors, 'Failed to release one or more removed SceneTree2D views.');
     }
   }
 
-  clear(): void {
-    this.#root = undefined;
+  #disposeEntries(): void {
+    for (const entry of this.#entries.values()) {
+      entry.disconnectAdded();
+      entry.disconnectRemoved();
+      entry.spatial?.disconnectProp?.();
+    }
+    this.#entries.clear();
     this.#transforms.length = 0;
     this.#treeChanged = true;
     this.#firstDirty = Infinity;
     this.#dirtyEnd = 0;
-    this.#release(this.#bindings);
+  }
+}
+
+/** Tracks world transforms for one consumer using the shared `SceneTree2DHost` for its root. */
+export class SceneTree2D<T> {
+  readonly #view: TreeView<T>;
+  readonly #bindings = new Map<HostSpatialEntry, T>();
+  readonly #slot: HostConsumerSlot;
+  #host?: SceneTree2DHost;
+  #root?: Node;
+
+  constructor(view: TreeView<T>) {
+    this.#view = view;
+    this.#slot = {
+      firstDirty: Infinity,
+      dirtyEnd: 0,
+      bindNode: (spatial) => {
+        const bound = this.#view.bind(spatial.node);
+        if (bound !== undefined) {
+          this.#bindings.set(spatial, bound);
+        }
+      },
+      releaseNode: (spatial) => {
+        const bound = this.#bindings.get(spatial);
+        if (bound !== undefined) {
+          this.#bindings.delete(spatial);
+          this.#view.release(bound);
+        }
+      },
+      releaseAll: () => {
+        const errors: Array<unknown> = [];
+        for (const value of this.#bindings.values()) {
+          try {
+            this.#view.release(value);
+          } catch (error) {
+            errors.push(error);
+          }
+        }
+        this.#bindings.clear();
+        if (errors.length === 1) {
+          throw errors[0];
+        }
+        if (errors.length > 1) {
+          throw new AggregateError(errors, 'Failed to release one or more SceneTree2D views.');
+        }
+      },
+      matchesProperty: (property) => this.#view.properties?.has(property) ?? false,
+    };
+  }
+
+  forEach(visitor: (value: T) => void): void {
+    if (!this.#host) {
+      return;
+    }
+    for (const spatial of this.#host.transforms) {
+      const value = this.#bindings.get(spatial);
+      if (value !== undefined) {
+        visitor(value);
+      }
+    }
+  }
+
+  sync(root: Node, refreshAll = false): void {
+    let host = this.#host;
+    if (this.#root !== root || !host) {
+      if (host) {
+        host.detach(this.#slot);
+      }
+      this.#root = root;
+      host = SceneTree2DHost.forRoot(root);
+      this.#host = host;
+      host.attach(this.#slot);
+    }
+    host.syncLayout();
+
+    const transforms = host.transforms;
+    const start = refreshAll ? 0 : Math.max(0, this.#slot.firstDirty);
+    const end = refreshAll ? transforms.length : Math.min(transforms.length, this.#slot.dirtyEnd);
+    const dirtyStart = this.#slot.firstDirty;
+    const dirtyEnd = this.#slot.dirtyEnd;
+    this.#slot.firstDirty = Infinity;
+    this.#slot.dirtyEnd = 0;
+
+    for (let i = start; i < end; i++) {
+      const spatial = transforms[i];
+      const value = this.#bindings.get(spatial);
+      if (value === undefined) {
+        continue;
+      }
+      const changed = i >= dirtyStart && i < dirtyEnd;
+      if (changed || refreshAll) {
+        this.#view.update(value, spatial, changed);
+      }
+    }
+  }
+
+  clear(): void {
+    const host = this.#host;
+    this.#host = undefined;
+    this.#root = undefined;
+    if (host) {
+      host.detach(this.#slot);
+    }
   }
 }

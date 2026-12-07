@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Node } from '../../src/nodes/node';
 import type { NodeConstructor } from '../../src/nodes/node';
+import { Node2D } from '../../src/nodes/node-2d';
+import { SceneTree2D, SceneTree2DHost } from '../../src/nodes/scene-tree-2d';
 
 class TestNode extends Node {
   static readonly type = 'TestNode';
@@ -151,5 +153,53 @@ describe('scene node tree', () => {
     const node = new registered('player');
     expect(node.id).toBe('player');
     expect(node.type).toBe(registered.type);
+  });
+
+  it('shares one SceneTree2DHost per root and skips unchanged leading nodes on tail append', () => {
+    const root = new Node2D('root');
+    const staticChild = new Node2D('static');
+    staticChild.x = 10;
+    root.addChild(staticChild);
+
+    const updatesA = vi.fn();
+    const updatesB = vi.fn();
+    const treeA = new SceneTree2D({
+      bind: (node) => node.id,
+      release: () => {},
+      update: (id, transform, changed) => {
+        updatesA(id, transform.worldX, changed);
+      },
+    });
+    const treeB = new SceneTree2D({
+      bind: (node) => node.id,
+      release: () => {},
+      update: (id, transform, changed) => {
+        updatesB(id, transform.worldX, changed);
+      },
+    });
+
+    treeA.sync(root);
+    treeB.sync(root);
+    expect(updatesA).toHaveBeenCalledTimes(2);
+    expect(updatesB).toHaveBeenCalledTimes(2);
+    updatesA.mockClear();
+    updatesB.mockClear();
+
+    const host = SceneTree2DHost.forRoot(root);
+    expect(host.transforms).toHaveLength(2);
+
+    const dynamicChild = new Node2D('dynamic');
+    dynamicChild.x = 25;
+    root.addChild(dynamicChild);
+
+    treeA.sync(root);
+    treeB.sync(root);
+    expect(updatesA).toHaveBeenCalledTimes(1);
+    expect(updatesA).toHaveBeenCalledWith('dynamic', 25, true);
+    expect(updatesB).toHaveBeenCalledTimes(1);
+    expect(updatesB).toHaveBeenCalledWith('dynamic', 25, true);
+
+    treeA.clear();
+    treeB.clear();
   });
 });

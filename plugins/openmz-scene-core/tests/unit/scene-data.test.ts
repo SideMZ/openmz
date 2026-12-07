@@ -250,9 +250,11 @@ describe('offline scene data', () => {
     a.x = 10;
     a.blend = 'add';
     a.intensity = 1;
+    a.tags = ['one'];
+    a.tags = ['one'];
     disconnect();
     a.y = 20;
-    expect(changed).toEqual(['x', 'blend', 'intensity']);
+    expect(changed).toEqual(['x', 'blend', 'intensity', 'tags']);
 
     expect(() => {
       a.intensity = 1.5;

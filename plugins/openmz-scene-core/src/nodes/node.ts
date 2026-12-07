@@ -259,6 +259,7 @@ export class Node {
   #activeRoot = false;
   #inTree = false;
   #ready = false;
+  #scriptReady = false;
 
   constructor(id: string) {
     this.#ctor = new.target;
@@ -392,6 +393,7 @@ export class Node {
         initialProps,
       );
       this.#script = attachment;
+      this.#scriptReady = false;
       attached = true;
     } finally {
       if (previous) {
@@ -405,7 +407,8 @@ export class Node {
 
     if (this.#inTree && this.#script) {
       this.#script.onEnterTree();
-      if (this.#ready) {
+      if (this.#ready && !this.#scriptReady) {
+        this.#scriptReady = true;
         this.#script.onReady();
       }
     }
@@ -422,6 +425,7 @@ export class Node {
     }
     current.dispose();
     this.#script = undefined;
+    this.#scriptReady = false;
     this.#cleanupDetachedScriptSignals(current);
     this.#cleanupInvalidMemberConnections();
     this.#emitScriptChanged(undefined);
@@ -1046,7 +1050,13 @@ export class Node {
     } else if (!this.#ready) {
       this.#ready = true;
       this.onReady?.();
-      this.#script?.onReady();
+      if (this.#script && !this.#scriptReady) {
+        this.#scriptReady = true;
+        this.#script.onReady();
+      }
+    } else if (this.#script && !this.#scriptReady) {
+      this.#scriptReady = true;
+      this.#script.onReady();
     }
   }
 

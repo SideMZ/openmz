@@ -473,24 +473,43 @@ export class Game_SceneCore {
   }
 
   instantiate(data: unknown, options?: InstantiateOptions): Node {
-    return this.#restore(readSceneData(data), '$', options ?? {}, []);
+    const pendingConnections: Array<{
+      readonly node: Node;
+      readonly connections: ReadonlyArray<SignalConnectionData>;
+      readonly path: string;
+    }> = [];
+    const root = this.#restore(readSceneData(data), '$', options ?? {}, [], pendingConnections);
+    for (const entry of pendingConnections) {
+      this.#applyConnections(entry.node, entry.connections, entry.path);
+    }
+    return root;
   }
 
-  #restore(data: SceneNodeData, path: string, options: InstantiateOptions, stack: ReadonlyArray<string>): Node {
+  #restore(
+    data: SceneNodeData,
+    path: string,
+    options: InstantiateOptions,
+    stack: ReadonlyArray<string>,
+    pendingConnections: Array<{
+      readonly node: Node;
+      readonly connections: ReadonlyArray<SignalConnectionData>;
+      readonly path: string;
+    }>,
+  ): Node {
     if (isSceneInstanceData(data)) {
-      return this.#restoreInstance(data, path, options, stack);
+      return this.#restoreInstance(data, path, options, stack, pendingConnections);
     }
     const ctor = this.#getType(data.type, data.id, path);
     const node = new ctor(data.id);
     this.#applyProps(node, data.props, `${path}.props`);
     for (const [i, child] of data.children.entries()) {
-      node.addChild(this.#restore(child, `${path}.children[${i}]`, options, stack));
+      node.addChild(this.#restore(child, `${path}.children[${i}]`, options, stack, pendingConnections));
     }
     if (data.script) {
       this.#applyScript(node, data.script, `${path}.script`, options);
     }
     if (data.connections) {
-      this.#applyConnections(node, data.connections, `${path}.connections`);
+      pendingConnections.push({ node, connections: data.connections, path: `${path}.connections` });
     }
     return node;
   }
@@ -500,6 +519,11 @@ export class Game_SceneCore {
     path: string,
     options: InstantiateOptions,
     stack: ReadonlyArray<string>,
+    pendingConnections: Array<{
+      readonly node: Node;
+      readonly connections: ReadonlyArray<SignalConnectionData>;
+      readonly path: string;
+    }>,
   ): Node {
     if (stack.includes(data.scene)) {
       throw new RangeError(`${path}: circular scene reference "${[...stack, data.scene].join(' -> ')}".`);
@@ -509,7 +533,21 @@ export class Game_SceneCore {
       throw new TypeError(`${path}: scene "${data.scene}" is not loaded. Call loadScene() or registerScene() first.`);
     }
     const overriddenTemplate: SceneNodeData = { ...template, id: data.id };
-    const root = this.#restore(overriddenTemplate, `${path}<${data.scene}>`, options, [...stack, data.scene]);
+    const instanceConnections: Array<{
+      readonly node: Node;
+      readonly connections: ReadonlyArray<SignalConnectionData>;
+      readonly path: string;
+    }> = [];
+    const root = this.#restore(
+      overriddenTemplate,
+      `${path}<${data.scene}>`,
+      options,
+      [...stack, data.scene],
+      instanceConnections,
+    );
+    for (const entry of instanceConnections) {
+      this.#applyConnections(entry.node, entry.connections, entry.path);
+    }
 
     this.#instances.set(root, {
       scene: data.scene,
@@ -542,14 +580,14 @@ export class Game_SceneCore {
     }
     if (data.children) {
       for (const [i, child] of data.children.entries()) {
-        root.addChild(this.#restore(child, `${path}.children[${i}]`, options, stack));
+        root.addChild(this.#restore(child, `${path}.children[${i}]`, options, stack, pendingConnections));
       }
     }
     if (data.script) {
       this.#applyScript(root, data.script, `${path}.script`, options);
     }
     if (data.connections) {
-      this.#applyConnections(root, data.connections, `${path}.connections`);
+      pendingConnections.push({ node: root, connections: data.connections, path: `${path}.connections` });
     }
     return root;
   }

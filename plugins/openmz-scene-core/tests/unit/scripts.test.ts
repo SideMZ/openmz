@@ -368,4 +368,27 @@ describe('node scripts (script: { source, props? })', () => {
     root.updateTree(0.25);
     expect(ticks).toHaveLength(4);
   });
+
+  it('calls onReady for scripts attached while a previously readied node is out of the tree', () => {
+    const events: Array<string> = [];
+    const scene = new Game_SceneCore();
+    const scriptDef = defineScript({
+      onEnterTree: () => events.push('enter'),
+      onReady: () => events.push('ready'),
+      onExitTree: () => events.push('exit'),
+    });
+    scene.registerScript('reattach', scriptDef);
+
+    const root = new Node2D('root');
+    const child = new Node2D('child');
+    root.addChild(child);
+    root.activateTree();
+    root.removeChild(child);
+
+    child.attachScript('reattach', scriptDef);
+    expect(events).toEqual([]);
+
+    root.addChild(child);
+    expect(events).toEqual(['enter', 'ready']);
+  });
 });
