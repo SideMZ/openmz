@@ -1,7 +1,7 @@
 import { Bounds, Container, Point, RenderLayer, Texture } from 'pixi.js';
 import { afterEach, assert, expect, expectTypeOf, it, vi } from 'vitest';
 import { Game_SceneCore, Node, Node2D, ResourceManager } from '@openmz/plugin-scene-core';
-import type { JsonValue } from '@openmz/plugin-scene-core';
+import type { AnyNodeScriptDef, JsonValue } from '@openmz/plugin-scene-core';
 import type { MapSceneSaveData } from '../../src/map-scenes';
 import type { MapSpriteView } from '../../src/map-renderer';
 
@@ -1060,3 +1060,192 @@ it('drives node onUpdate with configurable fixedDeltaTime and timeScale', () => 
   expect($gameMapScenes.timeScale).toBe(1);
   expect($gameMapScenes.fixedDeltaTime).toBeCloseTo(1 / 120, 10);
 });
+
+it('blocks Scene_Map.isReady and prevents Scene_Map.onMapLoaded from overwriting a save while restoring uncached scripts', async () => {
+  const { Prop } = await import('@openmz/plugin-scene-core');
+  const { scene, MapScene, dataManager, catchException } = setup({
+    1: { scene: 'res://data/scenes/Map001.json' },
+  });
+  const ScriptedProp = Node.make({
+    type: 'ScriptedProp',
+    extends: Node2D,
+    exports: {
+      texture: Prop.resource({ default: '', kind: 'texture' }),
+    },
+  });
+  scene.register(ScriptedProp);
+
+  const bound = vi.fn();
+  scene.extendNode('ScriptedProp', {
+    views: {
+      'openmz-scene-map/2d'() {
+        bound();
+      },
+    },
+  });
+
+  const scriptReady = vi.fn();
+  let resolveScript!: (value: AnyNodeScriptDef) => void;
+  const loadScript = vi.spyOn(ResourceManager, 'loadScript').mockImplementation(
+    () =>
+      new Promise<AnyNodeScriptDef>((resolve) => {
+        resolveScript = resolve;
+      }),
+  );
+
+  let resolveTexture!: (value: Texture) => void;
+  const getTexture = vi.spyOn(ResourceManager, 'getTexture').mockReturnValue(undefined);
+  const loadTexture = vi.spyOn(ResourceManager, 'loadTexture').mockImplementation(
+    () =>
+      new Promise<Texture>((resolve) => {
+        resolveTexture = (value) => {
+          getTexture.mockReturnValue(value);
+          resolve(value);
+        };
+      }),
+  );
+
+  const loadJson = vi.spyOn(ResourceManager, 'loadJson');
+
+  dataManager.extractSaveContents({
+    mapId: 1,
+    openmzSceneMap2d: {
+      1: {
+        type: 'Node',
+        id: 'map1',
+        props: {},
+        children: [
+          {
+            type: 'ScriptedProp',
+            id: 'chest',
+            props: { x: 144, y: 96, visible: true, texture: 'res://img/props/Chest.png' },
+            script: { source: 'res://data/scripts/chest.js', props: { opened: true } },
+            children: [],
+          },
+        ],
+      },
+    },
+  });
+
+  // Cold-start load enters Scene_Map while the saved script is still loading.
+  const mapScene = new MapScene();
+  mapScene.onMapLoaded();
+  expect(loadScript).toHaveBeenCalledExactlyOnceWith('res://data/scripts/chest.js', undefined);
+  expect(loadJson).not.toHaveBeenCalled();
+  expect(mapScene.isReady()).toBe(false);
+  expect($gameMapScenes.root(1)).toBeUndefined();
+
+  // Finish loading script: tree is instantiated, texture preload begins, isReady stays false with no flicker.
+  resolveScript({
+    props: { opened: Prop.bool({ default: false }) },
+    onReady(ctx) {
+      scriptReady(ctx.props.opened);
+    },
+  });
+  await vi.waitFor(() => expect(loadTexture).toHaveBeenCalledExactlyOnceWith('res://img/props/Chest.png'));
+  expect(loadJson).not.toHaveBeenCalled();
+  expect(mapScene.isReady()).toBe(false);
+  expect(bound).not.toHaveBeenCalled();
+
+  // Finish loading texture: Scene_Map becomes ready and mounts the restored saved tree.
+  resolveTexture(Texture.EMPTY);
+  await vi.waitFor(() => expect(mapScene.isReady()).toBe(true));
+  expect(loadJson).not.toHaveBeenCalled();
+  expect(scriptReady).toHaveBeenCalledExactlyOnceWith(true);
+  expect(bound).toHaveBeenCalledTimes(1);
+  expect($gameMapScenes.currentRoot()?.getNode('chest')?.scriptProps).toEqual({ opened: true });
+  expect(catchException).not.toHaveBeenCalled();
+  mapScene.destroy();
+});
+
+it('loads an unsaved current map from map meta after restoring uncached scripts for other saved maps', async () => {
+  const { MapScene, dataManager, catchException } = setup({
+    1: { scene: 'res://data/scenes/Map001.json' },
+  });
+
+  let resolveScript!: (value: AnyNodeScriptDef) => void;
+  vi.spyOn(ResourceManager, 'loadScript').mockImplementation(
+    () =>
+      new Promise<AnyNodeScriptDef>((resolve) => {
+        resolveScript = resolve;
+      }),
+  );
+  const loadJson = vi.spyOn(ResourceManager, 'loadJson').mockResolvedValueOnce({
+    type: 'Oak',
+    id: 'fresh_map1',
+    props: {},
+    children: [],
+  });
+
+  dataManager.extractSaveContents({
+    mapId: 1,
+    openmzSceneMap2d: {
+      2: {
+        type: 'Oak',
+        id: 'saved_map2',
+        props: {},
+        script: { source: 'res://data/scripts/map2.js' },
+        children: [],
+      },
+    },
+  });
+
+  const mapScene = new MapScene();
+  mapScene.onMapLoaded();
+  expect(mapScene.isReady()).toBe(false);
+  expect(loadJson).not.toHaveBeenCalled();
+
+  resolveScript({});
+  await vi.waitFor(() => expect(mapScene.isReady()).toBe(true));
+  expect(loadJson).toHaveBeenCalledExactlyOnceWith('res://data/scenes/Map001.json');
+  expect($gameMapScenes.root(1)?.id).toBe('fresh_map1');
+  expect($gameMapScenes.root(2)?.id).toBe('saved_map2');
+  expect(catchException).not.toHaveBeenCalled();
+  mapScene.destroy();
+});
+
+it.each(['resolve', 'reject'] as const)(
+  'ignores an obsolete cold-start save restore when its script load finishes with %s',
+  async (result) => {
+    const { dataManager, catchException } = setup();
+    let resolveScript!: (value: AnyNodeScriptDef) => void;
+    let rejectScript!: (error: Error) => void;
+    vi.spyOn(ResourceManager, 'loadScript').mockImplementationOnce(
+      () =>
+        new Promise<AnyNodeScriptDef>((resolve, reject) => {
+          resolveScript = resolve;
+          rejectScript = reject;
+        }),
+    );
+
+    const previous = $gameMapScenes;
+    dataManager.extractSaveContents({
+      mapId: 1,
+      openmzSceneMap2d: {
+        1: {
+          type: 'Oak',
+          id: 'stale_oak',
+          props: {},
+          script: { source: 'res://data/scripts/stale.js' },
+          children: [],
+        },
+      },
+    });
+    expect(previous.isReady(1)).toBe(false);
+
+    // Start a new game before the old save's script finishes loading.
+    dataManager.createGameObjects();
+    expect($gameMapScenes.isReady(1)).toBe(true);
+
+    if (result === 'resolve') {
+      resolveScript({});
+    } else {
+      rejectScript(new Error('obsolete script load'));
+    }
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(previous.root(1)).toBeUndefined();
+    expect($gameMapScenes.root(1)).toBeUndefined();
+    expect(catchException).not.toHaveBeenCalled();
+  },
+);
