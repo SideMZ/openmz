@@ -1,6 +1,7 @@
 import { Type } from 'typebox';
 import type { ResourceManager as SceneResourceManager } from './resource/manager.ts';
 import { Game_SceneCore, PackedScene } from './scene/scene.ts';
+import { SceneSerializer } from './scene/serializer.ts';
 
 export { Control, CONTROL_MOUSE_FILTERS } from './node/control.ts';
 export type { ControlMouseFilter, ControlRect } from './node/control.ts';
@@ -18,9 +19,12 @@ export type { Node2DRenderLayer, ResolvedRenderLayer } from './node/node-2d.ts';
 export { Sprite2D, sprite2DRegionSchema } from './node/sprite-2d.ts';
 export type { Sprite2DRegion } from './node/sprite-2d.ts';
 export { ResourceManager } from './resource/manager.ts';
+export type { LoadResourceOptions } from './resource/manager.ts';
 export { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from './resource/uri.ts';
 export type { NodeExtension, NodeViewBinder, NodeViewBindings, SceneView, SceneViewMap } from './scene/extension.ts';
-export { Game_SceneCore, PackedScene };
+export { NodeRegistry } from './scene/registry.ts';
+export type { NodeResources } from './scene/registry.ts';
+export { Game_SceneCore, PackedScene, SceneSerializer };
 export type {
   InstantiateOptions,
   LoadSceneOptions,

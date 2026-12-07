@@ -5,6 +5,7 @@ import { TileYSortRegistry } from '../tile/ysort.ts';
 export const DEFAULT_FIXED_DELTA_TIME = 1 / 60;
 
 export type MapSceneSaveData = Record<number, SceneNodeData>;
+export type MapSceneStatus = 'idle' | 'restoring' | 'loading' | 'ready' | 'error';
 
 declare global {
   var $gameMapScenes: Game_MapScenes;
@@ -46,18 +47,29 @@ export function readMapSceneUri(dataMap: Pick<RMMZ.DataMap, 'meta'> | null | und
 export class Game_MapScenes {
   readonly #scene: Game_SceneCore;
   readonly #tileYSort: TileYSortRegistry;
+  readonly #resolveSceneUri?: (mapId: number) => string | undefined;
   readonly #roots = new Map<number, Node>();
   readonly #pendingLoads = new Map<number, Promise<Node | undefined>>();
-  readonly #pendingRestoreUris = new Map<number, string>();
   #pendingRestore?: Promise<void>;
   #activeMapId?: number;
+  #status: MapSceneStatus = 'idle';
   #generation = 0;
   #fixedDeltaTime = DEFAULT_FIXED_DELTA_TIME;
   #timeScale = 1;
 
-  constructor(scene: Game_SceneCore, tileYSort = new TileYSortRegistry()) {
+  constructor(
+    scene: Game_SceneCore,
+    tileYSort = new TileYSortRegistry(),
+    resolveSceneUri?: (mapId: number) => string | undefined,
+  ) {
     this.#scene = scene;
     this.#tileYSort = tileYSort;
+    this.#resolveSceneUri = resolveSceneUri;
+  }
+
+  /** Current lifecycle status of the map scene coordinator. */
+  get status(): MapSceneStatus {
+    return this.#status;
   }
 
   /** Registry of tileset-image ySort rules promoted into `z = 3` `Tilemap` row layers. */
@@ -116,6 +128,7 @@ export class Game_MapScenes {
     this.#roots.set(mapId, root);
     if (this.#activeMapId === mapId) {
       root.activateTree();
+      this.#status = 'ready';
     }
     return root;
   }
@@ -138,6 +151,7 @@ export class Game_MapScenes {
     if (textures.length === 0 && atlases.length === 0) {
       return onReady();
     }
+    this.#status = 'loading';
     return Promise.all([
       ...textures.map((uri) => ResourceManager.loadTexture(uri)),
       ...atlases.map((uri) => ResourceManager.loadAtlas(uri)),
@@ -149,6 +163,9 @@ export class Game_MapScenes {
         return onReady();
       },
       (error: unknown) => {
+        if (generation === this.#generation) {
+          this.#status = 'error';
+        }
         if (rethrowForCurrentGen ? generation === this.#generation : true) {
           throw error;
         }
@@ -192,6 +209,7 @@ export class Game_MapScenes {
         () => {
           if (this.#activeMapId === mapId) {
             existing.activateTree();
+            this.#status = 'ready';
           }
           return existing;
         },
@@ -202,9 +220,14 @@ export class Game_MapScenes {
       }
       return trackPending ? this.#trackPending(mapId, result) : result;
     }
+
     if (!sceneUri) {
+      if (this.#activeMapId === mapId) {
+        this.#status = 'ready';
+      }
       return undefined;
     }
+
     if (trackPending) {
       const pending = this.#pendingLoads.get(mapId);
       if (pending) {
@@ -213,6 +236,7 @@ export class Game_MapScenes {
     }
 
     const generation = this.#generation;
+    this.#status = 'loading';
     const task = ResourceManager.loadJson(sceneUri).then(
       (raw) => {
         if (generation !== this.#generation) {
@@ -231,6 +255,7 @@ export class Game_MapScenes {
       },
       (error: unknown) => {
         if (generation === this.#generation) {
+          this.#status = 'error';
           throw error;
         }
         return undefined;
@@ -246,15 +271,13 @@ export class Game_MapScenes {
     }
     if (!Number.isSafeInteger(mapId) || mapId <= 0) {
       this.#activeMapId = undefined;
+      this.#status = 'idle';
       return undefined;
     }
     this.#activeMapId = mapId;
 
     const pendingRestore = this.#pendingRestore;
     if (pendingRestore) {
-      if (sceneUri) {
-        this.#pendingRestoreUris.set(mapId, sceneUri);
-      }
       const pending = this.#pendingLoads.get(mapId);
       if (pending) {
         return pending;
@@ -264,9 +287,8 @@ export class Game_MapScenes {
         if (generation !== this.#generation || this.#activeMapId !== mapId) {
           return undefined;
         }
-        const uri = this.#pendingRestoreUris.get(mapId) ?? sceneUri;
-        this.#pendingRestoreUris.delete(mapId);
-        return this.#activateResolvedMap(mapId, uri, false);
+        const resolvedUri = sceneUri ?? this.#resolveSceneUri?.(mapId);
+        return this.#activateResolvedMap(mapId, resolvedUri, false);
       });
       return this.#trackPending(mapId, task);
     }
@@ -277,10 +299,10 @@ export class Game_MapScenes {
   reset(): void {
     this.currentRoot()?.deactivateTree();
     this.#activeMapId = undefined;
+    this.#status = 'idle';
     this.#generation++;
     this.#timeScale = 1;
     this.#pendingRestore = undefined;
-    this.#pendingRestoreUris.clear();
     this.#roots.clear();
     this.#pendingLoads.clear();
   }
@@ -297,6 +319,7 @@ export class Game_MapScenes {
     this.reset();
     if (data !== undefined && data !== null) {
       if (!isPlainObject(data)) {
+        this.#status = 'error';
         throw new TypeError('Invalid OpenMzSceneMap2D save data.');
       }
       const entries = Object.entries(data).map(([key, serialized]) => ({
@@ -318,6 +341,7 @@ export class Game_MapScenes {
             ? currentMapId
             : undefined;
         this.#activeMapId = targetMapId;
+        this.#status = 'restoring';
 
         const restoreTask = Promise.all([...uncachedScripts].map((uri) => this.#scene.loadScript(uri))).then(
           () => {
@@ -336,6 +360,7 @@ export class Game_MapScenes {
               this.#pendingRestore = undefined;
             }
             if (generation === this.#generation) {
+              this.#status = 'error';
               throw error;
             }
           },
@@ -343,16 +368,19 @@ export class Game_MapScenes {
         this.#pendingRestore = restoreTask;
 
         if (targetMapId === undefined) {
-          return restoreTask.then(() => undefined);
+          return restoreTask.then(() => {
+            if (generation === this.#generation) {
+              this.#status = 'idle';
+            }
+            return undefined;
+          });
         }
 
         const task = restoreTask.then(() => {
           if (generation !== this.#generation || this.#activeMapId !== targetMapId) {
             return undefined;
           }
-          const uri = this.#pendingRestoreUris.get(targetMapId);
-          this.#pendingRestoreUris.delete(targetMapId);
-          return this.#activateResolvedMap(targetMapId, uri, false);
+          return this.#activateResolvedMap(targetMapId, this.#resolveSceneUri?.(targetMapId), false);
         });
         return this.#trackPending(targetMapId, task);
       }

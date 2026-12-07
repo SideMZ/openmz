@@ -193,6 +193,7 @@ function setup(mapMeta: Record<number, Record<string, string | boolean>> = {}) {
 }
 
 afterEach(() => {
+  ResourceManager.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

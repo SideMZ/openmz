@@ -1,0 +1,122 @@
+import { Type } from 'typebox';
+import type { TObject } from 'typebox';
+import { Guard } from 'typebox/guard';
+import { Control } from '../node/control.ts';
+import { Node } from '../node/node.ts';
+import type { NodeConstructor } from '../node/node.ts';
+import { Node2D } from '../node/node-2d.ts';
+import { Sprite2D } from '../node/sprite-2d.ts';
+import { getEditorMeta } from '../script/props.ts';
+import { installNodeExtension, NodeViewRegistry, validateNodeRegistration } from './extension.ts';
+import type { NodeExtension, SceneView } from './extension.ts';
+
+interface ResourceExportField {
+  readonly key: string;
+  readonly kind: 'texture' | 'atlas';
+}
+
+export interface NodeResources {
+  readonly textures: Array<string>;
+  readonly atlases: Array<string>;
+}
+
+function isSubclassOf(ctor: NodeConstructor, base: NodeConstructor): boolean {
+  for (
+    let proto: unknown = Object.getPrototypeOf(ctor.prototype);
+    Guard.IsObject(proto);
+    proto = Object.getPrototypeOf(proto)
+  ) {
+    if (Object.is(proto, base.prototype)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export class NodeRegistry {
+  readonly types = new Map<string, NodeConstructor>();
+  readonly #schemas = new Map<string, TObject>();
+  readonly #resourceFields = new Map<string, ReadonlyArray<ResourceExportField>>();
+  readonly #views = new NodeViewRegistry();
+
+  constructor() {
+    this.register(Node);
+    this.register(Node2D);
+    this.register(Sprite2D);
+    this.register(Control);
+  }
+
+  register(node: NodeConstructor): void {
+    validateNodeRegistration(node);
+    this.types.set(node.type, node);
+    this.#schemas.set(node.type, Type.Object({ ...node.exports }, { additionalProperties: false }));
+    const fields: Array<ResourceExportField> = [];
+    for (const [key, schema] of Object.entries(node.exports)) {
+      const kind = getEditorMeta(schema)?.resource?.kind;
+      if (kind === 'texture') {
+        fields.push({ key, kind: 'texture' });
+      } else if (kind === 'atlas') {
+        fields.push({ key, kind: 'atlas' });
+      }
+    }
+    this.#resourceFields.set(node.type, fields);
+  }
+
+  get(type: string): NodeConstructor | undefined {
+    return this.types.get(type);
+  }
+
+  getSchema(type: string): TObject | undefined {
+    return this.#schemas.get(type);
+  }
+
+  collectNodeResources(root: Node): NodeResources {
+    const textures = new Set<string>();
+    const atlases = new Set<string>();
+    const visit = (node: Node): void => {
+      const fields = this.#resourceFields.get(node.type);
+      if (fields && fields.length > 0) {
+        for (const { key, kind } of fields) {
+          if (!Guard.HasPropertyKey(node, key)) {
+            continue;
+          }
+          const value = node[key];
+          if (typeof value === 'string' && value.length > 0) {
+            if (kind === 'texture') {
+              textures.add(value);
+            } else {
+              atlases.add(value);
+            }
+          }
+        }
+      }
+      for (const child of node.children) {
+        visit(child);
+      }
+    };
+    visit(root);
+    return { textures: [...textures], atlases: [...atlases] };
+  }
+
+  extendNode<Host extends Node = Node>(type: string, extension: NodeExtension<Host>): void;
+  extendNode<Host extends Node, Views>(type: string, extension: NodeExtension<Host, Views>): void;
+  extendNode<Host extends Node, Views>(type: string, extension: NodeExtension<Host, Views>): void {
+    const target = this.types.get(type);
+    if (!target) {
+      throw new TypeError(`Cannot extend unknown node type "${type}". Register it first.`);
+    }
+    const subclasses = [...this.types.values()].filter((ctor) => isSubclassOf(ctor, target));
+    installNodeExtension(target, extension, this.#views, subclasses);
+  }
+
+  resolveNodeView<Channel extends string>(
+    node: Node,
+    channel: Channel,
+  ): ((view: SceneView<Channel>) => () => void) | undefined {
+    return this.#views.resolve(node, channel);
+  }
+
+  bindNodeView<Channel extends string>(node: Node, channel: Channel, view: SceneView<Channel>): () => void {
+    return this.#views.bind(node, channel, view);
+  }
+}

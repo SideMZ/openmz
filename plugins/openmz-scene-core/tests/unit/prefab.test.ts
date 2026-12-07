@@ -53,6 +53,7 @@ const oakPrefab = {
 } satisfies InlineSceneNodeData;
 
 afterEach(() => {
+  ResourceManager.clear();
   vi.restoreAllMocks();
 });
 

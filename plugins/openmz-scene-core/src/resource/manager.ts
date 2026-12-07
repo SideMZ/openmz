@@ -1,6 +1,6 @@
 import { Guard } from 'typebox/guard';
-import { isJsonValue } from '../schema/schema.ts';
-import type { JsonValue } from '../schema/schema.ts';
+import { collectSceneRefs, collectScriptRefs, isJsonValue, isScriptUri, readSceneData } from '../schema/schema.ts';
+import type { JsonValue, SceneNodeData } from '../schema/schema.ts';
 import { validateNodeScriptDef } from '../script/script.ts';
 import type { AnyNodeScriptDef } from '../script/script.ts';
 import { normalizeResourceDir, resolveRelativeUrl, resolveResourceUri, ResourceNotFoundError } from './uri.ts';
@@ -8,6 +8,10 @@ import { normalizeResourceDir, resolveRelativeUrl, resolveResourceUri, ResourceN
 type Texture = InstanceType<typeof PIXI.Texture>;
 type Spritesheet = InstanceType<typeof PIXI.Spritesheet>;
 type SpritesheetData = ConstructorParameters<typeof PIXI.Spritesheet>[1];
+
+export interface LoadResourceOptions {
+  reload?: boolean;
+}
 
 async function fetchResource(url: string, uri: string): Promise<Response> {
   let response: Response;
@@ -54,8 +58,11 @@ export class ResourceManager {
   static #cacheGeneration = 0;
   static readonly #loadedTextures = new Map<string, Texture>();
   static readonly #loadedAtlases = new Map<string, Spritesheet>();
+  static readonly #loadedScenes = new Map<string, SceneNodeData>();
+  static readonly #loadedScripts = new Map<string, AnyNodeScriptDef>();
   static readonly #pendingTextures = new Map<string, Promise<Texture>>();
   static readonly #pendingAtlases = new Map<string, Promise<Spritesheet>>();
+  static readonly #pendingScripts = new Map<string, Promise<AnyNodeScriptDef>>();
   static readonly #pixiAssetUrls = new Set<string>();
 
   constructor() {
@@ -112,16 +119,159 @@ export class ResourceManager {
     }
   }
 
-  static async loadScript(uri: string, options?: { readonly reload?: boolean }): Promise<AnyNodeScriptDef> {
+  static registerScript(source: string, def: unknown): AnyNodeScriptDef {
+    if (typeof source !== 'string' || source.trim().length === 0) {
+      throw new TypeError('Script source must be a non-empty string.');
+    }
+    if (isScriptUri(source)) {
+      resolveResourceUri(source, '');
+    }
+    const validated = validateNodeScriptDef(def, `registerScript("${source}")`);
+    this.#loadedScripts.set(source, validated);
+    return validated;
+  }
+
+  static getScript(source: string): AnyNodeScriptDef | undefined {
+    return this.#loadedScripts.get(source);
+  }
+
+  static clearScripts(): void {
+    this.#loadedScripts.clear();
+    this.#pendingScripts.clear();
+  }
+
+  static async loadScript(uri: string, options?: LoadResourceOptions): Promise<AnyNodeScriptDef> {
     const resolved = this.resolve(uri);
+    if (!options?.reload) {
+      const cached = this.#loadedScripts.get(uri);
+      if (cached) {
+        return cached;
+      }
+      const pending = this.#pendingScripts.get(uri);
+      if (pending) {
+        return pending;
+      }
+    }
+
+    const generation = this.#cacheGeneration;
     const href =
       typeof location !== 'undefined' && typeof location.href === 'string'
         ? new URL(resolved, location.href).href
         : resolved;
     const targetUrl = options?.reload ? `${href}${href.includes('?') ? '&' : '?'}t=${Date.now()}` : href;
-    const mod: unknown = await import(/* @vite-ignore */ targetUrl);
-    const raw = Guard.IsObject(mod) && 'default' in mod ? mod.default : mod;
-    return validateNodeScriptDef(raw, `loadScript("${uri}")`);
+
+    const task = (async () => {
+      const mod: unknown = await import(/* @vite-ignore */ targetUrl);
+      const raw = Guard.IsObject(mod) && 'default' in mod ? mod.default : mod;
+      const validated = validateNodeScriptDef(raw, `loadScript("${uri}")`);
+      if (generation === this.#cacheGeneration) {
+        this.#loadedScripts.set(uri, validated);
+      }
+      return validated;
+    })();
+
+    this.#pendingScripts.set(uri, task);
+    const cleanup = () => {
+      if (this.#pendingScripts.get(uri) === task) {
+        this.#pendingScripts.delete(uri);
+      }
+    };
+    void task.then(cleanup, cleanup);
+    return task;
+  }
+
+  static async preloadScriptRefs(data: SceneNodeData, options?: LoadResourceOptions): Promise<void> {
+    const refs = collectScriptRefs(data);
+    if (refs.length === 0) {
+      return;
+    }
+    await Promise.all(refs.map((uri) => this.loadScript(uri, options)));
+  }
+
+  static registerScene(uri: string, data: unknown): SceneNodeData {
+    resolveResourceUri(uri, '');
+    const parsed = readSceneData(data);
+    this.#loadedScenes.set(uri, parsed);
+    return structuredClone(parsed);
+  }
+
+  static getScene(uri: string): SceneNodeData | undefined {
+    const data = this.#loadedScenes.get(uri);
+    return data ? structuredClone(data) : undefined;
+  }
+
+  static clearScenes(): void {
+    this.#loadedScenes.clear();
+  }
+
+  static async loadSceneData(uri: string, options?: LoadResourceOptions): Promise<SceneNodeData> {
+    resolveResourceUri(uri, '');
+    const generation = this.#cacheGeneration;
+    const cached = options?.reload ? undefined : this.#loadedScenes.get(uri);
+    const data = cached ?? readSceneData(await this.loadJson(uri));
+    await this.preloadSceneRefs(data, uri, options);
+    if (!cached && generation === this.#cacheGeneration) {
+      this.#loadedScenes.set(uri, data);
+    }
+    return data;
+  }
+
+  static async loadOptionalSceneData(uri: string, options?: LoadResourceOptions): Promise<SceneNodeData | undefined> {
+    resolveResourceUri(uri, '');
+    const raw = await this.loadOptionalJson(uri);
+    if (raw === undefined) {
+      return undefined;
+    }
+    const data = readSceneData(raw);
+    await this.preloadSceneRefs(data, uri, options);
+    return data;
+  }
+
+  static async preloadSceneRefs(data: SceneNodeData, rootUri?: string, options?: LoadResourceOptions): Promise<void> {
+    const generation = this.#cacheGeneration;
+    const pending = new Map<string, Promise<SceneNodeData>>();
+    const loadRef = (uri: string): Promise<SceneNodeData> => {
+      resolveResourceUri(uri, '');
+      if (!options?.reload) {
+        const cached = this.#loadedScenes.get(uri);
+        if (cached) {
+          return Promise.resolve(cached);
+        }
+      }
+      const existing = pending.get(uri);
+      if (existing) {
+        return existing;
+      }
+      const task = this.loadJson(uri).then((raw) => {
+        const parsed = readSceneData(raw);
+        if (generation === this.#cacheGeneration) {
+          this.#loadedScenes.set(uri, parsed);
+        }
+        return parsed;
+      });
+      pending.set(uri, task);
+      return task;
+    };
+
+    const visit = async (nodeData: SceneNodeData, ancestors: ReadonlyArray<string>): Promise<void> => {
+      const sceneRefs = collectSceneRefs(nodeData);
+      const scriptRefs = collectScriptRefs(nodeData);
+      const tasks: Array<Promise<unknown>> = [];
+      for (const uri of scriptRefs) {
+        tasks.push(this.loadScript(uri, options));
+      }
+      for (const ref of sceneRefs) {
+        if (ancestors.includes(ref)) {
+          throw new RangeError(`Circular scene reference detected: ${[...ancestors, ref].join(' -> ')}.`);
+        }
+        tasks.push(loadRef(ref).then((childData) => visit(childData, [...ancestors, ref])));
+      }
+      if (tasks.length > 0) {
+        await Promise.all(tasks);
+      }
+    };
+
+    await visit(data, rootUri ? [rootUri] : []);
   }
 
   static getTexture(uri: string): Texture | undefined {
@@ -179,8 +329,11 @@ export class ResourceManager {
     this.#cacheGeneration++;
     this.#loadedTextures.clear();
     this.#loadedAtlases.clear();
+    this.#loadedScenes.clear();
+    this.#loadedScripts.clear();
     this.#pendingTextures.clear();
     this.#pendingAtlases.clear();
+    this.#pendingScripts.clear();
     this.#pixiAssetUrls.clear();
   }
 
@@ -194,8 +347,11 @@ export class ResourceManager {
       const url = this.resolve(uri);
       this.#loadedTextures.delete(url);
       this.#loadedAtlases.delete(url);
+      this.#loadedScenes.delete(uri);
+      this.#loadedScripts.delete(uri);
       this.#pendingTextures.delete(url);
       this.#pendingAtlases.delete(url);
+      this.#pendingScripts.delete(uri);
       const tracked = this.#pixiAssetUrls.delete(url);
       if (tracked && canUnloadPixi) {
         await PIXI.Assets.unload(url);

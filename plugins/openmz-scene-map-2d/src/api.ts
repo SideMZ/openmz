@@ -20,7 +20,7 @@ export { registerCollisionPluginCommands } from './runtime/commands.ts';
 export { installSceneMap2D } from './runtime/hooks.ts';
 export type { SceneMap2DInstallOptions } from './runtime/hooks.ts';
 export { DEFAULT_FIXED_DELTA_TIME, Game_MapScenes, readMapSceneUri } from './runtime/map-scenes.ts';
-export type { MapSceneSaveData } from './runtime/map-scenes.ts';
+export type { MapSceneSaveData, MapSceneStatus } from './runtime/map-scenes.ts';
 
 export { CAMERA_SNAP_EPSILON, MapCamera2D, snapCameraPixel } from './render/camera.ts';
 export type { MapCameraPoint, MapCameraRect, MapCameraSource, ReadonlyMapCamera2D } from './render/camera.ts';

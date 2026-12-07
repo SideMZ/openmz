@@ -28,6 +28,7 @@ describe('node scripts (script: { source, props? })', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     ResourceManager.resourceDir = '';
+    ResourceManager.clear();
     while (tempDirs.length > 0) {
       const dir = tempDirs.pop();
       if (dir) {

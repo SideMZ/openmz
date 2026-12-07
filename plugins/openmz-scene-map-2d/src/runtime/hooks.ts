@@ -24,93 +24,123 @@ export interface SceneMap2DInstallOptions {
   readonly tileCollisions?: ReadonlyArray<TileCollisionMappingConfig>;
 }
 
-function activateCurrentMap(mapId: number): void {
-  let sceneUri: string | undefined;
+function safeReadMapSceneUri(): string | undefined {
   try {
-    sceneUri = readMapSceneUri(globalThis.$dataMap);
+    return readMapSceneUri(globalThis.$dataMap);
   } catch (error) {
     SceneManager.catchException(error);
-    return;
+    return undefined;
   }
-  void $gameMapScenes.activateMap(mapId, sceneUri).catch((error: unknown) => {
-    SceneManager.catchException(error);
-  });
-}
-
-function prepareActiveTileCollisions(): void {
-  const world = globalThis.$gameMapCollision;
-  if (!world) {
-    return;
-  }
-  void world.prepareTileCollisions().catch((error: unknown) => {
-    SceneManager.catchException(error);
-  });
 }
 
 export function installSceneMap2D(options: SceneMap2DInstallOptions = {}): void {
   const { tileYSortMappings = [], spatialCellSize = 96, actionReach = 16, tileCollisions = [] } = options;
+  let mapScenes: Game_MapScenes | undefined;
+  let collisionWorld: MapCollisionWorld | undefined;
+  let preparedMapId: number | undefined;
+
   const sharedTileYSort = new TileYSortRegistry(tileYSortMappings);
   const sharedTileRegistry = new TileCollisionRegistry(
     tileCollisions,
     () => globalThis.$gameScene,
-    () => globalThis.$gameMapScenes?.tileYSort ?? sharedTileYSort,
+    () => mapScenes?.tileYSort ?? sharedTileYSort,
   );
 
+  const enterMap = (mapId: number): void => {
+    if (!mapScenes) {
+      return;
+    }
+    let sceneUri: string | undefined;
+    try {
+      sceneUri = readMapSceneUri(globalThis.$dataMap);
+    } catch (error) {
+      SceneManager.catchException(error);
+      return;
+    }
+    void mapScenes.activateMap(mapId, sceneUri).catch((error: unknown) => {
+      SceneManager.catchException(error);
+    });
+  };
+
+  const prepareTileCollisions = (mapId: number, forceInvalidate = false): void => {
+    if (!collisionWorld) {
+      return;
+    }
+    if (forceInvalidate) {
+      collisionWorld.invalidateTileCache();
+    } else if (preparedMapId === mapId && collisionWorld.isTileCollisionsReady()) {
+      return;
+    }
+    preparedMapId = mapId;
+    void collisionWorld.prepareTileCollisions().catch((error: unknown) => {
+      SceneManager.catchException(error);
+    });
+  };
+
   Tilemap.prototype._compareChildOrder = compareTilemapChildren;
-  installTileYSort(() => globalThis.$gameMapScenes?.tileYSort ?? sharedTileYSort);
+  installTileYSort(() => mapScenes?.tileYSort ?? sharedTileYSort);
 
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the DataManager receiver and earlier plugins.
   const { createGameObjects, makeSaveContents, extractSaveContents } = DataManager;
   DataManager.createGameObjects = function () {
-    globalThis.$gameMapScenes?.reset();
-    globalThis.$gameMapCollision?.dispose();
+    mapScenes?.reset();
+    collisionWorld?.dispose();
+    preparedMapId = undefined;
     createGameObjects.call(this);
-    globalThis.$gameMapScenes = new Game_MapScenes($gameScene, sharedTileYSort);
-    globalThis.$gameMapCollision = new MapCollisionWorld({
+
+    const nextScenes = new Game_MapScenes($gameScene, sharedTileYSort, safeReadMapSceneUri);
+    const nextCollision = new MapCollisionWorld({
       cellSize: spatialCellSize,
       actionReach,
-      rootProvider: () => $gameMapScenes.currentRoot(),
+      rootProvider: () => nextScenes.currentRoot(),
       tileMapProvider: () => $gameMap,
       tileCollisionRegistry: sharedTileRegistry,
     });
+    mapScenes = nextScenes;
+    collisionWorld = nextCollision;
+    globalThis.$gameMapScenes = nextScenes;
+    globalThis.$gameMapCollision = nextCollision;
   };
   DataManager.makeSaveContents = function () {
     const contents = makeSaveContents.call(this);
-    contents.openmzSceneMap2d = $gameMapScenes.makeSaveData();
+    if (mapScenes) {
+      contents.openmzSceneMap2d = mapScenes.makeSaveData();
+    }
     return contents;
   };
   DataManager.extractSaveContents = function (contents) {
     extractSaveContents.call(this, contents);
-    void $gameMapScenes.restoreSaveData(contents.openmzSceneMap2d, $gameMap.mapId()).catch((error: unknown) => {
-      SceneManager.catchException(error);
-    });
+    preparedMapId = undefined;
+    if (mapScenes) {
+      void mapScenes.restoreSaveData(contents.openmzSceneMap2d, $gameMap.mapId()).catch((error: unknown) => {
+        SceneManager.catchException(error);
+      });
+    }
   };
 
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the map receiver and earlier plugins.
   const { setup, changeTileset, refreshTileEvents, update: updateMap } = Game_Map.prototype;
   Game_Map.prototype.setup = function (mapId) {
     setup.call(this, mapId);
-    activateCurrentMap(mapId);
-    globalThis.$gameMapCollision?.invalidateTileCache();
-    prepareActiveTileCollisions();
+    enterMap(mapId);
+    prepareTileCollisions(mapId, true);
   };
   if (typeof changeTileset === 'function') {
     Game_Map.prototype.changeTileset = function (tilesetId) {
       changeTileset.call(this, tilesetId);
-      globalThis.$gameMapCollision?.invalidateTileCache();
-      prepareActiveTileCollisions();
+      prepareTileCollisions(this.mapId(), true);
     };
   }
   if (typeof refreshTileEvents === 'function') {
     Game_Map.prototype.refreshTileEvents = function () {
       refreshTileEvents.call(this);
-      globalThis.$gameMapCollision?.invalidateTileCache();
+      collisionWorld?.invalidateTileCache();
     };
   }
   Game_Map.prototype.update = function (sceneActive) {
     updateMap.call(this, sceneActive);
     if (sceneActive) {
-      $gameMapScenes.update();
+      mapScenes?.update();
     }
   };
 
@@ -147,7 +177,7 @@ export function installSceneMap2D(options: SceneMap2DInstallOptions = {}): void 
     const layers = new MapLayerHost(this._baseSprite, this._tilemap);
     const renderer = new MapRenderer($gameScene, this._tilemap, layers.promptLayer, camera);
     this._mapScene2D = { mapId, camera, layers, renderer };
-    renderer.update($gameMapScenes.root(mapId), true);
+    renderer.update(mapScenes?.root(mapId), true);
   };
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the spriteset receiver and earlier plugins.
   const { update, destroy } = Spriteset_Map.prototype;
@@ -156,7 +186,7 @@ export function installSceneMap2D(options: SceneMap2DInstallOptions = {}): void 
     if (this._mapScene2D) {
       const { camera, renderer, mapId } = this._mapScene2D;
       const cameraMoved = camera.sync($gameMap);
-      renderer.update($gameMapScenes.root(mapId), cameraMoved);
+      renderer.update(mapScenes?.root(mapId), cameraMoved);
     }
   };
   Spriteset_Map.prototype.destroy = function (options) {
@@ -177,8 +207,12 @@ export function installSceneMap2D(options: SceneMap2DInstallOptions = {}): void 
   const { onMapLoaded, createSpriteset, isReady } = Scene_Map.prototype;
   Scene_Map.prototype.onMapLoaded = function () {
     onMapLoaded.call(this);
-    activateCurrentMap($gameMap.mapId());
-    prepareActiveTileCollisions();
+    const mapId = $gameMap.mapId();
+    // Cold-start save loads enter Scene_Map without calling Game_Map.setup().
+    if (mapScenes && !mapScenes.root(mapId) && mapScenes.isReady(mapId) && mapScenes.status !== 'error') {
+      enterMap(mapId);
+    }
+    prepareTileCollisions(mapId, false);
   };
   Scene_Map.prototype.createSpriteset = function () {
     createSpriteset.call(this);
@@ -189,16 +223,16 @@ export function installSceneMap2D(options: SceneMap2DInstallOptions = {}): void 
       return false;
     }
     const mapId = $gameMap.mapId();
-    if (!$gameMapScenes.isReady(mapId)) {
+    if (mapScenes && !mapScenes.isReady(mapId)) {
       return false;
     }
-    if (globalThis.$gameMapCollision && !globalThis.$gameMapCollision.isTileCollisionsReady()) {
+    if (collisionWorld && !collisionWorld.isTileCollisionsReady()) {
       return false;
     }
     const mounted = this._spriteset?._mapScene2D;
     if (mounted && mounted.mapId === mapId) {
       const cameraMoved = mounted.camera.sync($gameMap);
-      mounted.renderer.update($gameMapScenes.root(mapId), cameraMoved);
+      mounted.renderer.update(mapScenes?.root(mapId), cameraMoved);
     }
     return true;
   };
