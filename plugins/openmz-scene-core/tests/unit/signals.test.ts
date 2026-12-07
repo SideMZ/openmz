@@ -1,5 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createSignal, defineSignal, flushDeferredSignals, Game_SceneCore, Node, Node2D, Prop } from '../../src/api';
+import {
+  createSignal,
+  defineScript,
+  defineSignal,
+  flushDeferredSignals,
+  Game_SceneCore,
+  Node,
+  Node2D,
+  Prop,
+} from '../../src/api';
+import type { ConnectionChangeKind, SignalConnectionData } from '../../src/api';
 
 class ButtonNode extends Node.make({
   type: 'ButtonNode',
@@ -274,5 +284,247 @@ describe('Godot-style signal system', () => {
     root.addChild(extra);
     expect(added).toHaveBeenCalledWith(extra);
     expect(child.parent).toBe(root);
+  });
+
+  it('cleans up broken cross-tree connections on removeChild while preserving intact subtree connections', () => {
+    const scene = new Game_SceneCore();
+    scene.register(ButtonNode);
+    scene.register(LampNode);
+
+    const root = new Node2D('root');
+    const button = root.addChild(new ButtonNode('button'));
+    const lamp = root.addChild(new LampNode('lamp'));
+    const group = root.addChild(new Node2D('group'));
+    const innerBtn = group.addChild(new ButtonNode('innerBtn'));
+    const innerLamp = group.addChild(new LampNode('innerLamp'));
+
+    const events: Array<ConnectionChangeKind> = [];
+    root.connectionsChanged.connect((kind) => events.push(kind));
+
+    root.connectAction({ from: 'button', signal: 'pressed', to: 'lamp', action: 'toggleProp', args: ['lit'] });
+    // Group owns both an internal connection and an external upward connection via "..".
+    group.connectAction({
+      from: 'innerBtn',
+      signal: 'pressed',
+      to: 'innerLamp',
+      action: 'toggleProp',
+      args: ['lit'],
+    });
+    group.connectAction({
+      from: 'innerBtn',
+      signal: 'pressed',
+      to: '../lamp',
+      action: 'setProp',
+      args: ['label', 'from-group'],
+    });
+
+    expect(lamp.getIncomingConnections()).toHaveLength(2);
+    expect(button.getOutgoingConnections()).toHaveLength(1);
+
+    // Removing lamp breaks root's connection and group's "../lamp" connection.
+    lamp.invokeAction('removeSelf');
+    expect(root.connections).toHaveLength(0);
+    expect(lamp.getIncomingConnections()).toHaveLength(0);
+    expect(button.getOutgoingConnections()).toHaveLength(0);
+    expect(group.connections).toHaveLength(1);
+    expect(events).toEqual(['added', 'removed']);
+
+    // Serializing and restoring root succeeds because dangling connections were pruned.
+    const restored = scene.instantiate(structuredClone(scene.serialize(root)));
+    expect(restored.connections).toHaveLength(0);
+
+    // Detaching and reparenting group preserves its internal self-contained connection.
+    const newParent = new Node2D('other');
+    root.removeChild(group);
+    expect(group.connections).toHaveLength(1);
+    newParent.addChild(group);
+
+    innerBtn.emitSignal('pressed', 'hero');
+    expect(innerLamp.lit).toBe(true);
+  });
+
+  it('cleans up script signal channels and invalid connections on detachScript or script replacement', () => {
+    const root = new Node2D('root');
+    const emitter = root.addChild(new Node2D('emitter'));
+    const target = root.addChild(new LampNode('target'));
+
+    const scriptChanges: Array<string | undefined> = [];
+    emitter.scriptChanged.connect((src) => scriptChanges.push(src));
+
+    const scriptA = defineScript({
+      signals: {
+        ping: defineSignal<[value: string]>(),
+        onlyA: defineSignal(),
+      },
+      actions: {
+        actA() {},
+        shared() {},
+      },
+    });
+    const scriptB = defineScript({
+      signals: {
+        ping: defineSignal<[value: string]>(),
+      },
+      actions: {
+        shared() {},
+      },
+    });
+
+    emitter.attachScript('scriptA', scriptA);
+    expect(scriptChanges).toEqual(['scriptA']);
+
+    const dynamicHits: Array<unknown> = [];
+    emitter.connectDynamic('onlyA', (...args) => dynamicHits.push(args));
+
+    root.connectAction({ from: 'emitter', signal: 'ping', to: 'target', action: 'setProp', args: ['label', 'pinged'] });
+    root.connectAction({ from: 'emitter', signal: 'onlyA', to: 'target', action: 'toggleProp', args: ['lit'] });
+    root.connectAction({ from: 'target', signal: 'propertyChanged', to: 'emitter', action: 'actA' });
+    root.connectAction({ from: 'target', signal: 'propertyChanged', to: 'emitter', action: 'shared' });
+    expect(root.connections).toHaveLength(4);
+
+    // Replacing scriptA with scriptB keeps connections for `ping` and `shared`, prunes `onlyA` and `actA`.
+    emitter.attachScript('scriptB', scriptB);
+    expect(scriptChanges).toEqual(['scriptA', 'scriptB']);
+    expect(root.connections).toHaveLength(2);
+    expect(root.connections.map((c) => `${c.signal}:${c.action}`)).toEqual(['ping:setProp', 'propertyChanged:shared']);
+    emitter.emitDynamic('ping', 'ok');
+    expect(target.label).toBe('pinged');
+
+    // Re-attaching scriptA does not revive orphaned dynamic listeners from the previous attachment.
+    emitter.attachScript('scriptA', scriptA);
+    emitter.emitDynamic('onlyA');
+    expect(dynamicHits).toEqual([]);
+
+    // Full detachScript clears remaining script signal channels and connections.
+    expect(emitter.detachScript()).toBe(true);
+    expect(scriptChanges).toEqual(['scriptA', 'scriptB', 'scriptA', undefined]);
+    expect(root.connections).toHaveLength(0);
+    expect(emitter.hasSignal('ping')).toBe(false);
+  });
+
+  it('supports runtime user signals, dynamic signal APIs, and signal/action introspection', async () => {
+    const root = new Node2D('root');
+    const actor = root.addChild(new Node2D('actor'));
+    const lamp = root.addChild(new LampNode('lamp'));
+
+    const damaged = actor.addUserSignal<[amount: number]>('damaged', {
+      args: ['amount'],
+      description: 'Runtime custom damage signal.',
+    });
+
+    expect(actor.hasSignal('damaged')).toBe(true);
+    expect(actor.hasUserSignal('damaged')).toBe(true);
+    expect(actor.getSignalDefs()).toHaveProperty('damaged');
+    expect(actor.getActionDefs()).toHaveProperty('show');
+
+    // Cannot shadow class signals or duplicate user signals.
+    expect(() => actor.addUserSignal('propertyChanged')).toThrow(/already exists/);
+    expect(() => actor.addUserSignal('damaged')).toThrow(/already exists/);
+    expect(() => actor.addUserSignal('  ')).toThrow(/non-empty string/);
+
+    const typedHits: Array<number> = [];
+    const dynamicHits: Array<Array<unknown>> = [];
+    damaged.connect((amount) => typedHits.push(amount));
+    actor.connectDynamic('damaged', (...args) => dynamicHits.push(args));
+
+    // Non-persistent declarative connection works at runtime without polluting serialize().
+    root.connectAction(
+      { from: 'actor', signal: 'damaged', to: 'lamp', action: 'toggleProp', args: ['lit'] },
+      { persistent: false },
+    );
+    expect(root.connections).toHaveLength(0);
+    expect(lamp.getIncomingConnections()).toHaveLength(1);
+    expect(lamp.getIncomingConnections()[0]?.persistent).toBe(false);
+
+    const waiting = actor.waitForDynamic('damaged');
+    damaged.emit(25);
+    await expect(waiting).resolves.toEqual([25]);
+    expect(typedHits).toEqual([25]);
+    expect(dynamicHits).toEqual([[25]]);
+    expect(lamp.lit).toBe(true);
+
+    // Removing the user signal clears its channel and unbinds declarative connections.
+    expect(actor.removeUserSignal('damaged')).toBe(true);
+    expect(actor.removeUserSignal('damaged')).toBe(false);
+    expect(actor.hasSignal('damaged')).toBe(false);
+    expect(lamp.getIncomingConnections()).toHaveLength(0);
+    expect(() => damaged.emit(10)).toThrow(/unknown signal/);
+    expect(() => actor.emitDynamic('damaged', 10)).toThrow(/unknown signal/);
+  });
+
+  it('supports atomic replaceConnection, connectionsChanged events, and non-persistent serialization', () => {
+    const scene = new Game_SceneCore();
+    scene.register(ButtonNode);
+    scene.register(LampNode);
+
+    const root = new Node2D('root');
+    const button = root.addChild(new ButtonNode('button'));
+    const lamp = root.addChild(new LampNode('lamp'));
+
+    const log: Array<[ConnectionChangeKind, string | undefined]> = [];
+    root.connectionsChanged.connect((kind, conn) => {
+      log.push([kind, conn?.action]);
+    });
+
+    const first: SignalConnectionData = {
+      from: 'button',
+      signal: 'pressed',
+      to: 'lamp',
+      action: 'setProp',
+      args: ['label', 'v1'],
+    };
+    const second: SignalConnectionData = {
+      from: 'button',
+      signal: 'pressed',
+      to: 'lamp',
+      action: 'toggleProp',
+      args: ['lit'],
+    };
+    const updatedFirst: SignalConnectionData = {
+      from: 'button',
+      signal: 'pressed',
+      to: 'lamp',
+      action: 'setProp',
+      args: ['label', 'v2'],
+    };
+
+    root.connectAction(first);
+    root.connectAction(second);
+    root.connectAction({ from: 'button', signal: 'pressed', to: 'lamp', action: 'hide' }, { persistent: false });
+
+    // Invalid replacement fails atomically and keeps original connection intact.
+    expect(() =>
+      root.replaceConnection(first, {
+        from: 'button',
+        signal: 'pressed',
+        to: 'missing',
+        action: 'hide',
+      }),
+    ).toThrow(/target "missing" not found/);
+    expect(root.connections).toEqual([first, second]);
+
+    // Valid replacement preserves original order in root.connections.
+    root.replaceConnection(first, updatedFirst);
+    expect(root.connections).toEqual([updatedFirst, second]);
+
+    // Expanded serialize includes only persistent connections.
+    const serialized = scene.serialize(root);
+    expect(serialized.connections).toEqual([updatedFirst, second]);
+
+    button.emitSignal('pressed', 'hero');
+    expect(lamp.label).toBe('v2');
+    expect(lamp.lit).toBe(true);
+    expect(lamp.visible).toBe(false);
+
+    root.clearConnections();
+    expect(root.connections).toHaveLength(0);
+    expect(lamp.getIncomingConnections()).toHaveLength(0);
+    expect(log).toEqual([
+      ['added', 'setProp'],
+      ['added', 'toggleProp'],
+      ['added', 'hide'],
+      ['updated', 'setProp'],
+      ['cleared', undefined],
+    ]);
   });
 });

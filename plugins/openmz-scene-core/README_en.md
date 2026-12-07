@@ -144,6 +144,25 @@ declare module './surface' {
 }
 ```
 
+## Signals, Actions & Serializable Connections (Godot-style)
+
+- **Declarative Metadata**: `Node.make` supports `signals` and `actions` fields that merge down the inheritance chain just like `exports`. `Node` provides built-in `childAdded` / `childRemoved` / `propertyChanged` / `connectionsChanged` / `scriptChanged` signals and `setProp` / `toggleProp` / `removeSelf` actions, while `Node2D` adds `show` / `hide` / `toggleVisible`. Call `getSignalDefs()` / `getActionDefs()` to introspect all merged signal and action metadata on a node.
+- **Node Signal API & Dynamic User Signals**: Supports strongly typed `node.connect(signal, listener, { oneShot, deferred })`, `node.disconnect(...)`, `node.emitSignal(signal, ...args)`, and `await node.waitFor(signal)`; deferred deliveries can be flushed synchronously via `flushDeferredSignals()`. At runtime, use `node.addUserSignal(name, def)` / `node.removeUserSignal(name)` to add or remove per-instance user signals, and use `connectDynamic` / `disconnectDynamic` / `emitDynamic` / `waitForDynamic` / `getDynamicSignal` to work with user or script signals by name.
+- **Declarative Connections & Save Persistence**: Call `owner.connectAction({ from, signal, to, action, args, oneShot, deferred }, { persistent? })` or declare a `connections` array directly in scene JSON to wire nodes by relative path (`getNode`). Supports atomic updates via `replaceConnection`, disconnection via `disconnectAction` / `clearConnections`, and bidirectional inspection via `getIncomingConnections()` / `getOutgoingConnections()`. `persistent` defaults to `true` (saved with `serialize()` and diffed/isolated per `SceneInstance`); setting `{ persistent: false }` creates runtime-only connections excluded from saves. Connections are automatically cleaned up when `oneShot` fires, when a script is detached/replaced, or when `removeChild` breaks a cross-tree path—while intact connections inside a detached subtree are preserved for reparenting.
+
+## Attached Node Scripts (`script: { source, props? }`)
+
+Nodes support attaching custom behavior via `script: { source, props? }`, exposing signals and actions to plugin users:
+
+- **Two Sources**:
+  - Registered script names: `$gameScene.registerScript('secretDoor', defineScript({ ... }))`, referenced in JSON as `{ "source": "secretDoor", "props": { "opened": false } }`.
+  - `res://` ESM modules: referenced in JSON as `{ "source": "res://scripts/secret-door.js", "props": { ... } }`, automatically preloaded via native `import()` during `loadScene()` / `preloadSceneRefs()` and map load/save restoration (compatible with NW.js `chrome-extension://` same-origin relative imports).
+- **Script Definition**: `defineScript({ target?, props?, signals?, setup?(ctx), onEnterTree?(ctx), onReady?(ctx), onUpdate?(ctx, dt), onExitTree?(ctx), actions? })`.
+  - `props` reuse `Prop` / TypeBox schemas, validating values automatically and persisting with scenes and save files;
+  - `setup(ctx)` returns per-instance runtime state `ctx.state` (not persisted in saves);
+  - Subscriptions created via `ctx.connect(...)` are automatically cleaned up on `detachScript()`;
+  - Script-declared `signals` and `actions` plug directly into the `connections` lookup chain.
+
 ## Lifecycle
 
 1. Offline tree edits only change parent-child links. On activation, parents enter before children and children become ready before parents; on deactivation, children exit before parents. Re-activating re-enters nodes, while `onReady` runs at most once per node.

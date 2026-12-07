@@ -146,9 +146,9 @@ declare module './surface' {
 
 ## 信号、动作与可序列化连线（Godot 风格）
 
-- **声明元信息**：`Node.make` 支持 `signals` 与 `actions` 字段，与 `exports` 一样自动沿继承链合并。`Node` 内置 `childAdded` / `childRemoved` / `propertyChanged` 信号和 `setProp` / `toggleProp` / `removeSelf` 动作，`Node2D` 额外提供 `show` / `hide` / `toggleVisible` 动作。
-- **节点级信号 API**：支持 `node.connect(signal, listener, { oneShot, deferred })`、`node.disconnect(...)`、`node.emitSignal(signal, ...args)` 与 `await node.waitFor(signal)`；延迟派发可通过 `flushDeferredSignals()` 同步刷新。
-- **声明式连线与存档持久化**：在节点上调用 `owner.connectAction({ from, signal, to, action, args, oneShot, deferred })` 或直接在场景 JSON 的 `connections` 字段中声明，按相对路径（`getNode`）绑定节点；支持随 `serialize()` 存入存档、支持 `SceneInstance` 预制体隔离与差量保存，`oneShot` 触发后会自动从活跃连线中移除。
+- **声明元信息**：`Node.make` 支持 `signals` 与 `actions` 字段，与 `exports` 一样自动沿继承链合并。`Node` 内置 `childAdded` / `childRemoved` / `propertyChanged` / `connectionsChanged` / `scriptChanged` 信号和 `setProp` / `toggleProp` / `removeSelf` 动作，`Node2D` 额外提供 `show` / `hide` / `toggleVisible` 动作。可通过 `getSignalDefs()` / `getActionDefs()` 查询节点当前合并后的信号与动作元信息。
+- **节点级信号 API 与动态用户信号**：支持强类型的 `node.connect(signal, listener, { oneShot, deferred })`、`node.disconnect(...)`、`node.emitSignal(signal, ...args)` 与 `await node.waitFor(signal)`；延迟派发可通过 `flushDeferredSignals()` 同步刷新。运行时可通过 `node.addUserSignal(name, def)` / `node.removeUserSignal(name)` 动态增删实例级用户信号，并通过 `connectDynamic` / `disconnectDynamic` / `emitDynamic` / `waitForDynamic` / `getDynamicSignal` 按名称访问用户信号或脚本信号。
+- **声明式连线与存档持久化**：在节点上调用 `owner.connectAction({ from, signal, to, action, args, oneShot, deferred }, { persistent? })` 或直接在场景 JSON 的 `connections` 字段中声明，按相对路径（`getNode`）绑定节点；支持 `replaceConnection` 原子替换、`disconnectAction` / `clearConnections` 断开，以及 `getIncomingConnections()` / `getOutgoingConnections()` 双向查询。`persistent` 默认为 `true`（随 `serialize()` 存入存档并支持 `SceneInstance` 预制体隔离与差量保存），设为 `false` 时仅在运行时生效不进存档；`oneShot` 触发、脚本卸载或节点移出导致路径失效时会自动清理相关连线，同时保留整棵迁移子树内部的自洽连线。
 
 ## 节点挂载脚本（`script: { source, props? }`）
 

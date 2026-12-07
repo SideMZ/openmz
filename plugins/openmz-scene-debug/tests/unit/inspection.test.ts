@@ -128,6 +128,14 @@ describe('node inspection and boolean live edit', () => {
 
     const connSection = bodyInfo.sections.find((section) => section.title === '信号连线 (1)');
     expect(connSection?.fields).toEqual([{ label: '#1', value: '..ping → ..disable [单次]' }]);
+    // Self-owned connection is not duplicated into incoming connections.
+    expect(bodyInfo.sections.find((section) => section.title.startsWith('入向连线'))).toBeUndefined();
+
+    // External connection owned by root appears in body's incoming connections section.
+    root.connectAction({ from: '.', signal: 'propertyChanged', to: 'wall', action: 'disable' }, { persistent: false });
+    const bodyInfoWithIncoming = inspectNode(body);
+    const incomingSection = bodyInfoWithIncoming.sections.find((section) => section.title === '入向连线 (1)');
+    expect(incomingSection?.fields).toEqual([{ label: '#1', value: '[root] ..propertyChanged → wall.disable [临时]' }]);
 
     const polyInfo = inspectNode(poly);
     const shapeSection = polyInfo.sections.find((section) => section.title === '形状');

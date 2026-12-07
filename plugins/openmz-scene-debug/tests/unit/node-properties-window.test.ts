@@ -1,4 +1,4 @@
-import { Game_SceneCore, getEditorMeta, Node2D } from '@openmz/plugin-scene-core';
+import { defineScript, defineSignal, Game_SceneCore, getEditorMeta, Node2D } from '@openmz/plugin-scene-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 class MockBitmap {
@@ -164,6 +164,62 @@ describe('Window_NodeProperties', () => {
     const node = new Node2D('hero');
     win.sync(node);
     expect(win.overallHeight()).toBeGreaterThan(0);
+
+    win.destroy();
+  });
+
+  it('refreshes automatically on runtime connectionsChanged and scriptChanged signals', async () => {
+    class MockRectangle {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      constructor(x: number, y: number, width: number, height: number) {
+        this.x = x;
+        this.y = y;
+        this.width = width;
+        this.height = height;
+      }
+    }
+    vi.stubGlobal('Rectangle', MockRectangle);
+    vi.stubGlobal('Window_Scrollable', MockWindowScrollable);
+    vi.stubGlobal('Window_HorzCommand', MockWindowScrollable);
+    vi.stubGlobal('Window_Base', MockWindowScrollable);
+    vi.stubGlobal('$gameSystem', { mainFontSize: () => 26 });
+    vi.stubGlobal('ColorManager', { normalColor: () => '#fff', systemColor: () => '#8cf' });
+    vi.stubGlobal('Graphics', { frameCount: 0 });
+    vi.stubGlobal('TouchInput', { x: 0, y: 0, isClicked: () => false });
+
+    const scene = new Game_SceneCore();
+    vi.stubGlobal('$gameScene', scene);
+    vi.stubGlobal('OpenMz', { SceneCore: { getEditorMeta } });
+
+    const { Window_NodeProperties } = await import('../../src/ui/node-properties-window');
+    const win = new Window_NodeProperties(new Rectangle(0, 0, 320, 180));
+
+    const root = new Node2D('root');
+    const hero = root.addChild(new Node2D('hero'));
+    win.sync(hero);
+    const initialHeight = win.overallHeight();
+
+    // Attaching a script triggers scriptChanged and expands the properties layout.
+    const script = defineScript({ signals: { ping: defineSignal() } });
+    scene.registerScript('heroScript', script);
+    hero.attachScript('heroScript', script);
+    win.sync(hero);
+    const withScriptHeight = win.overallHeight();
+    expect(withScriptHeight).toBeGreaterThan(initialHeight);
+
+    // Adding an ancestor connection targeting hero triggers incoming connections refresh.
+    root.connectAction({ from: 'hero', signal: 'ping', to: 'hero', action: 'hide' });
+    win.sync(hero);
+    const withIncomingHeight = win.overallHeight();
+    expect(withIncomingHeight).toBeGreaterThan(withScriptHeight);
+
+    // Detaching the script prunes the connection and shrinks the layout back to initialHeight.
+    hero.detachScript();
+    win.sync(hero);
+    expect(win.overallHeight()).toBe(initialHeight);
 
     win.destroy();
   });

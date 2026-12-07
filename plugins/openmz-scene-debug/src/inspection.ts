@@ -430,6 +430,31 @@ function collectConnectionsSection(node: Node): NodeInspectionSection | undefine
   return { title: `信号连线 (${connections.length})`, fields };
 }
 
+function collectIncomingConnectionsSection(node: Node): NodeInspectionSection | undefined {
+  const incoming = node.getIncomingConnections().filter((entry) => entry.owner !== node);
+  if (incoming.length === 0) {
+    return undefined;
+  }
+  const fields: Array<NodeField> = incoming.map(({ owner, connection, persistent }, index) => {
+    const flags: Array<string> = [];
+    if (connection.oneShot) {
+      flags.push('单次');
+    }
+    if (connection.deferred) {
+      flags.push('延迟');
+    }
+    if (!persistent) {
+      flags.push('临时');
+    }
+    const suffix = flags.length > 0 ? ` [${flags.join(',')}]` : '';
+    return {
+      label: `#${index + 1}`,
+      value: `[${owner.id}] ${connection.from}.${connection.signal} → ${connection.to}.${connection.action}${suffix}`,
+    };
+  });
+  return { title: `入向连线 (${incoming.length})`, fields };
+}
+
 export function applyNodeFieldEdit(node: Node, edit: NodeFieldEdit): boolean {
   if (edit.kind === 'boolean' && edit.target === 'node') {
     if (node.hasAction('toggleProp')) {
@@ -482,6 +507,10 @@ export function inspectNode(node: Node): NodeInspection {
   const connectionsSection = collectConnectionsSection(node);
   if (connectionsSection) {
     sections.push(connectionsSection);
+  }
+  const incomingConnectionsSection = collectIncomingConnectionsSection(node);
+  if (incomingConnectionsSection) {
+    sections.push(incomingConnectionsSection);
   }
 
   return {

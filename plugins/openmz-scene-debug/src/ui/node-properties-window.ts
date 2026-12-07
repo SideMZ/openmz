@@ -191,12 +191,14 @@ export class Window_NodeProperties extends Window_Scrollable {
       node.propertyChanged.connect(this.#markDirty),
       node.childAdded.connect(this.#markDirty),
       node.childRemoved.connect(this.#markDirty),
+      node.connectionsChanged.connect(this.#markDirty),
+      node.scriptChanged.connect(this.#markDirty),
     );
-    if (isSpatialNode(node)) {
-      for (let ancestor = node.parent; ancestor; ancestor = ancestor.parent) {
-        if (isSpatialNode(ancestor)) {
-          this.#disconnects.push(ancestor.propertyChanged.connect(this.#markDirty));
-        }
+    const spatial = isSpatialNode(node);
+    for (let ancestor = node.parent; ancestor; ancestor = ancestor.parent) {
+      this.#disconnects.push(ancestor.connectionsChanged.connect(this.#markDirty));
+      if (spatial && isSpatialNode(ancestor)) {
+        this.#disconnects.push(ancestor.propertyChanged.connect(this.#markDirty));
       }
     }
   }

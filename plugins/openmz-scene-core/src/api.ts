@@ -11,7 +11,14 @@ export type {
   DefineNodeOptions,
 } from './nodes/define-node';
 export { Node } from './nodes/node';
-export type { NodeConstructor } from './nodes/node';
+export type {
+  BoundSignalConnection,
+  ConnectActionOptions,
+  ConnectionChangeKind,
+  NodeActionMeta,
+  NodeActionMetaMap,
+  NodeConstructor,
+} from './nodes/node';
 export { NODE_2D_RENDER_LAYERS, Node2D } from './nodes/node-2d';
 export type { Node2DRenderLayer, ResolvedRenderLayer } from './nodes/node-2d';
 export { getEditorMeta, Prop } from './nodes/props';
