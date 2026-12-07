@@ -1,6 +1,10 @@
-import type { buildActionProbeShape, shapeBounds } from '@openmz/plugin-scene-collision-2d';
 import type { getEditorMeta, SceneTree2D } from '@openmz/plugin-scene-core';
-import type { snapCameraPixel as mapSnapCameraPixel } from '@openmz/plugin-scene-map-2d';
+import type {
+  buildActionProbeShape,
+  MAP_LAYER_ORDER,
+  shapeBounds,
+  snapCameraPixel as mapSnapCameraPixel,
+} from '@openmz/plugin-scene-map-2d';
 
 interface SceneCoreRuntime {
   readonly SceneTree2D?: typeof SceneTree2D;
@@ -8,11 +12,8 @@ interface SceneCoreRuntime {
 }
 
 interface SceneMap2DRuntime {
-  readonly MAP_LAYER_ORDER?: { readonly DEBUG?: number };
+  readonly MAP_LAYER_ORDER?: Partial<Record<keyof typeof MAP_LAYER_ORDER, number>>;
   readonly snapCameraPixel?: typeof mapSnapCameraPixel;
-}
-
-interface SceneCollision2DRuntime {
   readonly shapeBounds?: typeof shapeBounds;
   readonly buildActionProbeShape?: typeof buildActionProbeShape;
 }
@@ -20,7 +21,6 @@ interface SceneCollision2DRuntime {
 interface OpenMzRuntimeNamespace {
   readonly SceneCore?: SceneCoreRuntime;
   readonly SceneMap2D?: SceneMap2DRuntime;
-  readonly SceneCollision2D?: SceneCollision2DRuntime;
 }
 
 declare global {
@@ -36,10 +36,6 @@ export function getSceneCoreRuntime(): SceneCoreRuntime | undefined {
 
 export function getSceneMap2DRuntime(): SceneMap2DRuntime | undefined {
   return globalThis.OpenMz?.SceneMap2D;
-}
-
-export function getSceneCollision2DRuntime(): SceneCollision2DRuntime | undefined {
-  return globalThis.OpenMz?.SceneCollision2D;
 }
 
 /** Reuse `OpenMz.SceneMap2D.snapCameraPixel` when loaded, with a standalone fallback for vanilla maps. */

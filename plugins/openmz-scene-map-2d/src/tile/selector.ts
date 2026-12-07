@@ -36,6 +36,10 @@ const INDEX_RE = /^#(\d+)$/;
 const SHAPE_NUM_RE = /^(\d+)$/;
 const SHAPE_RANGE_RE = /^(\d+)\.\.(\d+)$/;
 
+export function normalizeTilesetImageName(name: string): string {
+  return name.trim().replace(/\.png$/i, '');
+}
+
 function parseShapeFilter(raw: string): Array<number> {
   const rangeMatch = SHAPE_RANGE_RE.exec(raw);
   if (rangeMatch) {

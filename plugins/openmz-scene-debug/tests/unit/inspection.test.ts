@@ -1,4 +1,4 @@
-import { PolygonShape2D, RectShape2D, SolidBody2D, TriggerArea2D } from '@openmz/plugin-scene-collision-2d';
+import { PolygonShape2D, RectShape2D, SolidBody2D, TriggerArea2D } from '@openmz/plugin-scene-map-2d';
 import {
   defineScript,
   defineSignal,

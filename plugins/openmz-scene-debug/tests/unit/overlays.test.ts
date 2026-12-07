@@ -1,3 +1,4 @@
+import { Game_SceneCore, Node2D, SceneTree2D } from '@openmz/plugin-scene-core';
 import {
   buildActionProbeShape,
   MapCollisionWorld,
@@ -6,8 +7,7 @@ import {
   SolidBody2D,
   TileCollider2D,
   TileCollisionRegistry,
-} from '@openmz/plugin-scene-collision-2d';
-import { Game_SceneCore, Node2D, SceneTree2D } from '@openmz/plugin-scene-core';
+} from '@openmz/plugin-scene-map-2d';
 import type { ReadonlyMapCamera2D } from '@openmz/plugin-scene-map-2d';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEBUG_OVERLAY_CHANNEL } from '../../src/api.ts';
@@ -162,7 +162,7 @@ describe('debug overlays and custom debug view channel', () => {
     vi.unstubAllGlobals();
   });
 
-  it('reuses SceneCollision2D helpers and highlights selected collider nodes', () => {
+  it('reuses SceneMap2D collision helpers and highlights selected collider nodes', () => {
     const root = new Node2D('root');
     const body = new SolidBody2D('solid');
     const rect = new RectShape2D('box');
@@ -183,7 +183,7 @@ describe('debug overlays and custom debug view channel', () => {
     const boundsSpy = vi.fn(shapeBounds);
     const probeSpy = vi.fn(buildActionProbeShape);
     vi.stubGlobal('OpenMz', {
-      SceneCollision2D: {
+      SceneMap2D: {
         shapeBounds: boundsSpy,
         buildActionProbeShape: probeSpy,
       },
@@ -306,7 +306,7 @@ describe('debug overlays and custom debug view channel', () => {
     vi.stubGlobal('$gameMapCollision', world);
     vi.stubGlobal('$gameMap', { events: () => [] });
     vi.stubGlobal('$gamePlayer', {});
-    vi.stubGlobal('OpenMz', { SceneCollision2D: { shapeBounds, buildActionProbeShape } });
+    vi.stubGlobal('OpenMz', { SceneMap2D: { shapeBounds, buildActionProbeShape } });
 
     const overlay = new CollisionOverlay();
     const camera = createCamera();

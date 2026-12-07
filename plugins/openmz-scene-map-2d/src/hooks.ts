@@ -4,12 +4,24 @@ import { compareTilemapChildren, MapRenderer } from './render/renderer.ts';
 import { installTileYSort, TileYSortRegistry } from './render/tile-ysort.ts';
 import type { TileYSortMappingConfig } from './render/tile-ysort.ts';
 import { Game_MapScenes, readMapSceneUri } from './scene/map-scenes.ts';
+import { TileCollisionRegistry } from './tile/registry.ts';
+import type { TileCollisionMappingConfig } from './tile/registry.ts';
+import { MapCollisionWorld } from './world/world.ts';
 
 declare global {
+  var $gameMapCollision: MapCollisionWorld;
+
   interface Spriteset_Map {
     _mapScene2D?: { mapId: number; camera: MapCamera2D; layers: MapLayerHost; renderer: MapRenderer };
     attachMapScene(mapId: number): void;
   }
+}
+
+export interface SceneMap2DInstallOptions {
+  readonly tileYSortMappings?: ReadonlyArray<TileYSortMappingConfig>;
+  readonly spatialCellSize?: number;
+  readonly actionReach?: number;
+  readonly tileCollisions?: ReadonlyArray<TileCollisionMappingConfig>;
 }
 
 function activateCurrentMap(mapId: number): void {
@@ -25,8 +37,25 @@ function activateCurrentMap(mapId: number): void {
   });
 }
 
-export function installSceneMap2D(tileYSortMappings: ReadonlyArray<TileYSortMappingConfig> = []): void {
+function prepareActiveTileCollisions(): void {
+  const world = globalThis.$gameMapCollision;
+  if (!world) {
+    return;
+  }
+  void world.prepareTileCollisions().catch((error: unknown) => {
+    SceneManager.catchException(error);
+  });
+}
+
+export function installSceneMap2D(options: SceneMap2DInstallOptions = {}): void {
+  const { tileYSortMappings = [], spatialCellSize = 96, actionReach = 16, tileCollisions = [] } = options;
   const sharedTileYSort = new TileYSortRegistry(tileYSortMappings);
+  const sharedTileRegistry = new TileCollisionRegistry(
+    tileCollisions,
+    () => globalThis.$gameScene,
+    () => globalThis.$gameMapScenes?.tileYSort ?? sharedTileYSort,
+  );
+
   Tilemap.prototype._compareChildOrder = compareTilemapChildren;
   installTileYSort(() => globalThis.$gameMapScenes?.tileYSort ?? sharedTileYSort);
 
@@ -34,8 +63,16 @@ export function installSceneMap2D(tileYSortMappings: ReadonlyArray<TileYSortMapp
   const { createGameObjects, makeSaveContents, extractSaveContents } = DataManager;
   DataManager.createGameObjects = function () {
     globalThis.$gameMapScenes?.reset();
+    globalThis.$gameMapCollision?.dispose();
     createGameObjects.call(this);
     globalThis.$gameMapScenes = new Game_MapScenes($gameScene, sharedTileYSort);
+    globalThis.$gameMapCollision = new MapCollisionWorld({
+      cellSize: spatialCellSize,
+      actionReach,
+      rootProvider: () => $gameMapScenes.currentRoot(),
+      tileMapProvider: () => $gameMap,
+      tileCollisionRegistry: sharedTileRegistry,
+    });
   };
   DataManager.makeSaveContents = function () {
     const contents = makeSaveContents.call(this);
@@ -50,11 +87,26 @@ export function installSceneMap2D(tileYSortMappings: ReadonlyArray<TileYSortMapp
   };
 
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the map receiver and earlier plugins.
-  const { setup, update: updateMap } = Game_Map.prototype;
+  const { setup, changeTileset, refreshTileEvents, update: updateMap } = Game_Map.prototype;
   Game_Map.prototype.setup = function (mapId) {
     setup.call(this, mapId);
     activateCurrentMap(mapId);
+    globalThis.$gameMapCollision?.invalidateTileCache();
+    prepareActiveTileCollisions();
   };
+  if (typeof changeTileset === 'function') {
+    Game_Map.prototype.changeTileset = function (tilesetId) {
+      changeTileset.call(this, tilesetId);
+      globalThis.$gameMapCollision?.invalidateTileCache();
+      prepareActiveTileCollisions();
+    };
+  }
+  if (typeof refreshTileEvents === 'function') {
+    Game_Map.prototype.refreshTileEvents = function () {
+      refreshTileEvents.call(this);
+      globalThis.$gameMapCollision?.invalidateTileCache();
+    };
+  }
   Game_Map.prototype.update = function (sceneActive) {
     updateMap.call(this, sceneActive);
     if (sceneActive) {
@@ -126,6 +178,7 @@ export function installSceneMap2D(tileYSortMappings: ReadonlyArray<TileYSortMapp
   Scene_Map.prototype.onMapLoaded = function () {
     onMapLoaded.call(this);
     activateCurrentMap($gameMap.mapId());
+    prepareActiveTileCollisions();
   };
   Scene_Map.prototype.createSpriteset = function () {
     createSpriteset.call(this);
@@ -137,6 +190,9 @@ export function installSceneMap2D(tileYSortMappings: ReadonlyArray<TileYSortMapp
     }
     const mapId = $gameMap.mapId();
     if (!$gameMapScenes.isReady(mapId)) {
+      return false;
+    }
+    if (globalThis.$gameMapCollision && !globalThis.$gameMapCollision.isTileCollisionsReady()) {
       return false;
     }
     const mounted = this._spriteset?._mapScene2D;

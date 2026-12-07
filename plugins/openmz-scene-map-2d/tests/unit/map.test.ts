@@ -151,6 +151,7 @@ function setup(mapMeta: Record<number, Record<string, string | boolean>> = {}) {
       }
     },
   );
+  vi.stubGlobal('Sprite', MapSprite);
   vi.stubGlobal('PIXI', { Container, RenderLayer });
   vi.stubGlobal('Graphics', { width: 816, height: 624 });
   vi.stubGlobal('Spriteset_Map', MapSpriteset);

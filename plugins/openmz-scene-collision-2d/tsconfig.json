@@ -1,9 +1,0 @@
-{
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": {
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "moduleDetection": "legacy",
-    "types": ["node", "nw.js", "@openmz/core"]
-  },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "openmz.config.ts", "vitest.config.ts"]
-}

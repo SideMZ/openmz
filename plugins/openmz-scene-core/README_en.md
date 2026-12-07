@@ -4,7 +4,7 @@
 
 The foundational kernel of the `OpenMzScene*` plugin series. It provides a scene-agnostic node tree, TypeBox property schemas, Prefab serialization, a unified `res://` resource loading layer, and multi-channel view extensions.
 
-Place `OpenMzSceneCore` above all plugins that depend on it (such as `OpenMzSceneMap2D`, `OpenMzSceneSprite2D`, and `OpenMzSceneCollision2D`) in the Plugin Manager. Define node classes via `OpenMz.SceneCore`, register types, serialize/instantiate scene data, and bind view channels via `$gameScene`, and resolve/load `res://` assets via the global `ResourceManager`.
+Place `OpenMzSceneCore` above all plugins that depend on it (such as `OpenMzSceneMap2D` and `OpenMzSceneSprite2D`) in the Plugin Manager. Define node classes via `OpenMz.SceneCore`, register types, serialize/instantiate scene data, and bind view channels via `$gameScene`, and resolve/load `res://` assets via the global `ResourceManager`.
 
 ## Offline Scene Tree
 

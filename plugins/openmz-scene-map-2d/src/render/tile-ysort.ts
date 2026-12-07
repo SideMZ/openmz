@@ -1,23 +1,6 @@
-const SHEET_COLUMNS = 8;
+import { normalizeTilesetImageName, parseTileSelectors, TILESET_SLOT_SPECS } from '../tile/selector.ts';
+
 const TILE_ID_A1 = 2048;
-
-interface SlotSpec {
-  readonly isAutotile: boolean;
-  readonly maxEntries: number;
-  readonly baseId: number;
-}
-
-const SLOT_SPECS: ReadonlyArray<SlotSpec> = Object.freeze([
-  { isAutotile: true, maxEntries: 16, baseId: 0 },
-  { isAutotile: true, maxEntries: 32, baseId: 16 },
-  { isAutotile: true, maxEntries: 32, baseId: 48 },
-  { isAutotile: true, maxEntries: 48, baseId: 80 },
-  { isAutotile: false, maxEntries: 128, baseId: 1536 },
-  { isAutotile: false, maxEntries: 256, baseId: 0 },
-  { isAutotile: false, maxEntries: 256, baseId: 256 },
-  { isAutotile: false, maxEntries: 256, baseId: 512 },
-  { isAutotile: false, maxEntries: 256, baseId: 768 },
-]);
 
 export interface TileYSortRule {
   readonly sortOffsetY: number;
@@ -39,111 +22,9 @@ export interface CompiledTileYSortRules {
   >;
 }
 
-interface ParsedSelector {
-  readonly localIndex: number;
-  readonly shapes?: ReadonlyArray<number>;
-}
-
-const COORD_RE = /^(\d+),(\d+)$/;
-const INDEX_RE = /^#(\d+)$/;
-const SHAPE_NUM_RE = /^(\d+)$/;
-const SHAPE_RANGE_RE = /^(\d+)\.\.(\d+)$/;
-
-function normalizeImageName(name: string): string {
-  return name.trim().replace(/\.png$/i, '');
-}
-
-function parseShapeFilter(raw: string): Array<number> {
-  const rangeMatch = SHAPE_RANGE_RE.exec(raw);
-  if (rangeMatch) {
-    const start = Math.min(Number(rangeMatch[1]), Number(rangeMatch[2]));
-    const end = Math.max(Number(rangeMatch[1]), Number(rangeMatch[2]));
-    const out: Array<number> = [];
-    for (let s = Math.max(0, start); s <= Math.min(47, end); s++) {
-      out.push(s);
-    }
-    return out;
-  }
-  const singleMatch = SHAPE_NUM_RE.exec(raw);
-  if (singleMatch) {
-    const shape = Number(singleMatch[1]);
-    return shape >= 0 && shape <= 47 ? [shape] : [];
-  }
-  return [];
-}
-
-function parseTileSelectors(expression: string): Array<ParsedSelector> {
-  const trimmed = expression.trim();
-  if (!trimmed) {
-    return [];
-  }
-  const tokens = trimmed.split(/[\s;]+/).filter((part) => part.length > 0);
-  const results: Array<ParsedSelector> = [];
-
-  for (const token of tokens) {
-    let base = token;
-    let shapes: Array<number> | undefined;
-    const lastHash = token.lastIndexOf('#');
-    if (lastHash > 0) {
-      base = token.slice(0, lastHash);
-      shapes = parseShapeFilter(token.slice(lastHash + 1));
-    }
-
-    if (base.startsWith('#')) {
-      const body = base.slice(1);
-      const rangeMatch = SHAPE_RANGE_RE.exec(body);
-      if (rangeMatch) {
-        const start = Math.min(Number(rangeMatch[1]), Number(rangeMatch[2]));
-        const end = Math.max(Number(rangeMatch[1]), Number(rangeMatch[2]));
-        for (let i = start; i <= end; i++) {
-          results.push(shapes ? { localIndex: i, shapes } : { localIndex: i });
-        }
-        continue;
-      }
-      const singleMatch = INDEX_RE.exec(base);
-      if (singleMatch) {
-        results.push(shapes ? { localIndex: Number(singleMatch[1]), shapes } : { localIndex: Number(singleMatch[1]) });
-      }
-      continue;
-    }
-
-    const parts = base.split('..');
-    if (parts.length === 1) {
-      const match = COORD_RE.exec(parts[0]);
-      if (match) {
-        const col = Number(match[1]);
-        const row = Number(match[2]);
-        if (col >= 0 && col < SHEET_COLUMNS) {
-          const localIndex = row * SHEET_COLUMNS + col;
-          results.push(shapes ? { localIndex, shapes } : { localIndex });
-        }
-      }
-    } else if (parts.length === 2) {
-      const a = COORD_RE.exec(parts[0]);
-      const b = COORD_RE.exec(parts[1]);
-      if (a && b) {
-        const minCol = Math.min(Number(a[1]), Number(b[1]));
-        const maxCol = Math.max(Number(a[1]), Number(b[1]));
-        const minRow = Math.min(Number(a[2]), Number(b[2]));
-        const maxRow = Math.max(Number(a[2]), Number(b[2]));
-        for (let row = minRow; row <= maxRow; row++) {
-          for (let col = minCol; col <= maxCol; col++) {
-            if (col >= 0 && col < SHEET_COLUMNS) {
-              const localIndex = row * SHEET_COLUMNS + col;
-              results.push(shapes ? { localIndex, shapes } : { localIndex });
-            }
-          }
-        }
-      }
-    }
-  }
-
-  return results;
-}
-
 /**
  * Manages tileset-image-based ySort rules for vanilla MZ tiles.
- * Supports both plugin-parameter mappings and external plugin sources (such as OpenMzSceneCollision2D).
+ * Supports both direct mappings and external rule sources (such as baked tile resources).
  */
 export class TileYSortRegistry {
   #baseMappings: ReadonlyArray<TileYSortMappingConfig> = [];
@@ -165,7 +46,7 @@ export class TileYSortRegistry {
     this.#invalidate();
   }
 
-  /** Register or replace ySort rules contributed by an external plugin (e.g. OpenMzSceneCollision2D). */
+  /** Register or replace ySort rules contributed by an external source (e.g. baked tile resources). */
   setExternalMappings(sourceId: string, mappings: ReadonlyArray<TileYSortMappingConfig>): void {
     const normalized = this.#normalize(mappings);
     if (normalized.length === 0) {
@@ -211,12 +92,12 @@ export class TileYSortRegistry {
       { defaultRule?: TileYSortRule; byShape?: Array<TileYSortRule | undefined> }
     >();
 
-    for (let slot = 0; slot < Math.min(tilesetNames.length, SLOT_SPECS.length); slot++) {
-      const imageName = normalizeImageName(tilesetNames[slot] ?? '');
+    for (let slot = 0; slot < Math.min(tilesetNames.length, TILESET_SLOT_SPECS.length); slot++) {
+      const imageName = normalizeTilesetImageName(tilesetNames[slot] ?? '');
       if (!imageName) {
         continue;
       }
-      const spec = SLOT_SPECS[slot];
+      const spec = TILESET_SLOT_SPECS[slot];
 
       for (const mapping of allMappings) {
         if (mapping.image !== imageName) {
@@ -276,7 +157,7 @@ export class TileYSortRegistry {
   #normalize(mappings: ReadonlyArray<TileYSortMappingConfig>): Array<TileYSortMappingConfig> {
     const out: Array<TileYSortMappingConfig> = [];
     for (const entry of mappings) {
-      const image = normalizeImageName(entry.image);
+      const image = normalizeTilesetImageName(entry.image);
       const tiles = entry.tiles.trim();
       if (!image || !tiles) {
         continue;

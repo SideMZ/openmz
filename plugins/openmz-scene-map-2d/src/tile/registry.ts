@@ -11,7 +11,8 @@ import {
   resolveAutotileTableKind,
 } from './autotile.ts';
 import type { AutotileEdgeConfig } from './autotile.ts';
-import { parseTileSelectors, TILESET_SLOT_SPECS } from './selector.ts';
+import type { TileYSortRegistry } from '../render/tile-ysort.ts';
+import { normalizeTilesetImageName, parseTileSelectors, TILESET_SLOT_SPECS } from './selector.ts';
 import type { TileCollisionMode } from './selector.ts';
 
 /** Structural subset of RMMZ `Game_Map` needed for pixel-level tile collision. */
@@ -74,10 +75,6 @@ interface BakedTemplateEntry {
 interface BakedResourceTemplate {
   readonly sheetEntries: ReadonlyArray<BakedTemplateEntry>;
   readonly prefabEntry: BakedTemplateEntry;
-}
-
-function normalizeImageName(name: string): string {
-  return name.trim().replace(/\.png$/i, '');
 }
 
 function collectLocalSolidShapes(scopeRoot: Node): Array<BakedTileShape> {
@@ -187,10 +184,13 @@ interface MutableAutotileRule {
  * Manages tileset image -> node JSON resource mappings, asynchronous loading,
  * URI-level template baking cache, and per-tileset O(1) rule assembly.
  */
+const TILE_COLLISION_YSORT_SOURCE = 'tile-collision';
+
 export class TileCollisionRegistry {
   readonly #bakedByUri = new Map<string, BakedResourceTemplate>();
   readonly #pendingByUri = new Map<string, Promise<void>>();
   readonly #sceneProvider: () => Game_SceneCore | undefined;
+  readonly #tileYSortProvider: () => TileYSortRegistry | undefined;
   #mappings: ReadonlyArray<TileCollisionMappingConfig> = [];
   #compiledKey = '';
   #compiled?: CompiledTilesetRules;
@@ -198,8 +198,10 @@ export class TileCollisionRegistry {
   constructor(
     mappings: ReadonlyArray<TileCollisionMappingConfig> = [],
     sceneProvider: () => Game_SceneCore | undefined = () => globalThis.$gameScene,
+    tileYSortProvider: () => TileYSortRegistry | undefined = () => globalThis.$gameMapScenes?.tileYSort,
   ) {
     this.#sceneProvider = sceneProvider;
+    this.#tileYSortProvider = tileYSortProvider;
     this.setMappings(mappings);
   }
 
@@ -210,7 +212,7 @@ export class TileCollisionRegistry {
   setMappings(mappings: ReadonlyArray<TileCollisionMappingConfig>): void {
     const normalized: Array<TileCollisionMappingConfig> = [];
     for (const entry of mappings) {
-      const image = normalizeImageName(entry.image);
+      const image = normalizeTilesetImageName(entry.image);
       const resource = entry.resource.trim();
       if (!image || !resource) {
         continue;
@@ -242,7 +244,7 @@ export class TileCollisionRegistry {
     this.#pendingByUri.clear();
     this.#compiledKey = '';
     this.#compiled = undefined;
-    globalThis.$gameMapScenes?.tileYSort.clearExternalMappings('openmz-scene-collision-2d');
+    this.#tileYSortProvider()?.clearExternalMappings(TILE_COLLISION_YSORT_SOURCE);
   }
 
   /** Return all mapping configs matching any image in `tilesetNames`. */
@@ -252,7 +254,7 @@ export class TileCollisionRegistry {
     }
     const activeImages = new Set<string>();
     for (const rawName of tilesetNames) {
-      const normalized = normalizeImageName(rawName);
+      const normalized = normalizeTilesetImageName(rawName);
       if (normalized) {
         activeImages.add(normalized);
       }
@@ -319,7 +321,7 @@ export class TileCollisionRegistry {
     const byAutotileKind = new Map<number, MutableAutotileRule>();
 
     for (let slot = 0; slot < Math.min(tilesetNames.length, TILESET_SLOT_SPECS.length); slot++) {
-      const imageName = normalizeImageName(tilesetNames[slot] ?? '');
+      const imageName = normalizeTilesetImageName(tilesetNames[slot] ?? '');
       if (!imageName) {
         continue;
       }
@@ -435,7 +437,7 @@ export class TileCollisionRegistry {
   }
 
   #syncYSortRules(): void {
-    const target = globalThis.$gameMapScenes?.tileYSort;
+    const target = this.#tileYSortProvider();
     if (!target) {
       return;
     }
@@ -468,6 +470,6 @@ export class TileCollisionRegistry {
         }
       }
     }
-    target.setExternalMappings('openmz-scene-collision-2d', rules);
+    target.setExternalMappings(TILE_COLLISION_YSORT_SOURCE, rules);
   }
 }

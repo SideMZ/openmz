@@ -16,7 +16,6 @@
     "@openmz/cli": "workspace:*",
     "@openmz/core": "workspace:*",
     "@openmz/plugin": "workspace:*",
-    "@openmz/plugin-scene-collision-2d": "workspace:*",
     "@openmz/plugin-scene-core": "workspace:*",
     "@openmz/plugin-scene-map-2d": "workspace:*"
   }

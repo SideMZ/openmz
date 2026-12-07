@@ -1,7 +1,7 @@
 {
   "name": "@openmz/plugin-scene-map-2d",
   "version": "2.0.0-beta.6",
-  "description": "Scene_Map runtime host for SceneCore 2D nodes with lifecycle, save persistence, shared camera, and overlay layers.",
+  "description": "Scene_Map 2D runtime for SceneCore: lifecycle, save persistence, shared camera, overlay layers, 2D collisions, tile ySort, and pixel movement.",
   "private": true,
   "type": "module",
   "exports": "./src/api.ts",

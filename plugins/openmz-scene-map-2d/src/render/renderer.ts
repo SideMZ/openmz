@@ -64,41 +64,62 @@ export function compareTilemapChildren(a: OrderedTilemapChild, b: OrderedTilemap
   return a.spriteId - b.spriteId;
 }
 
-class Sprite_MapNode extends Sprite {
-  #unbind?: () => void;
-
+interface Sprite_MapNode extends Sprite {
   readonly node: Node2D;
-  readonly _isSceneMapNode = true;
-  _sceneZIndex = 0;
-  _sceneYSort = false;
-  _sceneSortY = 0;
-  _sceneTreeOrder = 0;
+  readonly _isSceneMapNode: true;
+  _sceneZIndex: number;
+  _sceneYSort: boolean;
+  _sceneSortY: number;
+  _sceneTreeOrder: number;
+  bindView(bind: (view: MapSpriteView) => () => void, promptLayer: MapSpriteView['promptLayer']): void;
+}
 
-  constructor(node: Node2D) {
-    super();
-    this.node = node;
-    this.anchor.set(0.5, 1);
-    this.z = RENDER_LAYER_Z[node.worldRenderLayer];
-    this._sceneZIndex = node.worldZIndex;
-    this._sceneYSort = node.worldYSort;
+let cachedSpriteBase: typeof Sprite | undefined;
+let cachedSpriteMapNodeCtor: (new (node: Node2D) => Sprite_MapNode) | undefined;
+
+function getSpriteMapNodeCtor(): new (node: Node2D) => Sprite_MapNode {
+  if (cachedSpriteMapNodeCtor && cachedSpriteBase === Sprite) {
+    return cachedSpriteMapNodeCtor;
   }
+  cachedSpriteBase = Sprite;
+  const ctor = class Sprite_MapNodeImpl extends Sprite implements Sprite_MapNode {
+    #unbind?: () => void;
 
-  bindView(bind: (view: MapSpriteView) => () => void, promptLayer: MapSpriteView['promptLayer']): void {
-    this.#unbind = bind({ sprite: this, promptLayer });
-  }
+    readonly node: Node2D;
+    readonly _isSceneMapNode = true as const;
+    _sceneZIndex = 0;
+    _sceneYSort = false;
+    _sceneSortY = 0;
+    _sceneTreeOrder = 0;
 
-  override destroy(options?: PIXI.DestroyOptions): void {
-    try {
-      this.#unbind?.();
-    } finally {
-      this.#unbind = undefined;
-      // MZ refreshes the sprite when its current bitmap finishes loading, even after destruction.
-      if (this.bitmap && !this.bitmap.isReady()) {
-        this.bitmap = ImageManager.loadPicture('');
-      }
-      super.destroy(options);
+    constructor(node: Node2D) {
+      super();
+      this.node = node;
+      this.anchor.set(0.5, 1);
+      this.z = RENDER_LAYER_Z[node.worldRenderLayer];
+      this._sceneZIndex = node.worldZIndex;
+      this._sceneYSort = node.worldYSort;
     }
-  }
+
+    bindView(bind: (view: MapSpriteView) => () => void, promptLayer: MapSpriteView['promptLayer']): void {
+      this.#unbind = bind({ sprite: this, promptLayer });
+    }
+
+    override destroy(options?: PIXI.DestroyOptions): void {
+      try {
+        this.#unbind?.();
+      } finally {
+        this.#unbind = undefined;
+        // MZ refreshes the sprite when its current bitmap finishes loading, even after destruction.
+        if (this.bitmap && !this.bitmap.isReady()) {
+          this.bitmap = ImageManager.loadPicture('');
+        }
+        super.destroy(options);
+      }
+    }
+  };
+  cachedSpriteMapNodeCtor = ctor;
+  return ctor;
 }
 
 interface CachedLocalBounds {
@@ -273,13 +294,17 @@ export class MapRenderer {
   }
 
   pickNode(x: number, y: number): Node2D | undefined {
+    const SpriteMapNodeCtor = cachedSpriteMapNodeCtor;
+    if (!SpriteMapNodeCtor) {
+      return undefined;
+    }
     const children = this.#tilemap.children;
     let picked: Sprite_MapNode | undefined;
     for (let i = 0; i < children.length; i++) {
       const sprite = children[i];
       if (
         // oxlint-disable-next-line @nkzw/no-instanceof -- Only renderer-owned sprites represent scene nodes.
-        sprite instanceof Sprite_MapNode &&
+        sprite instanceof SpriteMapNodeCtor &&
         sprite.visible &&
         sprite.alpha > 0 &&
         sprite.getBounds().rectangle.contains(x, y)
@@ -319,7 +344,8 @@ export class MapRenderer {
     if (!bindView) {
       return undefined;
     }
-    const primary = new Sprite_MapNode(node);
+    const SpriteMapNodeCtor = getSpriteMapNodeCtor();
+    const primary = new SpriteMapNodeCtor(node);
     const entry: SpriteEntry = {
       node,
       primary,
@@ -358,7 +384,8 @@ export class MapRenderer {
     if (existing) {
       return existing;
     }
-    const clone = new Sprite_MapNode(entry.node);
+    const SpriteMapNodeCtor = getSpriteMapNodeCtor();
+    const clone = new SpriteMapNodeCtor(entry.node);
     applyOrdering(clone, entry);
     this.#tilemap.addChild(clone);
     clone.bindView(entry.bindView, this.#promptLayer);

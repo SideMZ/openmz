@@ -2,9 +2,9 @@
 
 [← Back to Plugins](../README_en.md) · [简体中文](./README.md) | **English**
 
-The map runtime host of the `OpenMzScene*` plugin series. It integrates `OpenMzSceneCore` 2D node trees into vanilla `Scene_Map` with map-note scene binding, map-switch lifecycle management, MZ save persistence, foot-based Y-axis Tilemap sorting, a shared quantized map camera, and an ordered overlay layer host.
+The 2D map runtime of the `OpenMzScene*` plugin series. It integrates `OpenMzSceneCore` 2D node trees into vanilla `Scene_Map` with map-note scene binding, map-switch lifecycle management, MZ save persistence, foot-based Y-axis Tilemap sorting, a shared quantized map camera, an ordered overlay layer host, two-tier 2D collision nodes and tile rules (collisions + tile ySort), spatial hashing and raycasting, and optional 8-direction pixel movement and triggers.
 
-Enable `OpenMzSceneCore` first, then `OpenMzSceneMap2D`, followed by node or gameplay plugins (such as `OpenMzSceneSprite2D` and `OpenMzSceneCollision2D`).
+Enable `OpenMzSceneCore` first, then `OpenMzSceneMap2D`, followed by node plugins (such as `OpenMzSceneSprite2D`) and the optional `OpenMzSceneDebug`.
 
 ## Scene Binding, Lifecycle & Save Persistence
 

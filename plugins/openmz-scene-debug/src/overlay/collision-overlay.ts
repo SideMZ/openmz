@@ -1,13 +1,13 @@
+import type { Node } from '@openmz/plugin-scene-core';
 import type {
   AABB,
   buildActionProbeShape,
   CollisionShape,
   MapCollisionWorld,
+  ReadonlyMapCamera2D,
   shapeBounds,
-} from '@openmz/plugin-scene-collision-2d';
-import type { Node } from '@openmz/plugin-scene-core';
-import type { ReadonlyMapCamera2D } from '@openmz/plugin-scene-map-2d';
-import { getSceneCollision2DRuntime } from '../runtime-globals.ts';
+} from '@openmz/plugin-scene-map-2d';
+import { getSceneMap2DRuntime } from '../runtime-globals.ts';
 
 interface OverlayStyle {
   readonly stroke: number;
@@ -56,7 +56,7 @@ export class CollisionOverlay {
    */
   update(camera?: ReadonlyMapCamera2D, selectedNode?: Node, options?: CollisionOverlayUpdateOptions): boolean {
     const world = globalThis.$gameMapCollision;
-    const runtime = getSceneCollision2DRuntime();
+    const runtime = getSceneMap2DRuntime();
     const resolveBounds = this.#helpers?.shapeBounds ?? runtime?.shapeBounds;
     const resolveActionProbe = this.#helpers?.buildActionProbeShape ?? runtime?.buildActionProbeShape;
     const showSceneColliders = options?.showSceneColliders ?? true;
@@ -264,7 +264,7 @@ export function pickCollisionNodeAt(
   world: MapCollisionWorld | undefined,
   worldX: number,
   worldY: number,
-  resolveBounds: ((target: CollisionShape) => AABB) | undefined = getSceneCollision2DRuntime()?.shapeBounds,
+  resolveBounds: ((target: CollisionShape) => AABB) | undefined = getSceneMap2DRuntime()?.shapeBounds,
 ): Node | undefined {
   if (!world || !resolveBounds) {
     return undefined;
