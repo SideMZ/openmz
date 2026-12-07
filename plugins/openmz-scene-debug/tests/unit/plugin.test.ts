@@ -13,6 +13,7 @@ interface DebugPluginSandbox {
   PluginManager: { parameters: () => Record<string, string> };
   Utils: { isOptionValid: (flag: string) => boolean };
   Scene_Map: { prototype: { isMapTouchOk: () => boolean } };
+  Game_Player: { prototype: { canMove: () => boolean } };
   Sprite: typeof Object;
   Window_HorzCommand: typeof Object;
   Window_Selectable: typeof Object;
@@ -36,6 +37,7 @@ it('installs the standalone map hooks only in playtest', async () => {
         PluginManager: { parameters: () => ({}) },
         Utils: { isOptionValid: (flag: string) => playtest && flag === 'test' },
         Scene_Map: { prototype },
+        Game_Player: { prototype: { canMove: original } },
         Sprite: Object,
         Window_HorzCommand: Object,
         Window_Selectable: Object,

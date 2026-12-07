@@ -1,6 +1,6 @@
 import type { Node } from '@openmz/plugin-scene-core';
 import type { ReadonlyMapCamera2D } from '@openmz/plugin-scene-map-2d';
-import { drawBoundaries, isSpatialNode } from '../inspection';
+import { drawBoundaries, drawInvisibleEvents, drawRegions, isSpatialNode } from '../inspection';
 import { snapCameraPixel } from '../runtime-globals';
 import { CollisionOverlay } from './collision-overlay';
 import { NodeDebugOverlayHost } from './node-debug-overlay';
@@ -8,8 +8,18 @@ import { createNodeOutline } from './node-outline';
 
 const ANCHOR_CROSSHAIR_RADIUS = 8;
 
+export interface DebugOverlayLayers {
+  passage: boolean;
+  regions: boolean;
+  events: boolean;
+  collision: boolean;
+  views: boolean;
+}
+
 export class Sprite_MapDebug extends Sprite {
+  readonly #regions = new PIXI.Graphics();
   readonly #boundaries = new PIXI.Graphics();
+  readonly #invisibleEvents = new PIXI.Graphics();
   readonly #collision = new CollisionOverlay();
   readonly #nodeOverlays = new NodeDebugOverlayHost();
   readonly #anchorReticle = new PIXI.Graphics();
@@ -17,6 +27,7 @@ export class Sprite_MapDebug extends Sprite {
   #cursorWidth = 0;
   #cursorHeight = 0;
   #viewport = '';
+  #layerKey = '';
   #redrawAt = 0;
   #outline?: ReturnType<typeof createNodeOutline>;
   #outlinedSprite?: Sprite;
@@ -25,7 +36,9 @@ export class Sprite_MapDebug extends Sprite {
     super();
     this.eventMode = 'none';
     this.addChild(
+      this.#regions,
       this.#boundaries,
+      this.#invisibleEvents,
       this.#collision.container,
       this.#nodeOverlays.container,
       this.#anchorReticle,
@@ -33,7 +46,7 @@ export class Sprite_MapDebug extends Sprite {
     );
   }
 
-  updatePassage(origin: Point, camera?: ReadonlyMapCamera2D): void {
+  updatePassage(origin: Point, layers: DebugOverlayLayers, camera?: ReadonlyMapCamera2D): void {
     const tileWidth = camera?.tileWidth ?? $gameMap.tileWidth();
     const tileHeight = camera?.tileHeight ?? $gameMap.tileHeight();
     const originX = camera?.pixelX ?? snapCameraPixel(origin.x);
@@ -45,13 +58,30 @@ export class Sprite_MapDebug extends Sprite {
     const columns = Math.ceil((end.x + originX) / tileWidth) - left;
     const rows = Math.ceil((end.y + originY) / tileHeight) - top;
     const viewport = `${left},${top},${columns},${rows},${tileWidth},${tileHeight}`;
+    const layerKey = `${layers.passage ? 1 : 0}${layers.regions ? 1 : 0}${layers.events ? 1 : 0}`;
+    this.#regions.visible = layers.regions;
+    this.#boundaries.visible = layers.passage;
+    this.#invisibleEvents.visible = layers.events;
     // Tile events can change passage without moving the camera.
-    if (this.#viewport !== viewport || Graphics.frameCount >= this.#redrawAt) {
-      drawBoundaries(this.#boundaries, left, top, columns, rows);
+    if (this.#viewport !== viewport || this.#layerKey !== layerKey || Graphics.frameCount >= this.#redrawAt) {
+      if (layers.regions) {
+        drawRegions(this.#regions, left, top, columns, rows);
+      }
+      if (layers.passage) {
+        drawBoundaries(this.#boundaries, left, top, columns, rows);
+      }
+      if (layers.events) {
+        drawInvisibleEvents(this.#invisibleEvents, left, top, columns, rows);
+      }
       this.#viewport = viewport;
+      this.#layerKey = layerKey;
       this.#redrawAt = Graphics.frameCount + 12;
     }
-    this.#boundaries.position.set(left * tileWidth - originX, top * tileHeight - originY);
+    const posX = left * tileWidth - originX;
+    const posY = top * tileHeight - originY;
+    this.#regions.position.set(posX, posY);
+    this.#boundaries.position.set(posX, posY);
+    this.#invisibleEvents.position.set(posX, posY);
   }
 
   updateSceneOverlays(
@@ -59,10 +89,20 @@ export class Sprite_MapDebug extends Sprite {
     camera: ReadonlyMapCamera2D | undefined,
     selectedNode: Node | undefined,
     outlinedSprite: Sprite | undefined,
+    layers: DebugOverlayLayers,
   ): void {
     this.setOutlinedSprite(outlinedSprite);
-    const highlightedCollider = this.#collision.update(camera, selectedNode);
-    this.#nodeOverlays.update(root, camera);
+    const highlightedCollider = layers.collision ? this.#collision.update(camera, selectedNode) : false;
+    if (!layers.collision) {
+      this.#collision.container.visible = false;
+    }
+    if (layers.views) {
+      this.#nodeOverlays.update(root, camera);
+    } else {
+      this.#nodeOverlays.container.visible = false;
+    }
+    const dimPassage = Boolean(selectedNode) || (layers.collision && Boolean(globalThis.$gameMapCollision && camera));
+    this.#boundaries.alpha = dimPassage ? 0.25 : 1;
     this.#updateAnchorReticle(camera, selectedNode, Boolean(outlinedSprite) || highlightedCollider);
   }
 

@@ -148,6 +148,7 @@ describe('Window_NodeProperties', () => {
     vi.stubGlobal('Rectangle', MockRectangle);
     vi.stubGlobal('Window_Scrollable', MockWindowScrollable);
     vi.stubGlobal('Window_HorzCommand', MockWindowScrollable);
+    vi.stubGlobal('Window_Selectable', MockWindowScrollable);
     vi.stubGlobal('Window_Base', MockWindowScrollable);
     vi.stubGlobal('$gameSystem', { mainFontSize: () => 26 });
     vi.stubGlobal('ColorManager', { normalColor: () => '#fff', systemColor: () => '#8cf' });
@@ -184,6 +185,7 @@ describe('Window_NodeProperties', () => {
     vi.stubGlobal('Rectangle', MockRectangle);
     vi.stubGlobal('Window_Scrollable', MockWindowScrollable);
     vi.stubGlobal('Window_HorzCommand', MockWindowScrollable);
+    vi.stubGlobal('Window_Selectable', MockWindowScrollable);
     vi.stubGlobal('Window_Base', MockWindowScrollable);
     vi.stubGlobal('$gameSystem', { mainFontSize: () => 26 });
     vi.stubGlobal('ColorManager', { normalColor: () => '#fff', systemColor: () => '#8cf' });

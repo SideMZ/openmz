@@ -9,7 +9,7 @@ import { Game_SceneCore, Node2D, SceneTree2D } from '@openmz/plugin-scene-core';
 import type { ReadonlyMapCamera2D } from '@openmz/plugin-scene-map-2d';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEBUG_OVERLAY_CHANNEL } from '../../src/api';
-import { CollisionOverlay } from '../../src/overlay/collision-overlay';
+import { CollisionOverlay, pickCollisionNodeAt, pointInCollisionShape } from '../../src/overlay/collision-overlay';
 import { NodeDebugOverlayHost } from '../../src/overlay/node-debug-overlay';
 
 const createdContainers: Array<MockContainer> = [];
@@ -17,6 +17,7 @@ const createdGraphics: Array<MockGraphics> = [];
 
 class MockContainer {
   visible = true;
+  alpha = 1;
   eventMode?: string;
   children: Array<MockContainer> = [];
   destroyed = false;
@@ -193,9 +194,30 @@ describe('debug overlays and custom debug view channel', () => {
 
     expect(overlay.update(camera, body)).toBe(true);
     expect(createdGraphics.at(-1)?.lastStroke?.color).toBe(0xff_f0_66);
+    expect(createdGraphics.at(-1)?.alpha).toBe(1);
+    // Player and action probe shapes are dimmed while a node is selected.
+    expect(createdGraphics[0]?.alpha).toBe(0.25);
 
     expect(overlay.update(camera, rect)).toBe(true);
     expect(overlay.update(camera, root)).toBe(false);
+    expect(pickCollisionNodeAt(world, 0, 0, shapeBounds)).toBe(rect);
+    expect(pickCollisionNodeAt(world, 200, 200, shapeBounds)).toBeUndefined();
+    expect(
+      pointInCollisionShape(
+        {
+          kind: 'polygon',
+          vertices: [
+            { x: 0, y: 0 },
+            { x: 20, y: 0 },
+            { x: 10, y: 20 },
+          ],
+          normals: [],
+        },
+        10,
+        8,
+        shapeBounds,
+      ),
+    ).toBe(true);
     world.dispose();
   });
 

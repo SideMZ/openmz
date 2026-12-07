@@ -1,4 +1,10 @@
-import type { AABB, buildActionProbeShape, CollisionShape, shapeBounds } from '@openmz/plugin-scene-collision-2d';
+import type {
+  AABB,
+  buildActionProbeShape,
+  CollisionShape,
+  MapCollisionWorld,
+  shapeBounds,
+} from '@openmz/plugin-scene-collision-2d';
 import type { Node } from '@openmz/plugin-scene-core';
 import type { ReadonlyMapCamera2D } from '@openmz/plugin-scene-map-2d';
 import { getSceneCollision2DRuntime } from '../runtime-globals';
@@ -52,6 +58,7 @@ export class CollisionOverlay {
       return false;
     }
 
+    const dimNonSelected = Boolean(selectedNode);
     this.#shapeCount = 0;
     const selectedShapes: Array<CollisionShape> = [];
     world.forEachActiveCollider((owner, shape, shapeNode) => {
@@ -59,7 +66,7 @@ export class CollisionOverlay {
         selectedShapes.push(shape);
         return;
       }
-      this.#drawShape(shape, camera, resolveBounds, owner.isTrigger ? TRIGGER_STYLE : SOLID_STYLE);
+      this.#drawShape(shape, camera, resolveBounds, owner.isTrigger ? TRIGGER_STYLE : SOLID_STYLE, dimNonSelected);
     });
 
     for (const event of $gameMap.events()) {
@@ -68,25 +75,26 @@ export class CollisionOverlay {
       }
       const shape = event.getCollisionShape?.();
       if (shape) {
-        this.#drawShape(shape, camera, resolveBounds, EVENT_STYLE);
+        this.#drawShape(shape, camera, resolveBounds, EVENT_STYLE, dimNonSelected);
       }
     }
 
     const playerShape = $gamePlayer.getCollisionShape?.();
     if (playerShape) {
-      this.#drawShape(playerShape, camera, resolveBounds, PLAYER_STYLE);
+      this.#drawShape(playerShape, camera, resolveBounds, PLAYER_STYLE, dimNonSelected);
       if (resolveActionProbe) {
         this.#drawShape(
           resolveActionProbe(playerShape, $gamePlayer.direction(), world.actionReach),
           camera,
           resolveBounds,
           ACTION_PROBE_STYLE,
+          dimNonSelected,
         );
       }
     }
 
     for (const shape of selectedShapes) {
-      this.#drawShape(shape, camera, resolveBounds, SELECTED_COLLIDER_STYLE);
+      this.#drawShape(shape, camera, resolveBounds, SELECTED_COLLIDER_STYLE, false);
     }
 
     while (this.#shapes.length > this.#shapeCount) {
@@ -100,11 +108,12 @@ export class CollisionOverlay {
     camera: ReadonlyMapCamera2D,
     resolveBounds: (target: CollisionShape) => AABB,
     style: OverlayStyle,
+    dimmed: boolean,
   ): void {
     if (shape.kind === 'circle') {
       const key = `c:${shape.radius}`;
       camera.forEachProjectedCircle(shape.cx, shape.cy, shape.radius, (sx, sy) => {
-        this.#drawGraphic(key, sx, sy, style, (g) => {
+        this.#drawGraphic(key, sx, sy, style, dimmed, (g) => {
           g.circle(0, 0, shape.radius);
         });
       });
@@ -116,7 +125,7 @@ export class CollisionOverlay {
       const height = shape.maxY - shape.minY;
       const key = `r:${width},${height}`;
       camera.forEachProjectedBounds(shape.minX, shape.minY, shape, (sx, sy) => {
-        this.#drawGraphic(key, sx, sy, style, (g) => {
+        this.#drawGraphic(key, sx, sy, style, dimmed, (g) => {
           g.rect(0, 0, width, height);
         });
       });
@@ -135,7 +144,7 @@ export class CollisionOverlay {
       const len = Math.hypot(dx, dy);
       const key = `k:${ax.toFixed(1)},${ay.toFixed(1)},${bx.toFixed(1)},${by.toFixed(1)},${r.toFixed(1)}`;
       camera.forEachProjectedBounds(bounds.minX, bounds.minY, bounds, (sx, sy) => {
-        this.#drawGraphic(key, sx, sy, style, (g) => {
+        this.#drawGraphic(key, sx, sy, style, dimmed, (g) => {
           if (len <= 1e-6) {
             g.circle(ax, ay, Math.max(0.5, r));
           } else if (r <= 0.5) {
@@ -164,7 +173,7 @@ export class CollisionOverlay {
     }
     const key = `p:${localPts.map((n) => n.toFixed(1)).join(',')}`;
     camera.forEachProjectedBounds(bounds.minX, bounds.minY, bounds, (sx, sy) => {
-      this.#drawGraphic(key, sx, sy, style, (g) => {
+      this.#drawGraphic(key, sx, sy, style, dimmed, (g) => {
         g.poly(localPts, true);
       });
     });
@@ -175,6 +184,7 @@ export class CollisionOverlay {
     screenX: number,
     screenY: number,
     style: OverlayStyle,
+    dimmed: boolean,
     drawPath: (graphics: PIXI.Graphics) => void,
   ): void {
     const index = this.#shapeCount++;
@@ -186,6 +196,65 @@ export class CollisionOverlay {
       graphics.fill(style.fill).stroke({ color: style.stroke, width: style.width, alpha: 0.9 });
       this.#shapes[index] = { graphics, key, style };
     }
+    graphics.alpha = dimmed ? 0.25 : 1;
     graphics.position.set(screenX, screenY);
   }
+}
+
+export function pointInCollisionShape(
+  shape: CollisionShape,
+  x: number,
+  y: number,
+  resolveBounds: (target: CollisionShape) => AABB,
+): boolean {
+  if (shape.kind === 'rect') {
+    return x >= shape.minX && x <= shape.maxX && y >= shape.minY && y <= shape.maxY;
+  }
+  if (shape.kind === 'circle') {
+    return Math.hypot(x - shape.cx, y - shape.cy) <= shape.radius;
+  }
+  if (shape.kind === 'capsule') {
+    const dx = shape.bx - shape.ax;
+    const dy = shape.by - shape.ay;
+    const lenSq = dx * dx + dy * dy;
+    const t = lenSq <= 1e-8 ? 0 : Math.max(0, Math.min(1, ((x - shape.ax) * dx + (y - shape.ay) * dy) / lenSq));
+    const px = shape.ax + dx * t;
+    const py = shape.ay + dy * t;
+    return Math.hypot(x - px, y - py) <= shape.radius;
+  }
+  const bounds = resolveBounds(shape);
+  if (x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY) {
+    return false;
+  }
+  let inside = false;
+  const vertices = shape.vertices;
+  for (let i = 0, j = vertices.length - 1; i < vertices.length; j = i++) {
+    const xi = vertices[i].x;
+    const yi = vertices[i].y;
+    const xj = vertices[j].x;
+    const yj = vertices[j].y;
+    const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi;
+    if (intersect) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+export function pickCollisionNodeAt(
+  world: MapCollisionWorld | undefined,
+  worldX: number,
+  worldY: number,
+  resolveBounds: ((target: CollisionShape) => AABB) | undefined = getSceneCollision2DRuntime()?.shapeBounds,
+): Node | undefined {
+  if (!world || !resolveBounds) {
+    return undefined;
+  }
+  let hit: Node | undefined;
+  world.forEachActiveCollider((owner, shape, shapeNode) => {
+    if (pointInCollisionShape(shape, worldX, worldY, resolveBounds)) {
+      hit = shapeNode ?? owner;
+    }
+  });
+  return hit;
 }

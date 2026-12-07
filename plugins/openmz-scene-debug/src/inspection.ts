@@ -72,6 +72,81 @@ export function drawBoundaries(
   graphics.stroke({ color: blockedColor, width: 2, alpha: 0.85 });
 }
 
+export function drawRegions(graphics: PIXI.Graphics, left: number, top: number, columns: number, rows: number): void {
+  const w = $gameMap.tileWidth();
+  const h = $gameMap.tileHeight();
+  graphics.clear();
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const x = $gameMap.roundX(left + column);
+      const y = $gameMap.roundY(top + row);
+      if (!$gameMap.isValid(x, y)) {
+        continue;
+      }
+      const regionId = $gameMap.regionId(x, y);
+      if (regionId <= 0) {
+        continue;
+      }
+      const hue = Math.round((regionId * 137.508) % 360);
+      const px = column * w;
+      const py = row * h;
+      graphics
+        .rect(px + 2, py + 2, w - 4, h - 4)
+        .fill(`hsla(${hue}, 80%, 56%, 0.24)`)
+        .stroke({ color: `hsl(${hue}, 85%, 65%)`, width: 1.5, alpha: 0.75 });
+    }
+  }
+}
+
+export function drawInvisibleEvents(
+  graphics: PIXI.Graphics,
+  left: number,
+  top: number,
+  columns: number,
+  rows: number,
+): void {
+  const w = $gameMap.tileWidth();
+  const h = $gameMap.tileHeight();
+  const corner = Math.max(5, Math.min(10, Math.floor(Math.min(w, h) * 0.22)));
+  graphics.clear();
+  let count = 0;
+  for (const event of $gameMap.events()) {
+    if (event._erased || event._pageIndex < 0) {
+      continue;
+    }
+    if (event.characterName() || event.tileId() > 0) {
+      continue;
+    }
+    const col = event.x - left;
+    const row = event.y - top;
+    if (col < 0 || col >= columns || row < 0 || row >= rows) {
+      continue;
+    }
+    const px = col * w + 3;
+    const py = row * h + 3;
+    const rw = w - 6;
+    const rh = h - 6;
+    graphics
+      .moveTo(px, py + corner)
+      .lineTo(px, py)
+      .lineTo(px + corner, py)
+      .moveTo(px + rw - corner, py)
+      .lineTo(px + rw, py)
+      .lineTo(px + rw, py + corner)
+      .moveTo(px + rw, py + rh - corner)
+      .lineTo(px + rw, py + rh)
+      .lineTo(px + rw - corner, py + rh)
+      .moveTo(px + corner, py + rh)
+      .lineTo(px, py + rh)
+      .lineTo(px, py + rh - corner)
+      .circle(px + rw / 2, py + rh / 2, 2.5);
+    count++;
+  }
+  if (count > 0) {
+    graphics.stroke({ color: '#c77dff', width: 1.75, alpha: 0.9 });
+  }
+}
+
 export function drawPassage(bitmap: Bitmap, x: number, y: number, size: number, blockedSides: number): void {
   const context = bitmap.context;
   context.save();
@@ -140,14 +215,108 @@ export function inspectCell(x: number, y: number) {
     const blocks = Array.from(blockedDirections, ([reason, labels]) => `${labels} ${reason}`);
     lines.push(blocks.join(' · '));
   }
+  const triggerNames = ['确定键', '玩家接触', '事件接触', '自动执行', '并行处理'];
+  const selfSwitchKeys = ['A', 'B', 'C', 'D'] as const;
+  const mapId = $gameMap.mapId();
   for (const event of $gameMap.eventsXy(x, y)) {
     const page = event._pageIndex < 0 ? '无活动页' : `第 ${event._pageIndex + 1} 页`;
     const priority = ['下层', '同层', '上层'][event._priorityType];
-    lines.push(
-      `#${event.eventId()} ${event.event().name} · ${page} · ${priority}${event.isThrough() ? ' · 穿透' : ''}`,
-    );
+    const trigger = event._pageIndex >= 0 ? triggerNames[event.page()?.trigger ?? -1] : undefined;
+    const activeSwitches = selfSwitchKeys.filter((key) => $gameSelfSwitches.value([mapId, event.eventId(), key]));
+    const parts = [`#${event.eventId()} ${event.event().name}`, page, priority];
+    if (trigger) {
+      parts.push(trigger);
+    }
+    if (event.isThrough()) {
+      parts.push('穿透');
+    }
+    if (activeSwitches.length) {
+      parts.push(`开关:${activeSwitches.join('')}`);
+    }
+    lines.push(parts.join(' · '));
   }
   return { regionId, terrainTag, details: lines.join('\n'), blockedSides };
+}
+
+export interface MapTreeEntry {
+  readonly id: number;
+  readonly name: string;
+  readonly depth: number;
+}
+
+export function buildMapTreeEntries(mapInfos: ReadonlyArray<RMMZ.DataMapInfo | null>): Array<MapTreeEntry> {
+  const children = new Map<number, Array<RMMZ.DataMapInfo>>();
+  const validIds = new Set<number>();
+  for (const info of mapInfos) {
+    if (info) {
+      validIds.add(info.id);
+    }
+  }
+  for (const info of mapInfos) {
+    if (!info) {
+      continue;
+    }
+    const parentId = info.parentId && validIds.has(info.parentId) ? info.parentId : 0;
+    const list = children.get(parentId);
+    if (list) {
+      list.push(info);
+    } else {
+      children.set(parentId, [info]);
+    }
+  }
+  for (const list of children.values()) {
+    list.sort((a, b) => a.order - b.order || a.id - b.id);
+  }
+  const result: Array<MapTreeEntry> = [];
+  const visit = (parentId: number, depth: number): void => {
+    const list = children.get(parentId);
+    if (!list) {
+      return;
+    }
+    for (const info of list) {
+      result.push({ id: info.id, name: info.name, depth });
+      visit(info.id, depth + 1);
+    }
+  };
+  visit(0, 0);
+  return result;
+}
+
+function isTileWalkable(x: number, y: number): boolean {
+  return (
+    $gameMap.isValid(x, y) &&
+    ($gameMap.isPassable(x, y, 2) ||
+      $gameMap.isPassable(x, y, 4) ||
+      $gameMap.isPassable(x, y, 6) ||
+      $gameMap.isPassable(x, y, 8))
+  );
+}
+
+export function findNearestPassableTile(
+  startX = Math.floor($gameMap.width() / 2),
+  startY = Math.floor($gameMap.height() / 2),
+) {
+  const width = $gameMap.width();
+  const height = $gameMap.height();
+  if (isTileWalkable(startX, startY)) {
+    return { x: startX, y: startY };
+  }
+  const maxRadius = Math.max(width, height);
+  for (let radius = 1; radius <= maxRadius; radius++) {
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        if (Math.abs(dx) !== radius && Math.abs(dy) !== radius) {
+          continue;
+        }
+        const x = startX + dx;
+        const y = startY + dy;
+        if (isTileWalkable(x, y)) {
+          return { x, y };
+        }
+      }
+    }
+  }
+  return { x: Math.max(0, Math.min(width - 1, startX)), y: Math.max(0, Math.min(height - 1, startY)) };
 }
 
 export function isSpatialNode(node: Node): node is Node2D {
