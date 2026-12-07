@@ -275,7 +275,6 @@ export class MapRenderer {
   pickNode(x: number, y: number): Node2D | undefined {
     const children = this.#tilemap.children;
     let picked: Sprite_MapNode | undefined;
-    let pickedOrder = -Infinity;
     for (let i = 0; i < children.length; i++) {
       const sprite = children[i];
       if (
@@ -285,10 +284,8 @@ export class MapRenderer {
         sprite.alpha > 0 &&
         sprite.getBounds().rectangle.contains(x, y)
       ) {
-        const order = sprite._sceneZIndex || sprite.zIndex;
-        if (order >= pickedOrder) {
+        if (!picked || compareTilemapChildren(sprite, picked) >= 0) {
           picked = sprite;
-          pickedOrder = order;
         }
       }
     }

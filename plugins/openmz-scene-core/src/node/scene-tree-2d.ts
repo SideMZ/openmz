@@ -38,8 +38,8 @@ interface HostNodeEntry {
 }
 
 interface HostConsumerSlot {
-  firstDirty: number;
-  dirtyEnd: number;
+  dirtyAll: boolean;
+  readonly dirtyEntries: Set<HostSpatialEntry>;
   bindNode(spatial: HostSpatialEntry): void;
   releaseNode(spatial: HostSpatialEntry): void;
   releaseAll(): void;
@@ -86,8 +86,8 @@ export class SceneTree2DHost {
     for (const spatial of this.#transforms) {
       consumer.bindNode(spatial);
     }
-    consumer.firstDirty = 0;
-    consumer.dirtyEnd = this.#transforms.length;
+    consumer.dirtyAll = true;
+    consumer.dirtyEntries.clear();
   }
 
   detach(consumer: HostConsumerSlot): void {
@@ -100,8 +100,8 @@ export class SceneTree2DHost {
       releaseError = error;
       hasError = true;
     }
-    consumer.firstDirty = Infinity;
-    consumer.dirtyEnd = 0;
+    consumer.dirtyAll = false;
+    consumer.dirtyEntries.clear();
     if (this.#consumers.size === 0) {
       this.#disposeEntries();
       if (hostByRoot.get(this.#root) === this) {
@@ -157,10 +157,7 @@ export class SceneTree2DHost {
         }
         transform.worldYSort = transform.sortWorldY !== undefined;
         transform.treeOrder = i;
-        for (const consumer of this.#consumers) {
-          consumer.firstDirty = Math.min(consumer.firstDirty, i);
-          consumer.dirtyEnd = Math.max(consumer.dirtyEnd, i + 1);
-        }
+        this.#markEntryDirtyForConsumers(transform);
       }
     }
   }
@@ -172,10 +169,36 @@ export class SceneTree2DHost {
   #markRangeDirty(start: number, end: number): void {
     this.#firstDirty = Math.min(this.#firstDirty, start);
     this.#dirtyEnd = Math.max(this.#dirtyEnd, end);
+  }
+
+  #markEntryDirtyForConsumers(spatial: HostSpatialEntry): void {
     for (const consumer of this.#consumers) {
-      consumer.firstDirty = Math.min(consumer.firstDirty, start);
-      consumer.dirtyEnd = Math.max(consumer.dirtyEnd, end);
+      if (!consumer.dirtyAll) {
+        consumer.dirtyEntries.add(spatial);
+      }
     }
+  }
+
+  #markSubtreeDirtyForConsumer(spatial: HostSpatialEntry, consumer: HostConsumerSlot): void {
+    if (consumer.dirtyAll) {
+      return;
+    }
+    if (!this.#treeChanged) {
+      for (let i = spatial.index; i < spatial.subtreeEnd; i++) {
+        consumer.dirtyEntries.add(this.#transforms[i]);
+      }
+      return;
+    }
+    const visit = (node: Node): void => {
+      const nodeEntry = this.#entries.get(node);
+      if (nodeEntry?.spatial) {
+        consumer.dirtyEntries.add(nodeEntry.spatial);
+      }
+      for (const child of node.children) {
+        visit(child);
+      }
+    };
+    visit(spatial.node);
   }
 
   #visit(node: Node, parent?: HostSpatialEntry): void {
@@ -236,8 +259,7 @@ export class SceneTree2DHost {
         }
         for (const consumer of this.#consumers) {
           if (consumer.matchesProperty(property)) {
-            consumer.firstDirty = Math.min(consumer.firstDirty, spatial.index);
-            consumer.dirtyEnd = Math.max(consumer.dirtyEnd, spatial.subtreeEnd);
+            this.#markSubtreeDirtyForConsumer(spatial, consumer);
           }
         }
       });
@@ -253,10 +275,7 @@ export class SceneTree2DHost {
       this.#markRangeDirty(spatial.index, spatial.subtreeEnd);
     } else if (prevIndex !== nextIndex) {
       spatial.treeOrder = nextIndex;
-      for (const consumer of this.#consumers) {
-        consumer.firstDirty = Math.min(consumer.firstDirty, nextIndex);
-        consumer.dirtyEnd = Math.max(consumer.dirtyEnd, nextIndex + 1);
-      }
+      this.#markEntryDirtyForConsumers(spatial);
     }
   }
 
@@ -272,6 +291,7 @@ export class SceneTree2DHost {
       if (entry.spatial) {
         entry.spatial.disconnectProp?.();
         for (const consumer of this.#consumers) {
+          consumer.dirtyEntries.delete(entry.spatial);
           try {
             consumer.releaseNode(entry.spatial);
           } catch (error) {
@@ -313,8 +333,8 @@ export class SceneTree2D<T> {
   constructor(view: TreeView<T>) {
     this.#view = view;
     this.#slot = {
-      firstDirty: Infinity,
-      dirtyEnd: 0,
+      dirtyAll: false,
+      dirtyEntries: new Set(),
       bindNode: (spatial) => {
         const bound = this.#view.bind(spatial.node);
         if (bound !== undefined) {
@@ -374,23 +394,45 @@ export class SceneTree2D<T> {
     }
     host.syncLayout();
 
-    const transforms = host.transforms;
-    const start = refreshAll ? 0 : Math.max(0, this.#slot.firstDirty);
-    const end = refreshAll ? transforms.length : Math.min(transforms.length, this.#slot.dirtyEnd);
-    const dirtyStart = this.#slot.firstDirty;
-    const dirtyEnd = this.#slot.dirtyEnd;
-    this.#slot.firstDirty = Infinity;
-    this.#slot.dirtyEnd = 0;
+    const dirtyAll = this.#slot.dirtyAll;
+    const dirtyEntries = this.#slot.dirtyEntries;
+    this.#slot.dirtyAll = false;
 
-    for (let i = start; i < end; i++) {
-      const spatial = transforms[i];
-      const value = this.#bindings.get(spatial);
-      if (value === undefined) {
-        continue;
-      }
-      const changed = i >= dirtyStart && i < dirtyEnd;
-      if (changed || refreshAll) {
+    if (refreshAll || dirtyAll) {
+      const changedEntries = !dirtyAll && dirtyEntries.size > 0 ? new Set(dirtyEntries) : undefined;
+      dirtyEntries.clear();
+      for (const spatial of host.transforms) {
+        const value = this.#bindings.get(spatial);
+        if (value === undefined) {
+          continue;
+        }
+        const changed = dirtyAll || (changedEntries?.has(spatial) ?? false);
         this.#view.update(value, spatial, changed);
+      }
+      return;
+    }
+
+    if (dirtyEntries.size === 0) {
+      return;
+    }
+
+    if (dirtyEntries.size === 1) {
+      const [spatial] = dirtyEntries;
+      dirtyEntries.clear();
+      const value = this.#bindings.get(spatial);
+      if (value !== undefined) {
+        this.#view.update(value, spatial, true);
+      }
+      return;
+    }
+
+    const pending = [...dirtyEntries];
+    dirtyEntries.clear();
+    pending.sort((a, b) => a.index - b.index);
+    for (const spatial of pending) {
+      const value = this.#bindings.get(spatial);
+      if (value !== undefined) {
+        this.#view.update(value, spatial, true);
       }
     }
   }

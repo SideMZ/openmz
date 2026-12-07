@@ -202,4 +202,52 @@ describe('scene node tree', () => {
     treeA.clear();
     treeB.clear();
   });
+
+  it('updates only actually dirty nodes on disjoint edits without touching unchanged middle siblings', () => {
+    const root = new Node2D('root');
+    const first = root.addChild(new Node2D('first'));
+    const middleA = root.addChild(new Node2D('middleA'));
+    const middleB = root.addChild(new Node2D('middleB'));
+    const last = root.addChild(new Node2D('last'));
+    middleA.x = 10;
+    middleB.x = 20;
+
+    const updates = vi.fn();
+    const tree = new SceneTree2D({
+      bind: (node) => node.id,
+      release: () => {},
+      update: (id, transform, changed) => {
+        updates(id, transform.worldX, changed);
+      },
+    });
+
+    tree.sync(root);
+    updates.mockClear();
+
+    // Modify both ends of the sibling list in the same frame.
+    first.x = 5;
+    last.x = 99;
+    tree.sync(root);
+
+    expect(updates.mock.calls).toEqual([
+      ['first', 5, true],
+      ['last', 99, true],
+    ]);
+
+    // When refreshAll = true (e.g. camera move), middle nodes receive changed = false while dirty ends get changed = true.
+    updates.mockClear();
+    first.x = 8;
+    last.x = 105;
+    tree.sync(root, true);
+
+    expect(updates.mock.calls).toEqual([
+      ['root', 0, false],
+      ['first', 8, true],
+      ['middleA', 10, false],
+      ['middleB', 20, false],
+      ['last', 105, true],
+    ]);
+
+    tree.clear();
+  });
 });

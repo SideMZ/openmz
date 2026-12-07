@@ -1,6 +1,5 @@
-import { defaultCharacterHitbox } from './character-hitbox.ts';
+import { collectCharacterDynamicObstacles, defaultCharacterHitbox } from './character-hitbox.ts';
 import type { CharacterHitboxConfig, Vec2 } from './character-hitbox.ts';
-import { collectCharacterDynamicObstacles } from './player.ts';
 
 const EPSILON = 1e-6;
 

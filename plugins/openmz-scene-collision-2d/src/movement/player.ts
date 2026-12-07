@@ -1,6 +1,11 @@
 import type { CollisionShape } from '../geometry/shapes.ts';
 import type { MoveOptions, MoveResult } from '../world/world.ts';
-import { direction8ToVector, getCharacterCollisionShape, vectorToFacingDirection } from './character-hitbox.ts';
+import {
+  collectCharacterDynamicObstacles,
+  direction8ToVector,
+  getCharacterCollisionShape,
+  vectorToFacingDirection,
+} from './character-hitbox.ts';
 import type { CharacterHitboxConfig, Vec2 } from './character-hitbox.ts';
 import { findClickPath } from './click-pathfinding.ts';
 import { installFollowerPixelMovement } from './follower.ts';
@@ -36,36 +41,6 @@ declare global {
     setPixelHitbox(config: CharacterHitboxConfig | undefined): void;
     moveByPixelVector(dxPx: number, dyPx: number, options?: MoveOptions): MoveResult;
   }
-}
-
-export function collectCharacterDynamicObstacles(
-  character: Game_CharacterBase,
-  eventHitbox: CharacterHitboxConfig,
-): Array<CollisionShape> {
-  const tw = $gameMap.tileWidth();
-  const th = $gameMap.tileHeight();
-  const obstacles: Array<CollisionShape> = [];
-
-  for (const event of $gameMap.events()) {
-    if (event === character || event._erased || event._pageIndex < 0) {
-      continue;
-    }
-    if (!event.isThrough() && event.isNormalPriority() && !event._pixelNoHitbox) {
-      const localX = character._realX + $gameMap.deltaX(event._realX, character._realX);
-      const localY = character._realY + $gameMap.deltaY(event._realY, character._realY);
-      obstacles.push(getCharacterCollisionShape(localX, localY, tw, th, event._pixelHitbox ?? eventHitbox));
-    }
-  }
-
-  for (const vehicle of [$gameMap.boat(), $gameMap.ship()]) {
-    if (vehicle && vehicle !== character && !vehicle.isThrough() && vehicle._mapId === $gameMap.mapId()) {
-      const localX = character._realX + $gameMap.deltaX(vehicle._realX, character._realX);
-      const localY = character._realY + $gameMap.deltaY(vehicle._realY, character._realY);
-      obstacles.push(getCharacterCollisionShape(localX, localY, tw, th, eventHitbox));
-    }
-  }
-
-  return obstacles;
 }
 
 function installCharacterPixelMovement(options: PixelMovementOptions): void {
@@ -139,11 +114,26 @@ function installCharacterPixelMovement(options: PixelMovementOptions): void {
       },
     });
   };
+}
+
+export function installPlayerPixelMovement(options: PixelMovementOptions = defaultPixelMovementOptions): void {
+  installCharacterPixelMovement(options);
 
   // Keep player trigger enter/exit signals synchronized across all movement modes and dynamic trigger edits.
   // oxlint-disable-next-line typescript/unbound-method -- Preserve Game_Player.update.
   const { update: updatePlayer } = Game_Player.prototype;
   Game_Player.prototype.update = function (sceneActive) {
+    let wasPixelMoving = false;
+    if (options.enabled) {
+      if (!sceneActive && this._pixelMoveActive) {
+        this._pixelMoving = false;
+      }
+      if (this._pixelMoveActive && (this.isMoveRouteForcing() || this.isJumping() || this.isInVehicle())) {
+        this._pixelMoveActive = false;
+        this._pixelMoving = false;
+      }
+      wasPixelMoving = Boolean(this._pixelMoving);
+    }
     syncedTriggersInFrame.delete(this);
     updatePlayer.call(this, sceneActive);
     if (!syncedTriggersInFrame.delete(this)) {
@@ -153,18 +143,19 @@ function installCharacterPixelMovement(options: PixelMovementOptions): void {
         layer: hitbox.layer,
       });
     }
+    // Allow OK button interaction even while walking continuously in pixel-movement mode.
+    if (options.enabled && sceneActive && this._pixelMoveActive && wasPixelMoving && this.isMoving()) {
+      this.triggerButtonAction();
+    }
   };
-}
 
-export function installPlayerPixelMovement(options: PixelMovementOptions = defaultPixelMovementOptions): void {
-  installCharacterPixelMovement(options);
   if (!options.enabled) {
     return;
   }
   const clickRoutes = new WeakMap<Game_Player, ClickRoute>();
 
   // oxlint-disable-next-line typescript/unbound-method -- Preserve Game_Player prototype methods.
-  const { moveByInput, update, updateDashing, updateNonmoving } = Game_Player.prototype;
+  const { moveByInput, updateDashing, updateNonmoving } = Game_Player.prototype;
 
   Game_Player.prototype.updateDashing = function () {
     if (this._pixelMoveActive && !this.isInVehicle() && !this.isMoveRouteForcing()) {
@@ -317,22 +308,6 @@ export function installPlayerPixelMovement(options: PixelMovementOptions = defau
       }
     }
     return result;
-  };
-
-  Game_Player.prototype.update = function (sceneActive) {
-    if (!sceneActive && this._pixelMoveActive) {
-      this._pixelMoving = false;
-    }
-    if (this._pixelMoveActive && (this.isMoveRouteForcing() || this.isJumping() || this.isInVehicle())) {
-      this._pixelMoveActive = false;
-      this._pixelMoving = false;
-    }
-    const wasPixelMoving = Boolean(this._pixelMoving);
-    update.call(this, sceneActive);
-    // Allow OK button interaction even while walking continuously in pixel-movement mode.
-    if (sceneActive && this._pixelMoveActive && wasPixelMoving && this.isMoving()) {
-      this.triggerButtonAction();
-    }
   };
 
   installFollowerPixelMovement(options.followerSpacing, options.eventHitbox);

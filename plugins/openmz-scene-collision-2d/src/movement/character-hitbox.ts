@@ -127,3 +127,44 @@ export function getCharacterCollisionShape(
   const halfW = config.width * 0.5;
   return createRectShape(fx - halfW, fy - config.height, fx + halfW, fy);
 }
+
+/**
+ * Collect dynamic map obstacles (blocking events, vehicles, and optionally `$gamePlayer`)
+ * in coordinates relative to `character` (accounting for looping map deltas).
+ */
+export function collectCharacterDynamicObstacles(
+  character: Game_CharacterBase,
+  eventHitbox: CharacterHitboxConfig,
+  playerHitbox?: CharacterHitboxConfig,
+): Array<CollisionShape> {
+  const tw = $gameMap.tileWidth();
+  const th = $gameMap.tileHeight();
+  const obstacles: Array<CollisionShape> = [];
+
+  for (const event of $gameMap.events()) {
+    if (event === character || event._erased || event._pageIndex < 0) {
+      continue;
+    }
+    if (!event.isThrough() && event.isNormalPriority() && !event._pixelNoHitbox) {
+      const localX = character._realX + $gameMap.deltaX(event._realX, character._realX);
+      const localY = character._realY + $gameMap.deltaY(event._realY, character._realY);
+      obstacles.push(getCharacterCollisionShape(localX, localY, tw, th, event._pixelHitbox ?? eventHitbox));
+    }
+  }
+
+  if (playerHitbox && character !== $gamePlayer && !$gamePlayer.isThrough() && character.isNormalPriority()) {
+    const localX = character._realX + $gameMap.deltaX($gamePlayer._realX, character._realX);
+    const localY = character._realY + $gameMap.deltaY($gamePlayer._realY, character._realY);
+    obstacles.push(getCharacterCollisionShape(localX, localY, tw, th, $gamePlayer._pixelHitbox ?? playerHitbox));
+  }
+
+  for (const vehicle of [$gameMap.boat(), $gameMap.ship()]) {
+    if (vehicle && vehicle !== character && !vehicle.isThrough() && vehicle._mapId === $gameMap.mapId()) {
+      const localX = character._realX + $gameMap.deltaX(vehicle._realX, character._realX);
+      const localY = character._realY + $gameMap.deltaY(vehicle._realY, character._realY);
+      obstacles.push(getCharacterCollisionShape(localX, localY, tw, th, eventHitbox));
+    }
+  }
+
+  return obstacles;
+}

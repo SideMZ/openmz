@@ -746,7 +746,7 @@ it('preloads referenced prefabs when loading a static map scene and saves expand
   mapScene.destroy();
 });
 
-it('picks the topmost overlapping node according to tilemap zIndex order', () => {
+it('picks the topmost overlapping node according to tilemap draw order (renderLayer, zIndex, ySort, treeOrder)', () => {
   const { Oak, scene, MapScene, restoreRoot } = setup();
   const bounds = new Bounds(0, 0, 32, 32);
   scene.extendNode('Oak', {
@@ -757,22 +757,33 @@ it('picks the topmost overlapping node according to tilemap zIndex order', () =>
     },
   });
   const root = restoreRoot('Node', 'map');
-  const standing = root.addChild(new Oak('standing'));
   const ground = root.addChild(new Oak('ground'));
+  ground.renderLayer = 'below';
+  ground.zIndex = 100;
+  const standingBack = root.addChild(new Oak('standingBack'));
+  standingBack.renderLayer = 'same';
+  standingBack.ySort = true;
+  standingBack.y = 100;
+  const standingFront = root.addChild(new Oak('standingFront'));
+  standingFront.renderLayer = 'same';
+  standingFront.ySort = true;
+  standingFront.y = 200;
+
   const map = new MapScene();
   map.createSpriteset();
 
-  const standingSprite = map._spriteset.getSceneNodeSprite?.(standing);
-  const groundSprite = map._spriteset.getSceneNodeSprite?.(ground);
-  assert.isDefined(standingSprite);
-  assert.isDefined(groundSprite);
-  standingSprite.z = 3;
-  standingSprite.zIndex = 5;
-  groundSprite.z = 1;
-  groundSprite.zIndex = 1;
+  // Higher renderLayer ('same') beats lower renderLayer ('below') even with a smaller zIndex,
+  // and within ySort, larger Y draws on top.
+  expect(map._spriteset.pickSceneNode?.(10, 20)).toBe(standingFront);
 
-  expect(map._spriteset.pickSceneNode?.(10, 20)).toBe(standing);
-  groundSprite.zIndex = 8;
+  // Raising zIndex on standingBack puts it above standingFront on the same renderLayer.
+  standingBack.zIndex = 5;
+  map.update();
+  expect(map._spriteset.pickSceneNode?.(10, 20)).toBe(standingBack);
+
+  // Promoting ground to 'above' beats both 'same' nodes.
+  ground.renderLayer = 'above';
+  map.update();
   expect(map._spriteset.pickSceneNode?.(10, 20)).toBe(ground);
   map.destroy();
 });
