@@ -4,6 +4,7 @@ import { Guard } from 'typebox/guard';
 import { Node } from '../node/node.ts';
 import type { NodeConstructor } from '../node/node.ts';
 import { Node2D } from '../node/node-2d.ts';
+import { Sprite2D } from '../node/sprite-2d.ts';
 import { getEditorMeta, validateExportedValue } from '../node/props.ts';
 import { validateNodeScriptDef } from '../node/script.ts';
 import type { AnyNodeScriptDef } from '../node/script.ts';
@@ -158,6 +159,7 @@ export class Game_SceneCore {
   constructor() {
     this.register(Node);
     this.register(Node2D);
+    this.register(Sprite2D);
   }
 
   register(node: NodeConstructor): void {

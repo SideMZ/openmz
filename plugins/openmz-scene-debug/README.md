@@ -8,7 +8,7 @@
 
 1. `OpenMzSceneCore`
 2. `OpenMzSceneMap2D`
-3. 节点插件（如 `OpenMzSceneSprite2D`）
+3. 自定义节点插件（可选）
 4. `OpenMzSceneDebug`
 
 启用 `OpenMzSceneMap2D` 时，调试覆盖层会自动挂载到 `Spriteset_Map.ensureMapLayer('debug', 400)`（对应 `MAP_LAYER_ORDER.DEBUG`）并复用 `spriteset.mapCamera` 与地图保持逐像素对齐；未启用时则直接挂载到 `_baseSprite`。

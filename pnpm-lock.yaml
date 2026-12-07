@@ -387,24 +387,6 @@ importers:
         specifier: 'catalog:'
         version: 8.23.0
 
-  plugins/openmz-scene-sprite-2d:
-    devDependencies:
-      '@openmz/cli':
-        specifier: workspace:*
-        version: link:../../packages/cli
-      '@openmz/core':
-        specifier: workspace:*
-        version: link:../../packages/core
-      '@openmz/plugin':
-        specifier: workspace:*
-        version: link:../../packages/plugin
-      '@openmz/plugin-scene-core':
-        specifier: workspace:*
-        version: link:../openmz-scene-core
-      '@openmz/plugin-scene-map-2d':
-        specifier: workspace:*
-        version: link:../openmz-scene-map-2d
-
   plugins/openmz-updater:
     dependencies:
       '@openmz-internal/release-spec':

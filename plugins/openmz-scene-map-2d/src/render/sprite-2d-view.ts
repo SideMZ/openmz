@@ -1,5 +1,5 @@
-import type { MapSpriteView } from '@openmz/plugin-scene-map-2d';
-import type { Sprite2D } from '../node/sprite-2d.ts';
+import type { Sprite2D } from '@openmz/plugin-scene-core';
+import type { MapSpriteView } from './renderer.ts';
 
 type Texture = InstanceType<typeof PIXI.Texture>;
 

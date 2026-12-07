@@ -1,4 +1,7 @@
-import { Node, Node2D, Prop, Type } from '@openmz/plugin-scene-core';
+import { Type } from 'typebox';
+import { Node } from './node.ts';
+import { Node2D } from './node-2d.ts';
+import { Prop } from './props.ts';
 
 export interface Sprite2DRegion {
   readonly x: number;

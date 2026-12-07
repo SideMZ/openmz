@@ -25,6 +25,7 @@ export type { MapCameraPoint, MapCameraRect, MapCameraSource, ReadonlyMapCamera2
 export { MAP_LAYER_ORDER, MapLayerHost } from './render/layers.ts';
 export { MapRenderer } from './render/renderer.ts';
 export type { MapSpriteView } from './render/renderer.ts';
+export { bindMapSprite } from './render/sprite-2d-view.ts';
 export { installTileYSort, TileYSortRegistry } from './render/tile-ysort.ts';
 export type { CompiledTileYSortRules, TileYSortMappingConfig, TileYSortRule } from './render/tile-ysort.ts';
 export { DEFAULT_FIXED_DELTA_TIME, Game_MapScenes, readMapSceneUri } from './scene/map-scenes.ts';

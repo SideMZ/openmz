@@ -1,13 +1,12 @@
-import { Game_SceneCore } from '@openmz/plugin-scene-core';
+import { Game_SceneCore, Sprite2D } from '@openmz/plugin-scene-core';
 import { afterEach, assert, beforeAll, expect, it, vi } from 'vitest';
-import { Sprite2D } from '../../src/node/sprite-2d.ts';
+import { bindMapSprite } from '../../src/render/sprite-2d-view.ts';
 
 const scene = new Game_SceneCore();
 const crop = { x: 4, y: 8, width: 24, height: 32 };
 
-beforeAll(async () => {
-  vi.stubGlobal('$gameScene', scene);
-  await import('../../src/index.ts');
+beforeAll(() => {
+  scene.extendNode<Sprite2D>(Sprite2D.type, { views: { 'openmz-scene-map/2d': bindMapSprite } });
 });
 
 afterEach(() => {
@@ -158,7 +157,7 @@ function setupView() {
   };
 }
 
-it('registers Sprite2D through the plugin entry and round-trips res:// texture, atlas and inherited visible', () => {
+it('registers Sprite2D as a built-in node and round-trips res:// texture, atlas and inherited visible', () => {
   const data = {
     type: 'Sprite2D',
     id: 'oak',

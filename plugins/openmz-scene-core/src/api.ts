@@ -37,6 +37,8 @@ export type { WorldTransform } from './node/scene-tree-2d.ts';
 export { defineScript, validateNodeScriptDef } from './node/script.ts';
 export type { AnyNodeScriptDef, NodeScriptAction, NodeScriptContext, NodeScriptDef } from './node/script.ts';
 export * from './node/signal.ts';
+export { Sprite2D, sprite2DRegionSchema } from './node/sprite-2d.ts';
+export type { Sprite2DRegion } from './node/sprite-2d.ts';
 export { ResourceManager } from './resource/manager.ts';
 export { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from './resource/uri.ts';
 export type { NodeExtension, NodeViewBinder, NodeViewBindings, SceneView, SceneViewMap } from './scene/extension.ts';

@@ -8,7 +8,7 @@ It can be enabled **standalone** to inspect passability, region IDs, and terrain
 
 1. `OpenMzSceneCore`
 2. `OpenMzSceneMap2D`
-3. Node plugins (such as `OpenMzSceneSprite2D`)
+3. Custom node plugins (optional)
 4. `OpenMzSceneDebug`
 
 When `OpenMzSceneMap2D` is active, the debug overlay mounts automatically on `Spriteset_Map.ensureMapLayer('debug', 400)` (`MAP_LAYER_ORDER.DEBUG`) and shares `spriteset.mapCamera` for pixel-locked alignment; otherwise it mounts directly on `_baseSprite`.

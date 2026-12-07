@@ -1,4 +1,5 @@
 import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
+import { Sprite2D } from '@openmz/plugin-scene-core';
 import { registerCollisionPluginCommands } from './commands.ts';
 import { installSceneMap2D } from './hooks.ts';
 import { defaultCharacterHitbox } from './movement/character-hitbox.ts';
@@ -10,6 +11,7 @@ import { installPlayerPixelMovement } from './movement/player.ts';
 import { SolidBody2D, TriggerArea2D } from './node/collision-object.ts';
 import { CapsuleShape2D, CircleShape2D, PolygonShape2D, PolylineShape2D, RectShape2D } from './node/shape-nodes.ts';
 import { TileCollider2D } from './node/tile-collider.ts';
+import { bindMapSprite } from './render/sprite-2d-view.ts';
 import type { TileCollisionMappingConfig } from './tile/registry.ts';
 
 export * from './api.ts';
@@ -343,6 +345,7 @@ const tileCollisions: ReadonlyArray<TileCollisionMappingConfig> = rawTileCollisi
   mode: entry.mode === 'add' ? 'add' : 'replace',
 }));
 
+$gameScene.extendNode<Sprite2D>(Sprite2D.type, { views: { 'openmz-scene-map/2d': bindMapSprite } });
 $gameScene.register(SolidBody2D);
 $gameScene.register(TriggerArea2D);
 $gameScene.register(RectShape2D);

@@ -4,7 +4,7 @@
 
 `OpenMzScene*` 系列的二维地图运行时，将 `OpenMzSceneCore` 的二维节点树接入原版 `Scene_Map`，一站式提供地图备注场景绑定、切换生命周期驱动、MZ 存档持久化、Tilemap 脚底 Y 轴遮挡排序、共享地图相机快照、命名叠加层主机、两层二维碰撞节点与图块规则（碰撞 + 图块 Y 排序）、空间哈希/射线检测，以及可选的角色/事件 8 方向像素级移动与触发器。
 
-在插件管理器中按顺序启用 `OpenMzSceneCore`、`OpenMzSceneMap2D`，再启用具体节点插件（如 `OpenMzSceneSprite2D`）与可选调试插件 `OpenMzSceneDebug`。
+在插件管理器中按顺序启用 `OpenMzSceneCore`、`OpenMzSceneMap2D`，再按需启用自定义节点插件与可选调试插件 `OpenMzSceneDebug`。`Sprite2D` 节点及其地图渲染视图已开箱内置。
 
 ## 场景绑定、生命周期与存档
 
