@@ -1,13 +1,13 @@
 import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { Node } from '../../src/nodes/node';
-import { Node2D } from '../../src/nodes/node-2d';
-import { Prop } from '../../src/nodes/props';
-import { Game_SceneCore } from '../../src/scene/scene';
-import { material2DSchema } from '../../src/scene/schema';
-import type { Material2D } from '../../src/scene/schema';
-import { installLighting } from '../fixtures/lighting';
-import type { LitSpriteView } from '../fixtures/lighting';
-import { Surface as PluginSurface } from '../fixtures/surface';
+import { Node } from '../../src/node/node.ts';
+import { Node2D } from '../../src/node/node-2d.ts';
+import { Prop } from '../../src/node/props.ts';
+import { Game_SceneCore } from '../../src/scene/scene.ts';
+import { material2DSchema } from '../../src/scene/schema.ts';
+import type { Material2D } from '../../src/scene/schema.ts';
+import { installLighting } from '../fixtures/lighting.ts';
+import type { LitSpriteView } from '../fixtures/lighting.ts';
+import { Surface as PluginSurface } from '../fixtures/surface.ts';
 
 describe('third-party node extensions', () => {
   it('adds per-node accessors, methods and typed view channels without changing the type or JSON format', () => {

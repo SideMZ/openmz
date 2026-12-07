@@ -1,6 +1,6 @@
 import { Game_SceneCore } from '@openmz/plugin-scene-core';
 import { afterEach, assert, beforeAll, expect, it, vi } from 'vitest';
-import { Sprite2D } from '../../src/sprite-2d.ts';
+import { Sprite2D } from '../../src/node/sprite-2d.ts';
 
 const scene = new Game_SceneCore();
 const crop = { x: 4, y: 8, width: 24, height: 32 };

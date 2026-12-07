@@ -10,9 +10,9 @@ import {
 import { Game_SceneCore, Node2D, SceneTree2D } from '@openmz/plugin-scene-core';
 import type { ReadonlyMapCamera2D } from '@openmz/plugin-scene-map-2d';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEBUG_OVERLAY_CHANNEL } from '../../src/api';
-import { CollisionOverlay, pickCollisionNodeAt, pointInCollisionShape } from '../../src/overlay/collision-overlay';
-import { NodeDebugOverlayHost } from '../../src/overlay/node-debug-overlay';
+import { DEBUG_OVERLAY_CHANNEL } from '../../src/api.ts';
+import { CollisionOverlay, pickCollisionNodeAt, pointInCollisionShape } from '../../src/overlay/collision-overlay.ts';
+import { NodeDebugOverlayHost } from '../../src/overlay/node-debug-overlay.ts';
 
 const createdContainers: Array<MockContainer> = [];
 const createdGraphics: Array<MockGraphics> = [];

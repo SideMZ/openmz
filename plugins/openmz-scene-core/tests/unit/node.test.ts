@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Node } from '../../src/nodes/node';
-import type { NodeConstructor } from '../../src/nodes/node';
-import { Node2D } from '../../src/nodes/node-2d';
-import { SceneTree2D, SceneTree2DHost } from '../../src/nodes/scene-tree-2d';
+import { Node } from '../../src/node/node.ts';
+import type { NodeConstructor } from '../../src/node/node.ts';
+import { Node2D } from '../../src/node/node-2d.ts';
+import { SceneTree2D, SceneTree2DHost } from '../../src/node/scene-tree-2d.ts';
 
 class TestNode extends Node {
   static readonly type = 'TestNode';

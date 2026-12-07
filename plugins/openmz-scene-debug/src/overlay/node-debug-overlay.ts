@@ -1,7 +1,7 @@
 import type { Node, Node2D, SceneTree2D } from '@openmz/plugin-scene-core';
 import type { ReadonlyMapCamera2D } from '@openmz/plugin-scene-map-2d';
-import { DEBUG_OVERLAY_CHANNEL } from '../api';
-import { getSceneCoreRuntime } from '../runtime-globals';
+import { DEBUG_OVERLAY_CHANNEL } from '../api.ts';
+import { getSceneCoreRuntime } from '../runtime-globals.ts';
 
 interface DebugOverlayEntry {
   readonly container: PIXI.Container;

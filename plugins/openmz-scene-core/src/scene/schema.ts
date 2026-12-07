@@ -2,7 +2,7 @@ import { RecordFromPattern, Type } from 'typebox';
 import type { Static, TSchema } from 'typebox';
 import { Format } from 'typebox/format';
 import { Guard } from 'typebox/guard';
-import { resolveResourceUri } from '../resource/uri';
+import { resolveResourceUri } from '../resource/uri.ts';
 
 // An empty JSON Schema pattern matches every string key, including newlines.
 function dictionary<T extends TSchema>(value: T) {

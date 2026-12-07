@@ -1,16 +1,16 @@
 import { Type } from 'typebox';
 import type { TObject } from 'typebox';
 import { Guard } from 'typebox/guard';
-import { Node } from '../nodes/node';
-import type { NodeConstructor } from '../nodes/node';
-import { Node2D } from '../nodes/node-2d';
-import { getEditorMeta, validateExportedValue } from '../nodes/props';
-import { validateNodeScriptDef } from '../nodes/script';
-import type { AnyNodeScriptDef } from '../nodes/script';
-import { ResourceManager } from '../resource/manager';
-import { resolveResourceUri } from '../resource/uri';
-import { installNodeExtension, NodeViewRegistry, validateNodeRegistration } from './extension';
-import type { NodeExtension, SceneView } from './extension';
+import { Node } from '../node/node.ts';
+import type { NodeConstructor } from '../node/node.ts';
+import { Node2D } from '../node/node-2d.ts';
+import { getEditorMeta, validateExportedValue } from '../node/props.ts';
+import { validateNodeScriptDef } from '../node/script.ts';
+import type { AnyNodeScriptDef } from '../node/script.ts';
+import { ResourceManager } from '../resource/manager.ts';
+import { resolveResourceUri } from '../resource/uri.ts';
+import { installNodeExtension, NodeViewRegistry, validateNodeRegistration } from './extension.ts';
+import type { NodeExtension, SceneView } from './extension.ts';
 import {
   collectSceneRefs,
   collectScriptRefs,
@@ -21,7 +21,7 @@ import {
   readSceneData,
   signalConnectionEqual,
   validateOverridePath,
-} from './schema';
+} from './schema.ts';
 import type {
   ExpandedSceneNodeData,
   InlineSceneNodeData,
@@ -31,7 +31,7 @@ import type {
   SceneInstanceData,
   SceneNodeData,
   SignalConnectionData,
-} from './schema';
+} from './schema.ts';
 
 export type MissingOverrideHandler = 'throw' | 'ignore' | ((path: string, sceneUri: string) => void);
 

@@ -1,6 +1,6 @@
 import { collectSceneRefs, collectScriptRefs, readSceneData, ResourceManager } from '@openmz/plugin-scene-core';
 import type { Game_SceneCore, Node, SceneNodeData } from '@openmz/plugin-scene-core';
-import { TileYSortRegistry } from './tile-ysort.ts';
+import { TileYSortRegistry } from '../render/tile-ysort.ts';
 
 export const DEFAULT_FIXED_DELTA_TIME = 1 / 60;
 

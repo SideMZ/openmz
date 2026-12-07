@@ -1,6 +1,6 @@
-import { buildMapTreeEntries } from '../inspection';
-import type { MapTreeEntry } from '../inspection';
-import { containsTouch } from './map-debug-window';
+import { buildMapTreeEntries } from '../inspect/map-tree.ts';
+import type { MapTreeEntry } from '../inspect/map-tree.ts';
+import { containsTouch } from './map-debug-window.ts';
 
 const PREVIEW_PADDING = 10;
 const HEADER_HEIGHT = 26;

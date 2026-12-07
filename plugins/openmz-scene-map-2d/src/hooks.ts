@@ -1,9 +1,9 @@
-import { MapCamera2D } from './map-camera.ts';
-import { MapLayerHost } from './map-layers.ts';
-import { Game_MapScenes, readMapSceneUri } from './map-scenes.ts';
-import { compareTilemapChildren, MapRenderer } from './map-renderer.ts';
-import { installTileYSort, TileYSortRegistry } from './tile-ysort.ts';
-import type { TileYSortMappingConfig } from './tile-ysort.ts';
+import { MapCamera2D } from './render/camera.ts';
+import { MapLayerHost } from './render/layers.ts';
+import { compareTilemapChildren, MapRenderer } from './render/renderer.ts';
+import { installTileYSort, TileYSortRegistry } from './render/tile-ysort.ts';
+import type { TileYSortMappingConfig } from './render/tile-ysort.ts';
+import { Game_MapScenes, readMapSceneUri } from './scene/map-scenes.ts';
 
 declare global {
   interface Spriteset_Map {

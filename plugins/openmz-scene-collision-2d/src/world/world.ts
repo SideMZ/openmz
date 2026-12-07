@@ -1,21 +1,17 @@
 import { SceneTree2D } from '@openmz/plugin-scene-core';
 import type { Node } from '@openmz/plugin-scene-core';
-import { SolidBody2D, TriggerArea2D } from './collision-object.ts';
-import type { CollisionObject2D } from './collision-object.ts';
-import { CollisionShapeNode2D } from './shape-nodes.ts';
-import {
-  aabbIntersects,
-  computeOverlap,
-  expandAabb,
-  raycastShape,
-  shapeBounds,
-  translateShape,
-  unionAabb,
-} from './shapes.ts';
-import type { AABB, CollisionShape } from './shapes.ts';
+import { computeOverlap } from '../geometry/overlap.ts';
+import { raycastShape } from '../geometry/raycast.ts';
+import { aabbIntersects, expandAabb, shapeBounds, translateShape, unionAabb } from '../geometry/shapes.ts';
+import type { AABB, CollisionShape } from '../geometry/shapes.ts';
+import { SolidBody2D, TriggerArea2D } from '../node/collision-object.ts';
+import type { CollisionObject2D } from '../node/collision-object.ts';
+import { CollisionShapeNode2D } from '../node/shape-nodes.ts';
+import { collectTileObstacles, TilePassabilityCache } from '../tile/passability.ts';
+import type { TileObstacle } from '../tile/passability.ts';
+import { TileCollisionRegistry } from '../tile/registry.ts';
+import type { TileCollisionMappingConfig, TilePassabilityMap } from '../tile/registry.ts';
 import { SpatialHash } from './spatial-hash.ts';
-import { collectTileObstacles, TileCollisionRegistry, TilePassabilityCache } from './tile-collider.ts';
-import type { TileCollisionMappingConfig, TileObstacle, TilePassabilityMap } from './tile-collider.ts';
 import { TriggerTracker } from './triggers.ts';
 import type { TriggerBody, TriggerUpdateResult } from './triggers.ts';
 

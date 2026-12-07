@@ -1,15 +1,7 @@
-export { CollisionObject2D, SolidBody2D, TriggerArea2D } from './collision/collision-object.ts';
-export {
-  CapsuleShape2D,
-  CircleShape2D,
-  CollisionShapeNode2D,
-  PolygonShape2D,
-  PolylineShape2D,
-  RectShape2D,
-} from './collision/shape-nodes.ts';
+export { computeOverlap } from './geometry/overlap.ts';
+export { raycastShape } from './geometry/raycast.ts';
 export {
   aabbIntersects,
-  computeOverlap,
   createCapsuleFromBox,
   createCapsuleShape,
   createCircleShape,
@@ -18,11 +10,10 @@ export {
   createRotatedRectPolygon,
   expandAabb,
   isConvexPolygon,
-  raycastShape,
   shapeBounds,
   translateShape,
   unionAabb,
-} from './collision/shapes.ts';
+} from './geometry/shapes.ts';
 export type {
   AABB,
   CapsuleShape,
@@ -33,50 +24,55 @@ export type {
   PolygonShape,
   RectShape,
   ShapeRaycastHit,
-} from './collision/shapes.ts';
-export { SpatialHash } from './collision/spatial-hash.ts';
+} from './geometry/shapes.ts';
+
+export { CollisionObject2D, SolidBody2D, TriggerArea2D } from './node/collision-object.ts';
+export {
+  CapsuleShape2D,
+  CircleShape2D,
+  CollisionShapeNode2D,
+  PolygonShape2D,
+  PolylineShape2D,
+  RectShape2D,
+} from './node/shape-nodes.ts';
+export { TileCollider2D } from './node/tile-collider.ts';
+
 export {
   autotileShapeCount,
   buildAutotileEdgeShape,
   buildAutotileEdgeShapes,
   decodeAutotileExposedEdges,
-  parseTileSelectors,
   resolveAutotileTableKind,
-  TileCollider2D,
-  TILESET_SLOT_SPECS,
-} from './collision/tile-collider-node.ts';
+} from './tile/autotile.ts';
 export type {
   AutotileEdgeConfig,
   AutotileEdgeStyle,
   AutotileExposedEdges,
   AutotileTableKind,
-  ParsedTileSelector,
-  TileCollisionMode,
-  TilesetSlotSpec,
-} from './collision/tile-collider-node.ts';
-export {
-  bakeTileCollisionNode,
-  collectTileObstacles,
-  TileCollisionRegistry,
-  TilePassabilityCache,
-} from './collision/tile-collider.ts';
+} from './tile/autotile.ts';
+export { collectTileObstacles, TilePassabilityCache } from './tile/passability.ts';
+export type { TileObstacle } from './tile/passability.ts';
+export { bakeTileCollisionNode, TileCollisionRegistry } from './tile/registry.ts';
 export type {
   BakedAutotileRule,
   BakedTileRule,
   BakedTileShape,
   CompiledTilesetRules,
   TileCollisionMappingConfig,
-  TileObstacle,
   TilePassabilityMap,
-} from './collision/tile-collider.ts';
+} from './tile/registry.ts';
+export { parseTileSelectors, TILESET_SLOT_SPECS } from './tile/selector.ts';
+export type { ParsedTileSelector, TileCollisionMode, TilesetSlotSpec } from './tile/selector.ts';
+
+export { SpatialHash } from './world/spatial-hash.ts';
 export {
   buildActionProbeShape,
   buildTouchProbeShape,
   findOverlappingEvents,
   TriggerTracker,
-} from './collision/triggers.ts';
-export type { TriggerBody, TriggerEventCandidate, TriggerUpdateResult } from './collision/triggers.ts';
-export { MapCollisionWorld } from './collision/world.ts';
+} from './world/triggers.ts';
+export type { TriggerBody, TriggerEventCandidate, TriggerUpdateResult } from './world/triggers.ts';
+export { MapCollisionWorld } from './world/world.ts';
 export type {
   CollisionQueryOptions,
   MapCollisionWorldOptions,
@@ -85,7 +81,7 @@ export type {
   RaycastHit,
   RaycastOptions,
   SweepOptions,
-} from './collision/world.ts';
+} from './world/world.ts';
 
 export {
   characterFootPosition,
@@ -100,6 +96,8 @@ export { extractPageComments, parseHitboxNote, resolveEventHitbox } from './move
 export type { ParsedHitboxResult } from './movement/event-hitbox.ts';
 export { installEventCollisionAndTriggers } from './movement/event.ts';
 export type { EventIntegrationOptions } from './movement/event.ts';
+export { defaultPixelMovementOptions } from './movement/options.ts';
+export type { PixelMovementOptions } from './movement/options.ts';
 export {
   createMoveToPixelTask,
   createMoveTowardCharacterTask,
@@ -107,8 +105,6 @@ export {
   stepPixelMoveTask,
 } from './movement/pixel-move-task.ts';
 export type { PixelMoveTask, PixelTaskActor, PixelTaskStepOutcome } from './movement/pixel-move-task.ts';
-export { defaultPixelMovementOptions } from './movement/options.ts';
-export type { PixelMovementOptions } from './movement/options.ts';
 export { stepCharacterPixelMove } from './movement/pixel-step.ts';
 export type { PixelMapMetrics, PixelMovableCharacter, PixelStepContext } from './movement/pixel-step.ts';
 export { installPlayerPixelMovement } from './movement/player.ts';

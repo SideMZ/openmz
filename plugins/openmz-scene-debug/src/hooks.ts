@@ -1,11 +1,13 @@
 import type { Node } from '@openmz/plugin-scene-core';
 // Load the optional map plugin's Spriteset_Map declarations at type-check time.
 import type {} from '@openmz/plugin-scene-map-2d';
-import { findNearestPassableTile, inspectCell, isSpatialNode } from './inspection';
-import { pickCollisionNodeAt } from './overlay/collision-overlay';
-import { Sprite_MapDebug } from './overlay/map-debug-sprite';
-import type { DebugOverlayLayers } from './overlay/map-debug-sprite';
-import { resolveDebugLayerOrder, snapCameraPixel } from './runtime-globals';
+import { inspectCell } from './inspect/map-cell.ts';
+import { findNearestPassableTile } from './inspect/map-tree.ts';
+import { isSpatialNode } from './inspect/node.ts';
+import { pickCollisionNodeAt } from './overlay/collision-overlay.ts';
+import { Sprite_MapDebug } from './overlay/map-debug-sprite.ts';
+import type { DebugOverlayLayers } from './overlay/map-debug-sprite.ts';
+import { resolveDebugLayerOrder, snapCameraPixel } from './runtime-globals.ts';
 import {
   containsTouch,
   Window_DebugLayerDropdown,
@@ -14,9 +16,9 @@ import {
   Window_MapDebug,
   Window_MapDebugActions,
   windowMargin,
-} from './ui/map-debug-window';
-import { Window_MapTransferList, Window_MapTransferPreview } from './ui/map-transfer-window';
-import { Window_NodeInspector } from './ui/node-inspector-window';
+} from './ui/map-debug-window.ts';
+import { Window_MapTransferList, Window_MapTransferPreview } from './ui/map-transfer-window.ts';
+import { Window_NodeInspector } from './ui/node-inspector-window.ts';
 
 interface MapDebugCell {
   x: number;

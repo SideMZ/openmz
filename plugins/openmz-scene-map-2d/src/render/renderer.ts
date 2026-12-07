@@ -1,6 +1,6 @@
 import { SceneTree2D } from '@openmz/plugin-scene-core';
 import type { Game_SceneCore, Node, Node2D, ResolvedRenderLayer } from '@openmz/plugin-scene-core';
-import type { MapCameraRect, ReadonlyMapCamera2D } from './map-camera.ts';
+import type { MapCameraRect, ReadonlyMapCamera2D } from './camera.ts';
 
 const channel = 'openmz-scene-map/2d';
 

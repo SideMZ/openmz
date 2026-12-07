@@ -1,5 +1,5 @@
-import { translateShape } from '../collision/shapes.ts';
-import type { MapCollisionWorld, MoveOptions, MoveResult } from '../collision/world.ts';
+import { translateShape } from '../geometry/shapes.ts';
+import type { MapCollisionWorld, MoveOptions, MoveResult } from '../world/world.ts';
 import { getCharacterCollisionShape, vectorToFacingDirection } from './character-hitbox.ts';
 import type { CharacterHitboxConfig } from './character-hitbox.ts';
 

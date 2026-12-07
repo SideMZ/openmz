@@ -10,8 +10,8 @@ import {
   isConvexPolygon,
   shapeBounds,
   unionAabb,
-} from './shapes.ts';
-import type { AABB, CollisionShape, Point2D } from './shapes.ts';
+} from '../geometry/shapes.ts';
+import type { AABB, CollisionShape, Point2D } from '../geometry/shapes.ts';
 
 const ANGLE_EPSILON = 1e-9;
 

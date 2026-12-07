@@ -1,7 +1,7 @@
 import { Node2D } from '@openmz/plugin-scene-core';
 import { describe, expect, it, vi } from 'vitest';
-import { SolidBody2D } from '../../src/collision/collision-object.ts';
-import { RectShape2D } from '../../src/collision/shape-nodes.ts';
+import { SolidBody2D } from '../../src/node/collision-object.ts';
+import { RectShape2D } from '../../src/node/shape-nodes.ts';
 import {
   characterFootPosition,
   defaultCharacterHitbox,
@@ -12,9 +12,9 @@ import {
 } from '../../src/movement/character-hitbox.ts';
 import { stepCharacterPixelMove } from '../../src/movement/pixel-step.ts';
 import type { PixelMapMetrics, PixelMovableCharacter } from '../../src/movement/pixel-step.ts';
-import { createRectShape } from '../../src/collision/shapes.ts';
-import type { TilePassabilityMap } from '../../src/collision/tile-collider.ts';
-import { MapCollisionWorld } from '../../src/collision/world.ts';
+import { createRectShape } from '../../src/geometry/shapes.ts';
+import type { TilePassabilityMap } from '../../src/tile/registry.ts';
+import { MapCollisionWorld } from '../../src/world/world.ts';
 
 function createMockCharacter(
   x = 2,

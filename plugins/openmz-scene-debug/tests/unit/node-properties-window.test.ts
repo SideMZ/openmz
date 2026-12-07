@@ -159,7 +159,7 @@ describe('Window_NodeProperties', () => {
     vi.stubGlobal('$gameScene', scene);
     vi.stubGlobal('OpenMz', { SceneCore: { getEditorMeta } });
 
-    const { Window_NodeProperties } = await import('../../src/ui/node-properties-window');
+    const { Window_NodeProperties } = await import('../../src/ui/node-properties-window.ts');
     const win = new Window_NodeProperties(new Rectangle(0, 0, 320, 180));
 
     const node = new Node2D('hero');
@@ -196,7 +196,7 @@ describe('Window_NodeProperties', () => {
     vi.stubGlobal('$gameScene', scene);
     vi.stubGlobal('OpenMz', { SceneCore: { getEditorMeta } });
 
-    const { Window_NodeProperties } = await import('../../src/ui/node-properties-window');
+    const { Window_NodeProperties } = await import('../../src/ui/node-properties-window.ts');
     const win = new Window_NodeProperties(new Rectangle(0, 0, 320, 180));
 
     const root = new Node2D('root');

@@ -2,8 +2,8 @@ import { Bounds, Container, Point, RenderLayer, Texture } from 'pixi.js';
 import { afterEach, assert, expect, expectTypeOf, it, vi } from 'vitest';
 import { Game_SceneCore, Node, Node2D, ResourceManager } from '@openmz/plugin-scene-core';
 import type { AnyNodeScriptDef, JsonValue } from '@openmz/plugin-scene-core';
-import type { MapSceneSaveData } from '../../src/map-scenes';
-import type { MapSpriteView } from '../../src/map-renderer';
+import type { MapSpriteView } from '../../src/render/renderer.ts';
+import type { MapSceneSaveData } from '../../src/scene/map-scenes.ts';
 
 // RMMZ loads Sprite before evaluating plugins that subclass it.
 class MapSprite extends Container {
@@ -20,8 +20,8 @@ function makeCharacter(z: number, y: number, spriteId: number): Tilemap.Child {
   return char;
 }
 vi.stubGlobal('Sprite', MapSprite);
-const { installSceneMap2D } = await import('../../src/hooks');
-const { compareTilemapChildren } = await import('../../src/map-renderer');
+const { installSceneMap2D } = await import('../../src/hooks.ts');
+const { compareTilemapChildren } = await import('../../src/render/renderer.ts');
 
 function setup(mapMeta: Record<number, Record<string, string | boolean>> = {}) {
   class Oak extends Node2D {

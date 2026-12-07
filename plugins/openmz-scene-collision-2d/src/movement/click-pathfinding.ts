@@ -1,6 +1,6 @@
 import { getCharacterCollisionShape } from './character-hitbox.ts';
 import type { CharacterHitboxConfig, Vec2 } from './character-hitbox.ts';
-import type { MapCollisionWorld, MoveOptions, SweepOptions } from '../collision/world.ts';
+import type { MapCollisionWorld, MoveOptions, SweepOptions } from '../world/world.ts';
 
 const SUBDIVISIONS = 4;
 const MAX_SEARCH_NODES = 512;

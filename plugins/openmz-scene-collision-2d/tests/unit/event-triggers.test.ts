@@ -1,16 +1,16 @@
 import { Node2D } from '@openmz/plugin-scene-core';
 import { describe, expect, it, vi } from 'vitest';
-import { TriggerArea2D } from '../../src/collision/collision-object.ts';
-import { RectShape2D } from '../../src/collision/shape-nodes.ts';
-import { createCircleShape, createRectShape } from '../../src/collision/shapes.ts';
+import { TriggerArea2D } from '../../src/node/collision-object.ts';
+import { RectShape2D } from '../../src/node/shape-nodes.ts';
+import { createCircleShape, createRectShape } from '../../src/geometry/shapes.ts';
 import {
   buildActionProbeShape,
   buildTouchProbeShape,
   findOverlappingEvents,
   TriggerTracker,
-} from '../../src/collision/triggers.ts';
-import type { TriggerEventCandidate } from '../../src/collision/triggers.ts';
-import { MapCollisionWorld } from '../../src/collision/world.ts';
+} from '../../src/world/triggers.ts';
+import type { TriggerEventCandidate } from '../../src/world/triggers.ts';
+import { MapCollisionWorld } from '../../src/world/world.ts';
 import { extractPageComments, parseHitboxNote, resolveEventHitbox } from '../../src/movement/event-hitbox.ts';
 
 describe('event-hitbox parser', () => {

@@ -1,9 +1,9 @@
 import { Guard } from 'typebox/guard';
-import { validateNodeScriptDef } from '../nodes/script';
-import type { AnyNodeScriptDef } from '../nodes/script';
-import { isJsonValue } from '../scene/schema';
-import type { JsonValue } from '../scene/schema';
-import { normalizeResourceDir, resolveRelativeUrl, resolveResourceUri, ResourceNotFoundError } from './uri';
+import { validateNodeScriptDef } from '../node/script.ts';
+import type { AnyNodeScriptDef } from '../node/script.ts';
+import { isJsonValue } from '../scene/schema.ts';
+import type { JsonValue } from '../scene/schema.ts';
+import { normalizeResourceDir, resolveRelativeUrl, resolveResourceUri, ResourceNotFoundError } from './uri.ts';
 
 type Texture = InstanceType<typeof PIXI.Texture>;
 type Spritesheet = InstanceType<typeof PIXI.Spritesheet>;

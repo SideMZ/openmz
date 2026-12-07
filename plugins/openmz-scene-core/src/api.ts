@@ -1,6 +1,6 @@
 import { Type } from 'typebox';
-import type { ResourceManager as SceneResourceManager } from './resource/manager';
-import { Game_SceneCore, PackedScene } from './scene/scene';
+import type { ResourceManager as SceneResourceManager } from './resource/manager.ts';
+import { Game_SceneCore, PackedScene } from './scene/scene.ts';
 
 export type {
   DefinedNodeActions,
@@ -9,8 +9,8 @@ export type {
   DefinedNodeInstance,
   DefinedNodeSignals,
   DefineNodeOptions,
-} from './nodes/define-node';
-export { Node } from './nodes/node';
+} from './node/define-node.ts';
+export { Node } from './node/node.ts';
 export type {
   BoundSignalConnection,
   ConnectActionOptions,
@@ -18,10 +18,10 @@ export type {
   NodeActionMeta,
   NodeActionMetaMap,
   NodeConstructor,
-} from './nodes/node';
-export { NODE_2D_RENDER_LAYERS, Node2D } from './nodes/node-2d';
-export type { Node2DRenderLayer, ResolvedRenderLayer } from './nodes/node-2d';
-export { getEditorMeta, Prop } from './nodes/props';
+} from './node/node.ts';
+export { NODE_2D_RENDER_LAYERS, Node2D } from './node/node-2d.ts';
+export type { Node2DRenderLayer, ResolvedRenderLayer } from './node/node-2d.ts';
+export { getEditorMeta, Prop } from './node/props.ts';
 export type {
   EditorFieldMeta,
   EditorResourceMeta,
@@ -31,15 +31,15 @@ export type {
   PropNumberOptions,
   PropResourceOptions,
   PropStringOptions,
-} from './nodes/props';
-export { SceneTree2D, SceneTree2DHost } from './nodes/scene-tree-2d';
-export type { WorldTransform } from './nodes/scene-tree-2d';
-export { defineScript, validateNodeScriptDef } from './nodes/script';
-export type { AnyNodeScriptDef, NodeScriptAction, NodeScriptContext, NodeScriptDef } from './nodes/script';
-export * from './nodes/signal';
-export { ResourceManager } from './resource/manager';
-export { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from './resource/uri';
-export type { NodeExtension, NodeViewBinder, NodeViewBindings, SceneView, SceneViewMap } from './scene/extension';
+} from './node/props.ts';
+export { SceneTree2D, SceneTree2DHost } from './node/scene-tree-2d.ts';
+export type { WorldTransform } from './node/scene-tree-2d.ts';
+export { defineScript, validateNodeScriptDef } from './node/script.ts';
+export type { AnyNodeScriptDef, NodeScriptAction, NodeScriptContext, NodeScriptDef } from './node/script.ts';
+export * from './node/signal.ts';
+export { ResourceManager } from './resource/manager.ts';
+export { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from './resource/uri.ts';
+export type { NodeExtension, NodeViewBinder, NodeViewBindings, SceneView, SceneViewMap } from './scene/extension.ts';
 export { Game_SceneCore, PackedScene };
 export type {
   InstantiateOptions,
@@ -47,7 +47,7 @@ export type {
   MissingOverrideHandler,
   PackedInstantiateOptions,
   SerializeOptions,
-} from './scene/scene';
+} from './scene/scene.ts';
 export {
   cloneNodeScript,
   cloneSignalConnection,
@@ -61,7 +61,7 @@ export {
   sceneNodeDataSchema,
   signalConnectionEqual,
   signalConnectionSchema,
-} from './scene/schema';
+} from './scene/schema.ts';
 export type {
   ExpandedSceneNodeData,
   InlineSceneNodeData,
@@ -72,7 +72,7 @@ export type {
   SceneInstanceData,
   SceneNodeData,
   SignalConnectionData,
-} from './scene/schema';
+} from './scene/schema.ts';
 export { Type };
 
 declare global {

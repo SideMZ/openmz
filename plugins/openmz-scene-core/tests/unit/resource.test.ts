@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ResourceManager } from '../../src/resource/manager';
-import { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from '../../src/resource/uri';
+import { ResourceManager } from '../../src/resource/manager.ts';
+import { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from '../../src/resource/uri.ts';
 
 function stubRequests(responses: Record<string, string | ArrayBuffer | number>, protocol = 'https:') {
   vi.stubGlobal('location', { protocol });

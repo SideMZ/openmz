@@ -1,7 +1,8 @@
 import type { Node } from '@openmz/plugin-scene-core';
-import type { TriggerArea2D } from './collision-object.ts';
-import { computeOverlap, createRectShape, expandAabb, shapeBounds } from './shapes.ts';
-import type { CollisionShape, RectShape } from './shapes.ts';
+import { computeOverlap } from '../geometry/overlap.ts';
+import { createRectShape, expandAabb, shapeBounds } from '../geometry/shapes.ts';
+import type { CollisionShape, RectShape } from '../geometry/shapes.ts';
+import type { TriggerArea2D } from '../node/collision-object.ts';
 
 export type TriggerBody = Game_CharacterBase | Node | { readonly id: string | number };
 

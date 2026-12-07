@@ -1,10 +1,11 @@
 import type { Node } from '@openmz/plugin-scene-core';
 import type { ReadonlyMapCamera2D } from '@openmz/plugin-scene-map-2d';
-import { drawBoundaries, drawInvisibleEvents, drawRegions, isSpatialNode } from '../inspection';
-import { snapCameraPixel } from '../runtime-globals';
-import { CollisionOverlay } from './collision-overlay';
-import { NodeDebugOverlayHost } from './node-debug-overlay';
-import { createNodeOutline } from './node-outline';
+import { drawBoundaries, drawInvisibleEvents, drawRegions } from '../inspect/map-cell.ts';
+import { isSpatialNode } from '../inspect/node.ts';
+import { snapCameraPixel } from '../runtime-globals.ts';
+import { CollisionOverlay } from './collision-overlay.ts';
+import { NodeDebugOverlayHost } from './node-debug-overlay.ts';
+import { createNodeOutline } from './node-outline.ts';
 
 const ANCHOR_CROSSHAIR_RADIUS = 8;
 

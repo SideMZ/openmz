@@ -1,6 +1,6 @@
 import { characterFootPosition, footPositionToRealTile } from './character-hitbox.ts';
 import type { Vec2 } from './character-hitbox.ts';
-import type { MoveResult } from '../collision/world.ts';
+import type { MoveResult } from '../world/world.ts';
 
 export type PixelMoveTask =
   | {

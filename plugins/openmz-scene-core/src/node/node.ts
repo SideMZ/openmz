@@ -1,12 +1,12 @@
 import { Guard } from 'typebox/guard';
-import { cloneSignalConnection, signalConnectionEqual } from '../scene/schema';
-import type { JsonObject, NodeScriptData, SignalConnectionData } from '../scene/schema';
-import { defineNode } from './define-node';
-import { validateExportedValue } from './props';
-import type { NodeExports } from './props';
-import { NodeScriptAttachment } from './script';
-import type { AnyNodeScriptDef } from './script';
-import { createSignal, defineSignal, toReadonlySignal } from './signal';
+import { cloneSignalConnection, signalConnectionEqual } from '../scene/schema.ts';
+import type { JsonObject, NodeScriptData, SignalConnectionData } from '../scene/schema.ts';
+import { defineNode } from './define-node.ts';
+import { validateExportedValue } from './props.ts';
+import type { NodeExports } from './props.ts';
+import { NodeScriptAttachment } from './script.ts';
+import type { AnyNodeScriptDef } from './script.ts';
+import { createSignal, defineSignal, toReadonlySignal } from './signal.ts';
 import type {
   ActionMapOf,
   NODE_ACTIONS,
@@ -20,7 +20,7 @@ import type {
   SignalDef,
   SignalListener,
   SignalMapOf,
-} from './signal';
+} from './signal.ts';
 
 export type ConnectionChangeKind = 'added' | 'removed' | 'updated' | 'cleared';
 

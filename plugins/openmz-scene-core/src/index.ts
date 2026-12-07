@@ -1,7 +1,7 @@
 import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
-import { Game_SceneCore, ResourceManager } from './api';
+import { Game_SceneCore, ResourceManager } from './api.ts';
 
-export * from './api';
+export * from './api.ts';
 
 definePlugin({
   author: 'OpenMZ',

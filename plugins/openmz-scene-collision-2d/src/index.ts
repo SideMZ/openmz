@@ -1,14 +1,8 @@
 import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
-import { SolidBody2D, TriggerArea2D } from './collision/collision-object.ts';
-import {
-  CapsuleShape2D,
-  CircleShape2D,
-  PolygonShape2D,
-  PolylineShape2D,
-  RectShape2D,
-} from './collision/shape-nodes.ts';
-import { TileCollider2D } from './collision/tile-collider-node.ts';
-import type { TileCollisionMappingConfig } from './collision/tile-collider.ts';
+import { SolidBody2D, TriggerArea2D } from './node/collision-object.ts';
+import { CapsuleShape2D, CircleShape2D, PolygonShape2D, PolylineShape2D, RectShape2D } from './node/shape-nodes.ts';
+import { TileCollider2D } from './node/tile-collider.ts';
+import type { TileCollisionMappingConfig } from './tile/registry.ts';
 import { registerCollisionPluginCommands } from './commands.ts';
 import { installSceneCollision2D } from './hooks.ts';
 import { defaultCharacterHitbox } from './movement/character-hitbox.ts';

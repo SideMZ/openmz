@@ -1,13 +1,13 @@
 import { Game_SceneCore, Node, Node2D } from '@openmz/plugin-scene-core';
 import { describe, expect, it } from 'vitest';
-import { SolidBody2D, TriggerArea2D } from '../../src/collision/collision-object.ts';
+import { SolidBody2D, TriggerArea2D } from '../../src/node/collision-object.ts';
 import {
   CapsuleShape2D,
   CircleShape2D,
   PolygonShape2D,
   PolylineShape2D,
   RectShape2D,
-} from '../../src/collision/shape-nodes.ts';
+} from '../../src/node/shape-nodes.ts';
 
 describe('two-layer collision nodes', () => {
   it('registers SolidBody2D, TriggerArea2D, and all *Shape2D nodes and round-trips through serialize/instantiate', () => {

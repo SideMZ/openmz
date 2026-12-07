@@ -1,11 +1,11 @@
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
-import { Node } from '../../src/nodes/node';
-import { Node2D } from '../../src/nodes/node-2d';
-import { Prop } from '../../src/nodes/props';
-import { ResourceManager } from '../../src/resource/manager';
-import { Game_SceneCore, PackedScene } from '../../src/scene/scene';
-import { isSceneInstanceData } from '../../src/scene/schema';
-import type { InlineSceneNodeData, JsonValue, SceneNodeData } from '../../src/scene/schema';
+import { Node } from '../../src/node/node.ts';
+import { Node2D } from '../../src/node/node-2d.ts';
+import { Prop } from '../../src/node/props.ts';
+import { ResourceManager } from '../../src/resource/manager.ts';
+import { Game_SceneCore, PackedScene } from '../../src/scene/scene.ts';
+import { isSceneInstanceData } from '../../src/scene/schema.ts';
+import type { InlineSceneNodeData, JsonValue, SceneNodeData } from '../../src/scene/schema.ts';
 
 class PropSprite extends Node.make({
   type: 'PropSprite',

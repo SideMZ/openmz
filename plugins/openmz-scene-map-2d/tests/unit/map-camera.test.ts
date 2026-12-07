@@ -1,7 +1,7 @@
 import { Container, RenderLayer } from 'pixi.js';
 import { afterEach, expect, it, vi } from 'vitest';
-import { MapCamera2D, snapCameraPixel } from '../../src/map-camera';
-import { MAP_LAYER_ORDER, MapLayerHost } from '../../src/map-layers';
+import { MapCamera2D, snapCameraPixel } from '../../src/render/camera.ts';
+import { MAP_LAYER_ORDER, MapLayerHost } from '../../src/render/layers.ts';
 
 interface FakeMapOptions {
   width?: number;

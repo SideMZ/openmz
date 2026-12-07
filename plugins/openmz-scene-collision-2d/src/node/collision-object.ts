@@ -1,6 +1,6 @@
 import { defineSignal, Node, Node2D, Prop } from '@openmz/plugin-scene-core';
 import type { ReadonlySignal } from '@openmz/plugin-scene-core';
-import type { TriggerBody } from './triggers.ts';
+import type { TriggerBody } from '../world/triggers.ts';
 
 const MAX_BITMASK = 2_147_483_647;
 

@@ -1,6 +1,6 @@
 import { Guard } from 'typebox/guard';
-import { RESERVED_NODE_KEYS } from '../nodes/define-node';
-import type { Node, NodeConstructor } from '../nodes/node';
+import { RESERVED_NODE_KEYS } from '../node/define-node.ts';
+import type { Node, NodeConstructor } from '../node/node.ts';
 
 type Unbind = () => void;
 

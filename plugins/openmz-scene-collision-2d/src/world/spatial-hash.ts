@@ -1,4 +1,4 @@
-import type { AABB } from './shapes.ts';
+import type { AABB } from '../geometry/shapes.ts';
 
 interface CellRange {
   readonly minCx: number;

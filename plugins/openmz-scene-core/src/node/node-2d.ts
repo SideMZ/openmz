@@ -1,5 +1,5 @@
-import { Node } from './node';
-import { Prop } from './props';
+import { Node } from './node.ts';
+import { Prop } from './props.ts';
 
 export const NODE_2D_RENDER_LAYERS = ['inherit', 'below', 'same', 'above'] as const;
 export type Node2DRenderLayer = (typeof NODE_2D_RENDER_LAYERS)[number];

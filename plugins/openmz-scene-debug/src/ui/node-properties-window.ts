@@ -1,8 +1,8 @@
 import type { Node } from '@openmz/plugin-scene-core';
-import { applyNodeFieldEdit, hasDynamicDebugState, inspectNode, isSpatialNode } from '../inspection';
-import type { NodeField, NodeFieldEdit } from '../inspection';
-import { containsTouch, wrapDebugText } from './map-debug-window';
-import { drawStatusIcon } from './status-icon';
+import { applyNodeFieldEdit, hasDynamicDebugState, inspectNode, isSpatialNode } from '../inspect/node.ts';
+import type { NodeField, NodeFieldEdit } from '../inspect/node.ts';
+import { containsTouch, wrapDebugText } from './map-debug-window.ts';
+import { drawStatusIcon } from './status-icon.ts';
 
 const TOGGLE_PILL_WIDTH = 44;
 const DYNAMIC_REFRESH_INTERVAL = 12;

@@ -1,6 +1,6 @@
 import { definePlugin } from '@openmz/plugin/macro';
-import { Sprite2D } from './sprite-2d.ts';
-import { bindMapSprite } from './views/map-2d.ts';
+import { Sprite2D } from './node/sprite-2d.ts';
+import { bindMapSprite } from './view/map-2d.ts';
 
 export * from './api.ts';
 

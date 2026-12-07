@@ -1,7 +1,7 @@
-import { drawPassage } from '../inspection';
-import type { DebugOverlayLayers } from '../overlay/map-debug-sprite';
-import { drawStatusIcon } from './status-icon';
-import type { StatusIcon } from './status-icon';
+import { drawPassage } from '../inspect/map-cell.ts';
+import type { DebugOverlayLayers } from '../overlay/map-debug-sprite.ts';
+import { drawStatusIcon } from './status-icon.ts';
+import type { StatusIcon } from './status-icon.ts';
 
 export const windowMargin = 8;
 const iconSize = 16;

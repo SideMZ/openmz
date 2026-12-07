@@ -1,5 +1,5 @@
-import type { CollisionShape } from '../collision/shapes.ts';
-import type { MoveOptions, MoveResult } from '../collision/world.ts';
+import type { CollisionShape } from '../geometry/shapes.ts';
+import type { MoveOptions, MoveResult } from '../world/world.ts';
 import { direction8ToVector, getCharacterCollisionShape, vectorToFacingDirection } from './character-hitbox.ts';
 import type { CharacterHitboxConfig, Vec2 } from './character-hitbox.ts';
 import { findClickPath } from './click-pathfinding.ts';

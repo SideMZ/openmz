@@ -1,5 +1,5 @@
 import type { Node2D } from '@openmz/plugin-scene-core';
-import type { ReadonlyMapCamera2D } from './map-camera.ts';
+import type { ReadonlyMapCamera2D } from './render/camera.ts';
 
 declare global {
   interface Spriteset_Map {
@@ -16,12 +16,12 @@ declare global {
   }
 }
 
-export { CAMERA_SNAP_EPSILON, MapCamera2D, snapCameraPixel } from './map-camera.ts';
-export type { MapCameraPoint, MapCameraRect, MapCameraSource, ReadonlyMapCamera2D } from './map-camera.ts';
-export { MAP_LAYER_ORDER, MapLayerHost } from './map-layers.ts';
-export { DEFAULT_FIXED_DELTA_TIME, Game_MapScenes, readMapSceneUri } from './map-scenes.ts';
-export type { MapSceneSaveData } from './map-scenes.ts';
-export { MapRenderer } from './map-renderer.ts';
-export type { MapSpriteView } from './map-renderer.ts';
-export { installTileYSort, TileYSortRegistry } from './tile-ysort.ts';
-export type { CompiledTileYSortRules, TileYSortMappingConfig, TileYSortRule } from './tile-ysort.ts';
+export { CAMERA_SNAP_EPSILON, MapCamera2D, snapCameraPixel } from './render/camera.ts';
+export type { MapCameraPoint, MapCameraRect, MapCameraSource, ReadonlyMapCamera2D } from './render/camera.ts';
+export { MAP_LAYER_ORDER, MapLayerHost } from './render/layers.ts';
+export { DEFAULT_FIXED_DELTA_TIME, Game_MapScenes, readMapSceneUri } from './scene/map-scenes.ts';
+export type { MapSceneSaveData } from './scene/map-scenes.ts';
+export { MapRenderer } from './render/renderer.ts';
+export type { MapSpriteView } from './render/renderer.ts';
+export { installTileYSort, TileYSortRegistry } from './render/tile-ysort.ts';
+export type { CompiledTileYSortRules, TileYSortMappingConfig, TileYSortRule } from './render/tile-ysort.ts';

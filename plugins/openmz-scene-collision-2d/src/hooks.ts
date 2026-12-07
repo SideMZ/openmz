@@ -1,7 +1,7 @@
 import type {} from '@openmz/plugin-scene-map-2d';
-import { TileCollisionRegistry } from './collision/tile-collider.ts';
-import type { TileCollisionMappingConfig } from './collision/tile-collider.ts';
-import { MapCollisionWorld } from './collision/world.ts';
+import { TileCollisionRegistry } from './tile/registry.ts';
+import type { TileCollisionMappingConfig } from './tile/registry.ts';
+import { MapCollisionWorld } from './world/world.ts';
 
 declare global {
   var $gameMapCollision: MapCollisionWorld;

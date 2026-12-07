@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { installTileYSort, TileYSortRegistry } from '../../src/tile-ysort.ts';
+import { installTileYSort, TileYSortRegistry } from '../../src/render/tile-ysort.ts';
 
 vi.stubGlobal('Sprite', class {});
-const { compareTilemapChildren } = await import('../../src/map-renderer.ts');
+const { compareTilemapChildren } = await import('../../src/render/renderer.ts');
 
 class MockCombinedLayer {
   z = 0;

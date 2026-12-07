@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import { computeOverlap } from '../../src/geometry/overlap.ts';
+import { raycastShape } from '../../src/geometry/raycast.ts';
 import {
   aabbIntersects,
-  computeOverlap,
   createCapsuleFromBox,
   createCapsuleShape,
   createCircleShape,
   createPolygonShape,
   createRectShape,
   isConvexPolygon,
-  raycastShape,
   shapeBounds,
   translateShape,
-} from '../../src/collision/shapes.ts';
+} from '../../src/geometry/shapes.ts';
 
 describe('shapes', () => {
   it('computes AABB bounds and translates rect, circle, capsule, and polygon shapes', () => {

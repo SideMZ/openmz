@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createCircleShape } from '../../src/collision/shapes.ts';
+import { createCircleShape } from '../../src/geometry/shapes.ts';
 import {
   createMoveToPixelTask,
   createMoveTowardCharacterTask,

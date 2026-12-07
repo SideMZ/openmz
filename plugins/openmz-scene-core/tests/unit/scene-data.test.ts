@@ -1,13 +1,13 @@
 import { Type } from 'typebox';
 import { Check } from 'typebox/value';
 import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { Node } from '../../src/nodes/node';
-import { Node2D } from '../../src/nodes/node-2d';
-import { getEditorMeta, Prop } from '../../src/nodes/props';
-import type { ExportedProps } from '../../src/nodes/props';
-import { Game_SceneCore } from '../../src/scene/scene';
-import { material2DSchema } from '../../src/scene/schema';
-import type { Material2D } from '../../src/scene/schema';
+import { Node } from '../../src/node/node.ts';
+import { Node2D } from '../../src/node/node-2d.ts';
+import { getEditorMeta, Prop } from '../../src/node/props.ts';
+import type { ExportedProps } from '../../src/node/props.ts';
+import { Game_SceneCore } from '../../src/scene/scene.ts';
+import { material2DSchema } from '../../src/scene/schema.ts';
+import type { Material2D } from '../../src/scene/schema.ts';
 
 describe('offline scene data', () => {
   it('derives world pixels and visibility through logical groups, including after moving and reparenting', () => {

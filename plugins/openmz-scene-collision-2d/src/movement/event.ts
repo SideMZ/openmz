@@ -1,8 +1,8 @@
-import { computeOverlap } from '../collision/shapes.ts';
-import type { CollisionShape } from '../collision/shapes.ts';
-import { buildActionProbeShape, buildTouchProbeShape, findOverlappingEvents } from '../collision/triggers.ts';
-import type { TriggerEventCandidate } from '../collision/triggers.ts';
-import type { MoveOptions, MoveResult } from '../collision/world.ts';
+import { computeOverlap } from '../geometry/overlap.ts';
+import type { CollisionShape } from '../geometry/shapes.ts';
+import { buildActionProbeShape, buildTouchProbeShape, findOverlappingEvents } from '../world/triggers.ts';
+import type { TriggerEventCandidate } from '../world/triggers.ts';
+import type { MoveOptions, MoveResult } from '../world/world.ts';
 import { characterFootPosition, defaultCharacterHitbox, getCharacterCollisionShape } from './character-hitbox.ts';
 import type { CharacterHitboxConfig } from './character-hitbox.ts';
 import { extractPageComments, resolveEventHitbox } from './event-hitbox.ts';

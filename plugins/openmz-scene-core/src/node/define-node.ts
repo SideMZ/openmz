@@ -1,11 +1,11 @@
 import { Guard } from 'typebox/guard';
-import { jsonEqual } from '../scene/schema';
-import type { JsonValue } from '../scene/schema';
-import { emitNodePropertyChanged, Node } from './node';
-import type { NodeConstructor } from './node';
-import { cloneExportDefault, validateExportedValue } from './props';
-import type { ExportedProps, NodeExports } from './props';
-import type { ActionMapOf, NODE_ACTIONS, NODE_SIGNALS, NodeActions, NodeSignals, SignalMapOf } from './signal';
+import { jsonEqual } from '../scene/schema.ts';
+import type { JsonValue } from '../scene/schema.ts';
+import { emitNodePropertyChanged, Node } from './node.ts';
+import type { NodeConstructor } from './node.ts';
+import { cloneExportDefault, validateExportedValue } from './props.ts';
+import type { ExportedProps, NodeExports } from './props.ts';
+import type { ActionMapOf, NODE_ACTIONS, NODE_SIGNALS, NodeActions, NodeSignals, SignalMapOf } from './signal.ts';
 
 export const RESERVED_NODE_KEYS = new Set<string>([
   'id',

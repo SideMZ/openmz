@@ -1,7 +1,7 @@
 import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
-import { installMapDebug } from './hooks';
+import { installMapDebug } from './hooks.ts';
 
-export * from './api';
+export * from './api.ts';
 
 definePlugin({
   author: 'OpenMZ',

@@ -8,8 +8,8 @@ import {
   Node,
   Node2D,
   Prop,
-} from '../../src/api';
-import type { ConnectionChangeKind, SignalConnectionData } from '../../src/api';
+} from '../../src/api.ts';
+import type { ConnectionChangeKind, SignalConnectionData } from '../../src/api.ts';
 
 class ButtonNode extends Node.make({
   type: 'ButtonNode',

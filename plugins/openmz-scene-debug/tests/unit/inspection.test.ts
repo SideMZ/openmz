@@ -9,15 +9,10 @@ import {
   Prop,
 } from '@openmz/plugin-scene-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  applyNodeFieldEdit,
-  buildMapTreeEntries,
-  findNearestPassableTile,
-  formatPropValue,
-  inspectCell,
-  inspectNode,
-} from '../../src/inspection';
-import { resolveDebugLayerOrder, snapCameraPixel } from '../../src/runtime-globals';
+import { inspectCell } from '../../src/inspect/map-cell.ts';
+import { buildMapTreeEntries, findNearestPassableTile } from '../../src/inspect/map-tree.ts';
+import { applyNodeFieldEdit, formatPropValue, inspectNode } from '../../src/inspect/node.ts';
+import { resolveDebugLayerOrder, snapCameraPixel } from '../../src/runtime-globals.ts';
 
 describe('node inspection and boolean live edit', () => {
   const previousScene = globalThis.$gameScene;

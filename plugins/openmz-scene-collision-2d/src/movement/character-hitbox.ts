@@ -1,5 +1,5 @@
-import { createCapsuleFromBox, createCircleShape, createRectShape } from '../collision/shapes.ts';
-import type { CollisionShape } from '../collision/shapes.ts';
+import { createCapsuleFromBox, createCircleShape, createRectShape } from '../geometry/shapes.ts';
+import type { CollisionShape } from '../geometry/shapes.ts';
 
 export type CharacterHitboxShape = 'circle' | 'rect' | 'capsule';
 

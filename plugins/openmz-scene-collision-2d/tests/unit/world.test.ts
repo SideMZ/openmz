@@ -1,18 +1,18 @@
 import { Node, Node2D } from '@openmz/plugin-scene-core';
 import { describe, expect, it, vi } from 'vitest';
-import { SolidBody2D, TriggerArea2D } from '../../src/collision/collision-object.ts';
+import { SolidBody2D, TriggerArea2D } from '../../src/node/collision-object.ts';
 import {
   CapsuleShape2D,
   CircleShape2D,
   PolygonShape2D,
   PolylineShape2D,
   RectShape2D,
-} from '../../src/collision/shape-nodes.ts';
-import { createCircleShape, createRectShape } from '../../src/collision/shapes.ts';
-import { SpatialHash } from '../../src/collision/spatial-hash.ts';
-import { collectTileObstacles } from '../../src/collision/tile-collider.ts';
-import type { TilePassabilityMap } from '../../src/collision/tile-collider.ts';
-import { MapCollisionWorld } from '../../src/collision/world.ts';
+} from '../../src/node/shape-nodes.ts';
+import { createCircleShape, createRectShape } from '../../src/geometry/shapes.ts';
+import { SpatialHash } from '../../src/world/spatial-hash.ts';
+import { collectTileObstacles } from '../../src/tile/passability.ts';
+import type { TilePassabilityMap } from '../../src/tile/registry.ts';
+import { MapCollisionWorld } from '../../src/world/world.ts';
 
 function createMockTileMap(options: {
   width: number;

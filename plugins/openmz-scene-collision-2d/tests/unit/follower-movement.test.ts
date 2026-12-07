@@ -2,13 +2,13 @@ import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 import { Node2D } from '@openmz/plugin-scene-core';
 import { afterEach, expect, it, vi } from 'vitest';
-import { SolidBody2D, TriggerArea2D } from '../../src/collision/collision-object.ts';
-import { RectShape2D } from '../../src/collision/shape-nodes.ts';
+import { SolidBody2D, TriggerArea2D } from '../../src/node/collision-object.ts';
+import { RectShape2D } from '../../src/node/shape-nodes.ts';
 import { installEventCollisionAndTriggers } from '../../src/movement/event.ts';
 import { installPixelMoveTasks } from '../../src/movement/pixel-move-task.ts';
 import { defaultPixelMovementOptions } from '../../src/movement/options.ts';
 import { installPlayerPixelMovement } from '../../src/movement/player.ts';
-import { MapCollisionWorld } from '../../src/collision/world.ts';
+import { MapCollisionWorld } from '../../src/world/world.ts';
 
 const objects = readFileSync(new URL('../../../../vendor/js/rmmz_objects.js', import.meta.url), 'utf8');
 

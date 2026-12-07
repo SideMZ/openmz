@@ -1,26 +1,27 @@
 import { Game_SceneCore } from '@openmz/plugin-scene-core';
 import { describe, expect, it, vi } from 'vitest';
-import { SolidBody2D } from '../../src/collision/collision-object.ts';
+import { createCircleShape, isConvexPolygon } from '../../src/geometry/shapes.ts';
+import { SolidBody2D } from '../../src/node/collision-object.ts';
 import {
   CapsuleShape2D,
   CircleShape2D,
   PolygonShape2D,
   PolylineShape2D,
   RectShape2D,
-} from '../../src/collision/shape-nodes.ts';
-import { createCircleShape, isConvexPolygon } from '../../src/collision/shapes.ts';
+} from '../../src/node/shape-nodes.ts';
+import { TileCollider2D } from '../../src/node/tile-collider.ts';
 import {
   autotileShapeCount,
   buildAutotileEdgeShape,
   buildAutotileEdgeShapes,
   decodeAutotileExposedEdges,
-  parseTileSelectors,
   resolveAutotileTableKind,
-  TileCollider2D,
-} from '../../src/collision/tile-collider-node.ts';
-import { collectTileObstacles, TileCollisionRegistry } from '../../src/collision/tile-collider.ts';
-import type { TilePassabilityMap } from '../../src/collision/tile-collider.ts';
-import { MapCollisionWorld } from '../../src/collision/world.ts';
+} from '../../src/tile/autotile.ts';
+import { collectTileObstacles } from '../../src/tile/passability.ts';
+import { TileCollisionRegistry } from '../../src/tile/registry.ts';
+import type { TilePassabilityMap } from '../../src/tile/registry.ts';
+import { parseTileSelectors } from '../../src/tile/selector.ts';
+import { MapCollisionWorld } from '../../src/world/world.ts';
 
 function createSceneCore(): Game_SceneCore {
   const scene = new Game_SceneCore();

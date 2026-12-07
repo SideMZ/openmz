@@ -1,6 +1,6 @@
-import type { Node } from './node';
-import { Node2D } from './node-2d';
-import type { ResolvedRenderLayer } from './node-2d';
+import type { Node } from './node.ts';
+import { Node2D } from './node-2d.ts';
+import type { ResolvedRenderLayer } from './node-2d.ts';
 
 export interface WorldTransform {
   worldX: number;

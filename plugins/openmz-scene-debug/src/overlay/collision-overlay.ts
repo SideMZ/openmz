@@ -7,7 +7,7 @@ import type {
 } from '@openmz/plugin-scene-collision-2d';
 import type { Node } from '@openmz/plugin-scene-core';
 import type { ReadonlyMapCamera2D } from '@openmz/plugin-scene-map-2d';
-import { getSceneCollision2DRuntime } from '../runtime-globals';
+import { getSceneCollision2DRuntime } from '../runtime-globals.ts';
 
 interface OverlayStyle {
   readonly stroke: number;

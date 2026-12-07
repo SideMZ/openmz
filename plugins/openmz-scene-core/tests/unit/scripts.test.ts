@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { defineScript, defineSignal, Game_SceneCore, Node, Node2D, Prop, ResourceManager } from '../../src/api';
-import type { SceneNodeData } from '../../src/api';
+import { defineScript, defineSignal, Game_SceneCore, Node, Node2D, Prop, ResourceManager } from '../../src/api.ts';
+import type { SceneNodeData } from '../../src/api.ts';
 
 class SwitchNode extends Node.make({
   type: 'SwitchNode',

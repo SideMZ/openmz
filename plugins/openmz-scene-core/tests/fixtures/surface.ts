@@ -1,7 +1,7 @@
-import { Node } from '../../src/nodes/node';
-import { Node2D } from '../../src/nodes/node-2d';
-import { Prop } from '../../src/nodes/props';
-import { material2DSchema } from '../../src/scene/schema';
+import { Node } from '../../src/node/node.ts';
+import { Node2D } from '../../src/node/node-2d.ts';
+import { Prop } from '../../src/node/props.ts';
+import { material2DSchema } from '../../src/scene/schema.ts';
 
 export class Surface extends Node.make({
   type: 'Surface',
