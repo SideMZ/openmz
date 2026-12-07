@@ -23,3 +23,5 @@ export { DEFAULT_FIXED_DELTA_TIME, Game_MapScenes, readMapSceneUri } from './map
 export type { MapSceneSaveData } from './map-scenes.ts';
 export { MapRenderer } from './map-renderer.ts';
 export type { MapSpriteView } from './map-renderer.ts';
+export { installTileYSort, TileYSortRegistry } from './tile-ysort.ts';
+export type { CompiledTileYSortRules, TileYSortMappingConfig, TileYSortRule } from './tile-ysort.ts';

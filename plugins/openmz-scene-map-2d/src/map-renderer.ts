@@ -21,7 +21,10 @@ declare module '@openmz/plugin-scene-core' {
   }
 }
 
-interface OrderedTilemapChild extends Tilemap.Child {
+interface OrderedTilemapChild {
+  z: number;
+  y: number;
+  spriteId: number;
   _isSceneMapNode?: boolean;
   _sceneZIndex?: number;
   _sceneYSort?: boolean;

@@ -13,6 +13,7 @@ export interface DebugOverlayLayers {
   regions: boolean;
   events: boolean;
   collision: boolean;
+  tileCollision: boolean;
   views: boolean;
 }
 
@@ -92,8 +93,14 @@ export class Sprite_MapDebug extends Sprite {
     layers: DebugOverlayLayers,
   ): void {
     this.setOutlinedSprite(outlinedSprite);
-    const highlightedCollider = layers.collision ? this.#collision.update(camera, selectedNode) : false;
-    if (!layers.collision) {
+    const showAnyCollision = layers.collision || layers.tileCollision;
+    const highlightedCollider = showAnyCollision
+      ? this.#collision.update(camera, selectedNode, {
+          showSceneColliders: layers.collision,
+          showTileCollisions: layers.tileCollision,
+        })
+      : false;
+    if (!showAnyCollision) {
       this.#collision.container.visible = false;
     }
     if (layers.views) {
@@ -101,7 +108,7 @@ export class Sprite_MapDebug extends Sprite {
     } else {
       this.#nodeOverlays.container.visible = false;
     }
-    const dimPassage = Boolean(selectedNode) || (layers.collision && Boolean(globalThis.$gameMapCollision && camera));
+    const dimPassage = Boolean(selectedNode) || (showAnyCollision && Boolean(globalThis.$gameMapCollision && camera));
     this.#boundaries.alpha = dimPassage ? 0.25 : 1;
     this.#updateAnchorReticle(camera, selectedNode, Boolean(outlinedSprite) || highlightedCollider);
   }

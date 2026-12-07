@@ -7,6 +7,8 @@ import {
   PolylineShape2D,
   RectShape2D,
 } from './collision/shape-nodes.ts';
+import { TileCollider2D } from './collision/tile-collider-node.ts';
+import type { TileCollisionMappingConfig } from './collision/tile-collider.ts';
 import { registerCollisionPluginCommands } from './commands.ts';
 import { installSceneCollision2D } from './hooks.ts';
 import { defaultCharacterHitbox } from './movement/character-hitbox.ts';
@@ -137,8 +139,52 @@ const characterHitboxFields = {
   }),
 };
 
+const tileCollisionMappingFields = {
+  image: MZAnnotationType.File({
+    dir: 'img/tilesets',
+    default: '',
+    text: { default: 'Tileset image', zh: '图块图片' },
+    desc: {
+      default: 'Tileset image asset under img/tilesets/ (matches tilesetNames).',
+      zh: '位于 img/tilesets/ 下的图块图片资源（与图块集 tilesetNames 一致）。',
+    },
+  }),
+  resource: MZAnnotationType.String({
+    default: '',
+    text: { default: 'Node JSON resource (res://...)', zh: '节点资源路径（res://...）' },
+    desc: {
+      default: 'Scene node JSON URI (e.g. res://data/tilesets/Outside_B.json).',
+      zh: '标准场景节点 JSON 资源路径（如 res://data/tilesets/Outside_B.json）。',
+    },
+  }),
+  tiles: MZAnnotationType.String({
+    default: '',
+    text: { default: 'Tile coords (optional)', zh: '图块坐标（可选）' },
+    desc: {
+      default:
+        'Leave empty for full-sheet TileCollider2D JSON, or set e.g. "2,3" / "0,2..3,4" for a single-tile prefab.',
+      zh: '留空表示整张图块映射（JSON 内含 TileCollider2D）；填写如 "2,3" 或 "0,2..3,4" 则绑定单图块预制体。',
+    },
+  }),
+  mode: MZAnnotationType.Select(
+    [
+      { value: 'replace', option: { default: 'Replace passability', zh: '替换原版通行度' } },
+      { value: 'add', option: { default: 'Add to passability', zh: '叠加原版通行度' } },
+    ],
+    {
+      default: 'replace',
+      text: { default: 'Passability mode', zh: '通行度合并模式' },
+      desc: {
+        default: 'Whether custom shapes replace or add to vanilla tile passability on that tile layer.',
+        zh: '自定义形状是替换还是叠加该图块层的原版通行度。',
+      },
+    },
+  ),
+};
+
 const {
   spatialCellSize,
+  tileCollisions: rawTileCollisions,
   enablePixelMovement,
   cornerNudge,
   normalizeDiagonal,
@@ -159,6 +205,15 @@ const {
     desc: {
       default: 'Cell size in pixels for the 2D collision spatial hash grid.',
       zh: '二维碰撞空间哈希网格的单元像素大小。',
+    },
+  }),
+  tileCollisions: MZAnnotationType.Array(MZAnnotationType.Struct('TileCollisionMapping', tileCollisionMappingFields), {
+    parent: 'collision',
+    default: [],
+    text: { default: 'Tile collision mappings', zh: '图块碰撞资源映射' },
+    desc: {
+      default: 'Map tileset image assets to OpenMZ scene node JSON collision resources.',
+      zh: '将 img/tilesets 下的图块图片映射到 OpenMZ 节点 JSON 碰撞资源。',
     },
   }),
   movement: MZAnnotationType.Group({
@@ -271,6 +326,13 @@ const movementOptions: PixelMovementOptions = {
   followerSpacing,
 };
 
+const tileCollisions: ReadonlyArray<TileCollisionMappingConfig> = rawTileCollisions.map((entry) => ({
+  image: entry.image,
+  resource: entry.resource,
+  tiles: entry.tiles,
+  mode: entry.mode === 'add' ? 'add' : 'replace',
+}));
+
 $gameScene.register(SolidBody2D);
 $gameScene.register(TriggerArea2D);
 $gameScene.register(RectShape2D);
@@ -278,7 +340,8 @@ $gameScene.register(CircleShape2D);
 $gameScene.register(CapsuleShape2D);
 $gameScene.register(PolygonShape2D);
 $gameScene.register(PolylineShape2D);
-installSceneCollision2D(spatialCellSize, actionReach);
+$gameScene.register(TileCollider2D);
+installSceneCollision2D(spatialCellSize, actionReach, tileCollisions);
 installPlayerPixelMovement(movementOptions);
 installEventCollisionAndTriggers(movementOptions, actionReach, touchExpand);
 installPixelMoveTasks();

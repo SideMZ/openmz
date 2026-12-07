@@ -14,8 +14,8 @@ import {
 } from './shapes.ts';
 import type { AABB, CollisionShape } from './shapes.ts';
 import { SpatialHash } from './spatial-hash.ts';
-import { collectTileObstacles, TilePassabilityCache } from './tile-collider.ts';
-import type { TilePassabilityMap } from './tile-collider.ts';
+import { collectTileObstacles, TileCollisionRegistry, TilePassabilityCache } from './tile-collider.ts';
+import type { TileCollisionMappingConfig, TileObstacle, TilePassabilityMap } from './tile-collider.ts';
 import { TriggerTracker } from './triggers.ts';
 import type { TriggerBody, TriggerUpdateResult } from './triggers.ts';
 
@@ -128,12 +128,15 @@ export interface MapCollisionWorldOptions {
   readonly actionReach?: number;
   readonly rootProvider?: () => Node | undefined;
   readonly tileMapProvider?: () => TilePassabilityMap | undefined;
+  readonly tileCollisions?: ReadonlyArray<TileCollisionMappingConfig>;
+  readonly tileCollisionRegistry?: TileCollisionRegistry;
 }
 
 export class MapCollisionWorld {
   readonly #spatialHash: SpatialHash<IndexedShapeEntry>;
   readonly #triggers = new TriggerTracker();
   readonly #tileCache = new TilePassabilityCache();
+  readonly #tileRegistry: TileCollisionRegistry;
   readonly #ownerActiveCounts = new Map<CollisionObject2D, number>();
   #cachedLoopMapW = 0;
   #cachedLoopMapH = 0;
@@ -205,6 +208,11 @@ export class MapCollisionWorld {
     this.actionReach = options.actionReach ?? 16;
     this.#rootProvider = options.rootProvider;
     this.#tileMapProvider = options.tileMapProvider;
+    this.#tileRegistry = options.tileCollisionRegistry ?? new TileCollisionRegistry(options.tileCollisions);
+  }
+
+  get tileCollisionRegistry(): TileCollisionRegistry {
+    return this.#tileRegistry;
   }
 
   /** Number of active `CollisionObject2D` containers (`SolidBody2D` / `TriggerArea2D`) currently indexed. */
@@ -242,11 +250,32 @@ export class MapCollisionWorld {
     if (tileMap !== this.#tileMap) {
       this.#tileMap = tileMap;
       this.#tileCache.invalidate();
+      this.#tileRegistry.invalidateCompiled();
     }
   }
 
   invalidateTileCache(): void {
     this.#tileCache.invalidate();
+    this.#tileRegistry.invalidateCompiled();
+  }
+
+  prepareTileCollisions(): Promise<void> {
+    const tileMap = this.#tileMap ?? this.#tileMapProvider?.();
+    return this.#tileRegistry.prepareForTileMap(tileMap);
+  }
+
+  isTileCollisionsReady(): boolean {
+    const tileMap = this.#tileMap ?? this.#tileMapProvider?.();
+    return this.#tileRegistry.isReady(tileMap);
+  }
+
+  collectTileObstaclesInBounds(bounds: AABB): Array<TileObstacle> {
+    const tileMap = this.#tileMap ?? this.#tileMapProvider?.();
+    if (!tileMap) {
+      return [];
+    }
+    const rules = this.#tileRegistry.getCompiledRules(tileMap);
+    return collectTileObstacles(tileMap, bounds, undefined, this.#tileCache, rules);
   }
 
   sync(): void {
@@ -733,10 +762,14 @@ export class MapCollisionWorld {
 
     const tileMap = this.#tileMap ?? this.#tileMapProvider?.();
     if (includeTiles && tileMap) {
-      for (const rect of collectTileObstacles(tileMap, searchBounds, undefined, this.#tileCache)) {
+      const rules = this.#tileRegistry.getCompiledRules(tileMap);
+      for (const tileObstacle of collectTileObstacles(tileMap, searchBounds, undefined, this.#tileCache, rules)) {
+        if ((tileObstacle.layer & mask) === 0 || (tileObstacle.mask & layer) === 0) {
+          continue;
+        }
         obstacles.push({
-          shape: rect,
-          bounds: rect,
+          shape: tileObstacle.shape,
+          bounds: tileObstacle.bounds,
           isTile: true,
         });
       }

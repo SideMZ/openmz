@@ -1,5 +1,6 @@
 import { collectSceneRefs, collectScriptRefs, readSceneData, ResourceManager } from '@openmz/plugin-scene-core';
 import type { Game_SceneCore, Node, SceneNodeData } from '@openmz/plugin-scene-core';
+import { TileYSortRegistry } from './tile-ysort.ts';
 
 export const DEFAULT_FIXED_DELTA_TIME = 1 / 60;
 
@@ -44,6 +45,7 @@ export function readMapSceneUri(dataMap: Pick<RMMZ.DataMap, 'meta'> | null | und
 
 export class Game_MapScenes {
   readonly #scene: Game_SceneCore;
+  readonly #tileYSort: TileYSortRegistry;
   readonly #roots = new Map<number, Node>();
   readonly #pendingLoads = new Map<number, Promise<Node | undefined>>();
   readonly #pendingRestoreUris = new Map<number, string>();
@@ -53,8 +55,14 @@ export class Game_MapScenes {
   #fixedDeltaTime = DEFAULT_FIXED_DELTA_TIME;
   #timeScale = 1;
 
-  constructor(scene: Game_SceneCore) {
+  constructor(scene: Game_SceneCore, tileYSort = new TileYSortRegistry()) {
     this.#scene = scene;
+    this.#tileYSort = tileYSort;
+  }
+
+  /** Registry of tileset-image ySort rules promoted into `z = 3` `Tilemap` row layers. */
+  get tileYSort(): TileYSortRegistry {
+    return this.#tileYSort;
   }
 
   /** Base fixed logic step in seconds passed to `Node.updateTree(dt)` on each `Game_Map.update` tick (default `1 / 60`). */

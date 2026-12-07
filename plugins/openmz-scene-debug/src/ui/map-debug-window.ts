@@ -84,7 +84,10 @@ function resolveLayerItems(layers: DebugOverlayLayers, hasScene: boolean, hasCol
     { key: 'events', label: '隐形事件', enabled: layers.events },
   ];
   if (hasCollision) {
-    items.push({ key: 'collision', label: '碰撞线框', enabled: layers.collision });
+    items.push(
+      { key: 'collision', label: '碰撞线框', enabled: layers.collision },
+      { key: 'tileCollision', label: '图块碰撞', enabled: layers.tileCollision },
+    );
   }
   if (hasScene) {
     items.push({ key: 'views', label: '调试视图', enabled: layers.views });

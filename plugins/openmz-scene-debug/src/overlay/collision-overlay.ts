@@ -20,6 +20,13 @@ export interface CollisionOverlayHelpers {
   readonly buildActionProbeShape: typeof buildActionProbeShape;
 }
 
+export interface CollisionOverlayUpdateOptions {
+  readonly showSceneColliders?: boolean;
+  readonly showTileCollisions?: boolean;
+}
+
+const TILE_PASSABILITY_STYLE: OverlayStyle = { stroke: 0x80_b8_c8, fill: 'rgba(128, 184, 200, 0.08)', width: 1 };
+const TILE_CUSTOM_STYLE: OverlayStyle = { stroke: 0xff_8a_3d, fill: 'rgba(255, 138, 61, 0.2)', width: 1.75 };
 const SOLID_STYLE: OverlayStyle = { stroke: 0xff_5c_5c, fill: 'rgba(255, 92, 92, 0.16)', width: 1.5 };
 const TRIGGER_STYLE: OverlayStyle = { stroke: 0xff_c8_45, fill: 'rgba(255, 200, 69, 0.16)', width: 1.5 };
 const SELECTED_COLLIDER_STYLE: OverlayStyle = { stroke: 0xff_f0_66, fill: 'rgba(255, 240, 102, 0.28)', width: 2.5 };
@@ -47,54 +54,66 @@ export class CollisionOverlay {
    * Synchronize active collision wireframes for the current frame.
    * Returns `true` when `selectedNode` matched one or more active collider shapes.
    */
-  update(camera?: ReadonlyMapCamera2D, selectedNode?: Node): boolean {
+  update(camera?: ReadonlyMapCamera2D, selectedNode?: Node, options?: CollisionOverlayUpdateOptions): boolean {
     const world = globalThis.$gameMapCollision;
     const runtime = getSceneCollision2DRuntime();
     const resolveBounds = this.#helpers?.shapeBounds ?? runtime?.shapeBounds;
     const resolveActionProbe = this.#helpers?.buildActionProbeShape ?? runtime?.buildActionProbeShape;
-    const active = Boolean(world && camera && resolveBounds);
+    const showSceneColliders = options?.showSceneColliders ?? true;
+    const showTileCollisions = options?.showTileCollisions ?? false;
+    const active = Boolean(world && camera && resolveBounds && (showSceneColliders || showTileCollisions));
     this.container.visible = active;
-    if (!world || !camera || !resolveBounds) {
+    if (!world || !camera || !resolveBounds || (!showSceneColliders && !showTileCollisions)) {
       return false;
     }
 
     const dimNonSelected = Boolean(selectedNode);
     this.#shapeCount = 0;
     const selectedShapes: Array<CollisionShape> = [];
-    world.forEachActiveCollider((owner, shape, shapeNode) => {
-      if (selectedNode && (owner === selectedNode || shapeNode === selectedNode)) {
-        selectedShapes.push(shape);
-        return;
-      }
-      this.#drawShape(shape, camera, resolveBounds, owner.isTrigger ? TRIGGER_STYLE : SOLID_STYLE, dimNonSelected);
-    });
 
-    for (const event of $gameMap.events()) {
-      if (event._erased || event._pageIndex < 0 || !event.hasPixelHitbox?.()) {
-        continue;
-      }
-      const shape = event.getCollisionShape?.();
-      if (shape) {
-        this.#drawShape(shape, camera, resolveBounds, EVENT_STYLE, dimNonSelected);
+    if (showTileCollisions && typeof world.collectTileObstaclesInBounds === 'function') {
+      for (const obstacle of world.collectTileObstaclesInBounds(camera.viewBounds)) {
+        const style = obstacle.source === 'custom' ? TILE_CUSTOM_STYLE : TILE_PASSABILITY_STYLE;
+        this.#drawShape(obstacle.shape, camera, resolveBounds, style, dimNonSelected);
       }
     }
 
-    const playerShape = $gamePlayer.getCollisionShape?.();
-    if (playerShape) {
-      this.#drawShape(playerShape, camera, resolveBounds, PLAYER_STYLE, dimNonSelected);
-      if (resolveActionProbe) {
-        this.#drawShape(
-          resolveActionProbe(playerShape, $gamePlayer.direction(), world.actionReach),
-          camera,
-          resolveBounds,
-          ACTION_PROBE_STYLE,
-          dimNonSelected,
-        );
-      }
-    }
+    if (showSceneColliders) {
+      world.forEachActiveCollider((owner, shape, shapeNode) => {
+        if (selectedNode && (owner === selectedNode || shapeNode === selectedNode)) {
+          selectedShapes.push(shape);
+          return;
+        }
+        this.#drawShape(shape, camera, resolveBounds, owner.isTrigger ? TRIGGER_STYLE : SOLID_STYLE, dimNonSelected);
+      });
 
-    for (const shape of selectedShapes) {
-      this.#drawShape(shape, camera, resolveBounds, SELECTED_COLLIDER_STYLE, false);
+      for (const event of $gameMap.events()) {
+        if (event._erased || event._pageIndex < 0 || !event.hasPixelHitbox?.()) {
+          continue;
+        }
+        const shape = event.getCollisionShape?.();
+        if (shape) {
+          this.#drawShape(shape, camera, resolveBounds, EVENT_STYLE, dimNonSelected);
+        }
+      }
+
+      const playerShape = $gamePlayer.getCollisionShape?.();
+      if (playerShape) {
+        this.#drawShape(playerShape, camera, resolveBounds, PLAYER_STYLE, dimNonSelected);
+        if (resolveActionProbe) {
+          this.#drawShape(
+            resolveActionProbe(playerShape, $gamePlayer.direction(), world.actionReach),
+            camera,
+            resolveBounds,
+            ACTION_PROBE_STYLE,
+            dimNonSelected,
+          );
+        }
+      }
+
+      for (const shape of selectedShapes) {
+        this.#drawShape(shape, camera, resolveBounds, SELECTED_COLLIDER_STYLE, false);
+      }
     }
 
     while (this.#shapes.length > this.#shapeCount) {

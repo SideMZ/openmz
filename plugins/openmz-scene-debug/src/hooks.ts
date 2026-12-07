@@ -56,6 +56,7 @@ export function installMapDebug(key: string): void {
     regions: false,
     events: true,
     collision: true,
+    tileCollision: true,
     views: true,
   };
   const toggle = (event: KeyboardEvent) => {

@@ -35,8 +35,40 @@ export type {
   ShapeRaycastHit,
 } from './collision/shapes.ts';
 export { SpatialHash } from './collision/spatial-hash.ts';
-export { collectTileObstacles, TilePassabilityCache } from './collision/tile-collider.ts';
-export type { TilePassabilityMap } from './collision/tile-collider.ts';
+export {
+  autotileShapeCount,
+  buildAutotileEdgeShape,
+  buildAutotileEdgeShapes,
+  decodeAutotileExposedEdges,
+  parseTileSelectors,
+  resolveAutotileTableKind,
+  TileCollider2D,
+  TILESET_SLOT_SPECS,
+} from './collision/tile-collider-node.ts';
+export type {
+  AutotileEdgeConfig,
+  AutotileEdgeStyle,
+  AutotileExposedEdges,
+  AutotileTableKind,
+  ParsedTileSelector,
+  TileCollisionMode,
+  TilesetSlotSpec,
+} from './collision/tile-collider-node.ts';
+export {
+  bakeTileCollisionNode,
+  collectTileObstacles,
+  TileCollisionRegistry,
+  TilePassabilityCache,
+} from './collision/tile-collider.ts';
+export type {
+  BakedAutotileRule,
+  BakedTileRule,
+  BakedTileShape,
+  CompiledTilesetRules,
+  TileCollisionMappingConfig,
+  TileObstacle,
+  TilePassabilityMap,
+} from './collision/tile-collider.ts';
 export {
   buildActionProbeShape,
   buildTouchProbeShape,

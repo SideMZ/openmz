@@ -4,6 +4,8 @@ import {
   RectShape2D,
   shapeBounds,
   SolidBody2D,
+  TileCollider2D,
+  TileCollisionRegistry,
 } from '@openmz/plugin-scene-collision-2d';
 import { Game_SceneCore, Node2D, SceneTree2D } from '@openmz/plugin-scene-core';
 import type { ReadonlyMapCamera2D } from '@openmz/plugin-scene-map-2d';
@@ -268,5 +270,57 @@ describe('debug overlays and custom debug view channel', () => {
     host.destroy();
     expect(unbind).toHaveBeenCalledTimes(1);
     expect(viewContainer.destroyed).toBe(true);
+  });
+
+  it('renders vanilla passability and custom tile collision obstacles with distinct styles', () => {
+    const template = new TileCollider2D('custom-tile');
+    template.tiles = '1,0';
+    template.mode = 'replace';
+    const body = new SolidBody2D('body');
+    const rect = new RectShape2D('rect');
+    rect.x = 24;
+    rect.y = 48;
+    rect.width = 48;
+    rect.height = 24;
+    body.addChild(rect);
+    template.addChild(body);
+
+    const registry = new TileCollisionRegistry([
+      { image: 'Outside_B', resource: 'res://data/tilesets/Outside_B.json' },
+    ]);
+    registry.registerTemplateNode('res://data/tilesets/Outside_B.json', template);
+
+    const tileMap = {
+      tileWidth: () => 48,
+      tileHeight: () => 48,
+      width: () => 2,
+      height: () => 1,
+      isValid: (x: number, y: number) => x >= 0 && y >= 0 && x < 2 && y < 1,
+      isPassable: (x: number) => x !== 0,
+      tileset: () => ({ tilesetNames: ['', '', '', '', '', 'Outside_B', '', '', ''] }),
+      tilesetFlags: () => [0x0f, 0x0f],
+      allTiles: (x: number) => [x === 1 ? 1 : 0],
+    };
+
+    const world = new MapCollisionWorld({ tileMapProvider: () => tileMap, tileCollisionRegistry: registry });
+    vi.stubGlobal('$gameMapCollision', world);
+    vi.stubGlobal('$gameMap', { events: () => [] });
+    vi.stubGlobal('$gamePlayer', {});
+    vi.stubGlobal('OpenMz', { SceneCollision2D: { shapeBounds, buildActionProbeShape } });
+
+    const overlay = new CollisionOverlay();
+    const camera = createCamera();
+    Object.defineProperty(camera, 'viewBounds', {
+      get: () => ({ minX: 0, minY: 0, maxX: 96, maxY: 48 }),
+    });
+
+    overlay.update(camera, undefined, { showSceneColliders: false, showTileCollisions: true });
+    const colors = createdGraphics.map((g) => g.lastStroke?.color);
+    expect(colors).toContain(0x80_b8_c8);
+    expect(colors).toContain(0xff_8a_3d);
+
+    overlay.update(camera, undefined, { showSceneColliders: false, showTileCollisions: false });
+    expect(overlay.container.visible).toBe(false);
+    world.dispose();
   });
 });

@@ -2,6 +2,8 @@ import { MapCamera2D } from './map-camera.ts';
 import { MapLayerHost } from './map-layers.ts';
 import { Game_MapScenes, readMapSceneUri } from './map-scenes.ts';
 import { compareTilemapChildren, MapRenderer } from './map-renderer.ts';
+import { installTileYSort, TileYSortRegistry } from './tile-ysort.ts';
+import type { TileYSortMappingConfig } from './tile-ysort.ts';
 
 declare global {
   interface Spriteset_Map {
@@ -23,15 +25,17 @@ function activateCurrentMap(mapId: number): void {
   });
 }
 
-export function installSceneMap2D(): void {
+export function installSceneMap2D(tileYSortMappings: ReadonlyArray<TileYSortMappingConfig> = []): void {
+  const sharedTileYSort = new TileYSortRegistry(tileYSortMappings);
   Tilemap.prototype._compareChildOrder = compareTilemapChildren;
+  installTileYSort(() => globalThis.$gameMapScenes?.tileYSort ?? sharedTileYSort);
 
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the DataManager receiver and earlier plugins.
   const { createGameObjects, makeSaveContents, extractSaveContents } = DataManager;
   DataManager.createGameObjects = function () {
     globalThis.$gameMapScenes?.reset();
     createGameObjects.call(this);
-    globalThis.$gameMapScenes = new Game_MapScenes($gameScene);
+    globalThis.$gameMapScenes = new Game_MapScenes($gameScene, sharedTileYSort);
   };
   DataManager.makeSaveContents = function () {
     const contents = makeSaveContents.call(this);
