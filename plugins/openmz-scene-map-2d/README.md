@@ -10,6 +10,7 @@
 
 - **地图备注绑定场景**：在地图属性的备注栏写入 `<scene:res://...>` 即可为该地图绑定静态场景 JSON（例如 `<scene:res://data/scenes/Map001.json>`）。首次进入地图时，管理器通过 `ResourceManager.loadJson(uri)` 读取场景数据并调用 `$gameScene.instantiate(data)` 创建节点树；未写 `<scene:...>` 标签的地图不会发起加载。
 - **生命周期驱动**：换图时，`Game_Map.setup` 通知 `$gameMapScenes` 停用旧地图根节点并激活新地图。读档时，`$gameMapScenes` 恢复节点树并激活当前地图；如果存档没有当前地图的记录，则在 `Scene_Map.onMapLoaded` 读取当前地图的 `<scene:...>` 备注并加载。`Scene_Map` 将视图挂载到自己的 `Spriteset_Map`，进入菜单或战斗时只销毁视图，地图逻辑树保持活跃。
+- **固定逻辑步更新**：`Game_Map.update(sceneActive)` 在地图活跃时调用 `$gameMapScenes.update()`，以 60Hz 固定逻辑步（单位：秒，与 MZ `SceneManager.determineRepeatNumber` 对齐）驱动节点与脚本的 `onUpdate(dt)`。可通过 `$gameMapScenes.fixedDeltaTime`（默认 `1 / 60`）适配自定义逻辑帧率，或通过 `$gameMapScenes.timeScale`（默认 `1`，设为 `0` 时暂停场景树更新，新游戏/读档自动重置为 `1`）实现慢动作与局部暂停。
 - **存档持久化**：通过 `DataManager.makeSaveContents` / `extractSaveContents` 自动随 MZ 存档序列化与恢复所有已装载或修改过的地图场景树。新游戏和读档都会通过 `DataManager.createGameObjects` 创建本局的 `Game_MapScenes` 实例。
 
 ## 在 1 号地图放置橡树

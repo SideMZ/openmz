@@ -54,7 +54,7 @@ export function installSceneMap2D(): void {
   Game_Map.prototype.update = function (sceneActive) {
     updateMap.call(this, sceneActive);
     if (sceneActive) {
-      $gameMapScenes.update(1 / 60);
+      $gameMapScenes.update();
     }
   };
 

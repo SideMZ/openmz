@@ -1,6 +1,8 @@
 import { collectSceneRefs, collectScriptRefs, readSceneData, ResourceManager } from '@openmz/plugin-scene-core';
 import type { Game_SceneCore, Node, SceneNodeData } from '@openmz/plugin-scene-core';
 
+export const DEFAULT_FIXED_DELTA_TIME = 1 / 60;
+
 export type MapSceneSaveData = Record<number, SceneNodeData>;
 
 declare global {
@@ -46,9 +48,35 @@ export class Game_MapScenes {
   readonly #pendingLoads = new Map<number, Promise<Node | undefined>>();
   #activeMapId?: number;
   #generation = 0;
+  #fixedDeltaTime = DEFAULT_FIXED_DELTA_TIME;
+  #timeScale = 1;
 
   constructor(scene: Game_SceneCore) {
     this.#scene = scene;
+  }
+
+  /** Base fixed logic step in seconds passed to `Node.updateTree(dt)` on each `Game_Map.update` tick (default `1 / 60`). */
+  get fixedDeltaTime(): number {
+    return this.#fixedDeltaTime;
+  }
+
+  set fixedDeltaTime(value: number) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+      throw new RangeError(`Expected a positive finite fixedDeltaTime, received ${String(value)}.`);
+    }
+    this.#fixedDeltaTime = value;
+  }
+
+  /** Multiplier applied to `fixedDeltaTime` (default `1`; set `0` to pause scene tree updates without pausing menus). */
+  get timeScale(): number {
+    return this.#timeScale;
+  }
+
+  set timeScale(value: number) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      throw new RangeError(`Expected a non-negative finite timeScale, received ${String(value)}.`);
+    }
+    this.#timeScale = value;
   }
 
   currentRoot(): Node | undefined {
@@ -63,8 +91,15 @@ export class Game_MapScenes {
     return !this.#pendingLoads.has(mapId);
   }
 
-  update(dt = 1 / 60): void {
-    this.currentRoot()?.updateTree(dt);
+  update(dt = this.#fixedDeltaTime): void {
+    if (typeof dt !== 'number' || !Number.isFinite(dt) || dt < 0) {
+      throw new RangeError(`Expected a non-negative finite delta time, received ${String(dt)}.`);
+    }
+    const step = dt * this.#timeScale;
+    if (step <= 0) {
+      return;
+    }
+    this.currentRoot()?.updateTree(step);
   }
 
   #mountRoot(mapId: number, root: Node): Node {
@@ -193,6 +228,7 @@ export class Game_MapScenes {
     this.currentRoot()?.deactivateTree();
     this.#activeMapId = undefined;
     this.#generation++;
+    this.#timeScale = 1;
     this.#roots.clear();
     this.#pendingLoads.clear();
   }

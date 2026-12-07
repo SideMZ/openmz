@@ -19,7 +19,7 @@ declare global {
 export { CAMERA_SNAP_EPSILON, MapCamera2D, snapCameraPixel } from './map-camera.ts';
 export type { MapCameraPoint, MapCameraRect, MapCameraSource, ReadonlyMapCamera2D } from './map-camera.ts';
 export { MAP_LAYER_ORDER, MapLayerHost } from './map-layers.ts';
-export { Game_MapScenes, readMapSceneUri } from './map-scenes.ts';
+export { DEFAULT_FIXED_DELTA_TIME, Game_MapScenes, readMapSceneUri } from './map-scenes.ts';
 export type { MapSceneSaveData } from './map-scenes.ts';
 export { MapRenderer } from './map-renderer.ts';
 export type { MapSpriteView } from './map-renderer.ts';

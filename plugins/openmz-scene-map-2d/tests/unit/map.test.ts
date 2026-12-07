@@ -100,6 +100,7 @@ function setup(mapMeta: Record<number, Record<string, string | boolean>> = {}) {
     roundY(y: number) {
       return y;
     }
+    update(_sceneActive: boolean) {}
   }
 
   interface FakeSaveContents {
@@ -1003,4 +1004,59 @@ it('renders wrapped sprite copies across looping map seams and hides clones when
   // Destroying spriteset cleans up primary and all clones.
   mapScene.destroy();
   expect(cleanup).toHaveBeenCalledTimes(4);
+});
+
+it('drives node onUpdate with configurable fixedDeltaTime and timeScale', () => {
+  const { scene, getGameMap, restoreRoot } = setup();
+  const seen: Array<number> = [];
+  class TickerNode extends Node2D {
+    static override readonly type = 'TickerNode';
+    override onUpdate(dt: number): void {
+      seen.push(dt);
+    }
+  }
+  scene.register(TickerNode);
+
+  const root = restoreRoot('Node2D', 'root');
+  root.addChild(new TickerNode('ticker'));
+
+  const map = getGameMap();
+  expect($gameMapScenes.fixedDeltaTime).toBeCloseTo(1 / 60, 10);
+  expect($gameMapScenes.timeScale).toBe(1);
+
+  map.update(true);
+  expect(seen).toEqual([1 / 60]);
+
+  map.update(false);
+  expect(seen).toHaveLength(1);
+
+  $gameMapScenes.timeScale = 0.5;
+  map.update(true);
+  expect(seen[1]).toBeCloseTo(1 / 120, 10);
+
+  $gameMapScenes.timeScale = 0;
+  map.update(true);
+  expect(seen).toHaveLength(2);
+
+  $gameMapScenes.fixedDeltaTime = 1 / 120;
+  $gameMapScenes.timeScale = 2;
+  map.update(true);
+  expect(seen[2]).toBeCloseTo(1 / 60, 10);
+
+  expect(() => {
+    $gameMapScenes.fixedDeltaTime = 0;
+  }).toThrow(RangeError);
+  expect(() => {
+    $gameMapScenes.fixedDeltaTime = Number.NaN;
+  }).toThrow(RangeError);
+  expect(() => {
+    $gameMapScenes.timeScale = -1;
+  }).toThrow(RangeError);
+  expect(() => {
+    $gameMapScenes.update(-0.1);
+  }).toThrow(RangeError);
+
+  $gameMapScenes.reset();
+  expect($gameMapScenes.timeScale).toBe(1);
+  expect($gameMapScenes.fixedDeltaTime).toBeCloseTo(1 / 120, 10);
 });
