@@ -11,9 +11,9 @@ import {
   resolveAutotileTableKind,
 } from './autotile.ts';
 import type { AutotileEdgeConfig } from './autotile.ts';
-import type { TileYSortRegistry } from '../render/tile-ysort.ts';
 import { normalizeTilesetImageName, parseTileSelectors, TILESET_SLOT_SPECS } from './selector.ts';
 import type { TileCollisionMode } from './selector.ts';
+import type { TileYSortRegistry } from './ysort.ts';
 
 /** Structural subset of RMMZ `Game_Map` needed for pixel-level tile collision. */
 export interface TilePassabilityMap {

@@ -1,4 +1,4 @@
-import { normalizeTilesetImageName, parseTileSelectors, TILESET_SLOT_SPECS } from '../tile/selector.ts';
+import { normalizeTilesetImageName, parseTileSelectors, TILESET_SLOT_SPECS } from './selector.ts';
 
 const TILE_ID_A1 = 2048;
 

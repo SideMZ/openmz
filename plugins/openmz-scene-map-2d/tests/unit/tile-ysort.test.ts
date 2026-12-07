@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { installTileYSort, TileYSortRegistry } from '../../src/render/tile-ysort.ts';
+import { installTileYSort, TileYSortRegistry } from '../../src/tile/ysort.ts';
 
 vi.stubGlobal('Sprite', class {});
 const { compareTilemapChildren } = await import('../../src/render/renderer.ts');

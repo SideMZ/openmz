@@ -1,12 +1,12 @@
-import { MapCamera2D } from './render/camera.ts';
-import { MapLayerHost } from './render/layers.ts';
-import { compareTilemapChildren, MapRenderer } from './render/renderer.ts';
-import { installTileYSort, TileYSortRegistry } from './render/tile-ysort.ts';
-import type { TileYSortMappingConfig } from './render/tile-ysort.ts';
-import { Game_MapScenes, readMapSceneUri } from './scene/map-scenes.ts';
-import { TileCollisionRegistry } from './tile/registry.ts';
-import type { TileCollisionMappingConfig } from './tile/registry.ts';
-import { MapCollisionWorld } from './world/world.ts';
+import { MapCamera2D } from '../render/camera.ts';
+import { MapLayerHost } from '../render/layers.ts';
+import { compareTilemapChildren, MapRenderer } from '../render/renderer.ts';
+import { TileCollisionRegistry } from '../tile/registry.ts';
+import type { TileCollisionMappingConfig } from '../tile/registry.ts';
+import { installTileYSort, TileYSortRegistry } from '../tile/ysort.ts';
+import type { TileYSortMappingConfig } from '../tile/ysort.ts';
+import { MapCollisionWorld } from '../world/world.ts';
+import { Game_MapScenes, readMapSceneUri } from './map-scenes.ts';
 
 declare global {
   var $gameMapCollision: MapCollisionWorld;

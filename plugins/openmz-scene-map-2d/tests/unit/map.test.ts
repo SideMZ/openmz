@@ -3,7 +3,7 @@ import { afterEach, assert, expect, expectTypeOf, it, vi } from 'vitest';
 import { Game_SceneCore, Node, Node2D, ResourceManager } from '@openmz/plugin-scene-core';
 import type { AnyNodeScriptDef, JsonValue } from '@openmz/plugin-scene-core';
 import type { MapSpriteView } from '../../src/render/renderer.ts';
-import type { MapSceneSaveData } from '../../src/scene/map-scenes.ts';
+import type { MapSceneSaveData } from '../../src/runtime/map-scenes.ts';
 
 // RMMZ loads Sprite before evaluating plugins that subclass it.
 class MapSprite extends Container {
@@ -20,7 +20,7 @@ function makeCharacter(z: number, y: number, spriteId: number): Tilemap.Child {
   return char;
 }
 vi.stubGlobal('Sprite', MapSprite);
-const { installSceneMap2D } = await import('../../src/hooks.ts');
+const { installSceneMap2D } = await import('../../src/runtime/hooks.ts');
 const { compareTilemapChildren } = await import('../../src/render/renderer.ts');
 
 function setup(mapMeta: Record<number, Record<string, string | boolean>> = {}) {
