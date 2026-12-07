@@ -161,4 +161,74 @@ describe('res:// resource resolution and ResourceManager', () => {
     await ResourceManager.loadTexture('res://img/trees/oak.png');
     expect(decryptArrayBuffer).toHaveBeenCalledTimes(2);
   });
+
+  it('deduplicates concurrent unencrypted texture and atlas loads and ignores stale results after clear', async () => {
+    let resolveTex!: (value: { id: string }) => void;
+    let resolveAtlas!: (value: { textures: Record<string, { id: string }> }) => void;
+    const assetsLoad = vi.fn((input: unknown) => {
+      if (input === 'img/hero.png') {
+        return new Promise<{ id: string }>((resolve) => {
+          resolveTex = resolve;
+        });
+      }
+      if (input === 'img/hero.json') {
+        return new Promise<{ textures: Record<string, { id: string }> }>((resolve) => {
+          resolveAtlas = resolve;
+        });
+      }
+      return Promise.resolve(null);
+    });
+    vi.stubGlobal('Utils', { hasEncryptedImages: () => false });
+    vi.stubGlobal('PIXI', { Assets: { load: assetsLoad } });
+
+    const texP1 = ResourceManager.loadTexture('res://img/hero.png');
+    const texP2 = ResourceManager.loadTexture('res://img/hero.png');
+    const atlasP1 = ResourceManager.loadAtlas('res://img/hero.json');
+    const atlasP2 = ResourceManager.loadAtlas('res://img/hero.json');
+    expect(assetsLoad).toHaveBeenCalledTimes(2);
+
+    const tex = { id: 'hero-tex' };
+    const atlas = { textures: { idle: { id: 'idle' } } };
+    resolveTex(tex);
+    resolveAtlas(atlas);
+    await expect(Promise.all([texP1, texP2])).resolves.toEqual([tex, tex]);
+    await expect(Promise.all([atlasP1, atlasP2])).resolves.toEqual([atlas, atlas]);
+
+    // Clearing while an in-flight load is pending should not repopulate the cache.
+    ResourceManager.clear();
+    const staleLoad = ResourceManager.loadTexture('res://img/hero.png');
+    ResourceManager.clear();
+    resolveTex({ id: 'stale-tex' });
+    await staleLoad;
+    expect(ResourceManager.getTexture('res://img/hero.png')).toBeUndefined();
+  });
+
+  it('unloads tracked PIXI.Assets entries via ResourceManager.unload', async () => {
+    const oakTexture = { id: 'oak-tex' };
+    const pineTexture = { id: 'pine-tex' };
+    const assetsLoad = vi.fn((input: unknown) => {
+      if (input === 'img/oak.png') {
+        return Promise.resolve(oakTexture);
+      }
+      if (input === 'img/pine.png') {
+        return Promise.resolve(pineTexture);
+      }
+      return Promise.resolve(null);
+    });
+    const assetsUnload = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('Utils', { hasEncryptedImages: () => false });
+    vi.stubGlobal('PIXI', { Assets: { load: assetsLoad, unload: assetsUnload } });
+
+    await ResourceManager.loadTexture('res://img/oak.png');
+    await ResourceManager.loadTexture('res://img/pine.png');
+
+    await ResourceManager.unload('res://img/oak.png');
+    expect(ResourceManager.getTexture('res://img/oak.png')).toBeUndefined();
+    expect(ResourceManager.getTexture('res://img/pine.png')).toBe(pineTexture);
+    expect(assetsUnload).toHaveBeenCalledExactlyOnceWith('img/oak.png');
+
+    await ResourceManager.unload();
+    expect(ResourceManager.getTexture('res://img/pine.png')).toBeUndefined();
+    expect(assetsUnload).toHaveBeenLastCalledWith(['img/pine.png']);
+  });
 });
