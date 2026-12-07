@@ -1,6 +1,5 @@
-import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
+import { definePlugin } from '@openmz/plugin/macro';
 import { installSceneMap2D } from './hooks.ts';
-import type { TileYSortMappingConfig } from './tile-ysort.ts';
 
 export * from './api.ts';
 
@@ -49,60 +48,4 @@ definePlugin({
   },
 });
 
-const tileYSortFields = {
-  image: MZAnnotationType.File({
-    dir: 'img/tilesets',
-    default: '',
-    text: { default: 'Tileset image', zh: '图块图片' },
-    desc: {
-      default: 'Tileset image asset under img/tilesets/ (matches tilesetNames).',
-      zh: '位于 img/tilesets/ 下的图块图片资源（与图块集 tilesetNames 一致）。',
-    },
-  }),
-  tiles: MZAnnotationType.String({
-    default: '',
-    text: { default: 'Tile coords', zh: '图块坐标' },
-    desc: {
-      default: '8-column grid coords or ranges (e.g. "6,0 6,1" or "0,2..3,4").',
-      zh: '按 8 列网格指定坐标或选区（如 "6,0 6,1" 或 "0,2..3,4"）。',
-    },
-  }),
-  sortOffsetY: MZAnnotationType.Number({
-    default: 0,
-    text: { default: 'Sort offset Y (px)', zh: '排序基准向上偏移（像素）' },
-    desc: {
-      default: 'Pixels above the tile bottom edge used as the ySort baseline.',
-      zh: '相对图块底边向上的像素偏移，用作 ySort 遮挡排序基准线。',
-    },
-  }),
-  sortRowOffset: MZAnnotationType.Number({
-    default: 0,
-    min: 0,
-    decimals: 0,
-    text: { default: 'Sort row offset', zh: '向下对齐行数偏移' },
-    desc: {
-      default: 'Rows below this tile used as the sort baseline (set 1 for the upper tile of a 2-tile tall object).',
-      zh: '多格高物体上半格向下对齐的行数偏移（2 格高物体上半格填 1）。',
-    },
-  }),
-};
-
-const { tileYSort: rawTileYSort } = defineParameters({
-  tileYSort: MZAnnotationType.Array(MZAnnotationType.Struct('TileYSortMapping', tileYSortFields), {
-    default: [],
-    text: { default: 'Tile ySort mappings', zh: '原版图块 ySort 映射' },
-    desc: {
-      default: 'Promote selected vanilla tiles (including autotiles) into z=3 ySort layers.',
-      zh: '将指定原版图块（含自动图块）提升到 z=3 图层与角色进行 ySort 遮挡排序。',
-    },
-  }),
-});
-
-const tileYSortMappings: ReadonlyArray<TileYSortMappingConfig> = rawTileYSort.map((entry) => ({
-  image: entry.image,
-  tiles: entry.tiles,
-  sortOffsetY: entry.sortOffsetY,
-  sortRowOffset: entry.sortRowOffset,
-}));
-
-installSceneMap2D(tileYSortMappings);
+installSceneMap2D();
