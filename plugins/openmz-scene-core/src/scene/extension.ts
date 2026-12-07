@@ -1,4 +1,5 @@
 import { Guard } from 'typebox/guard';
+import { RESERVED_NODE_KEYS } from '../nodes/define-node';
 import type { Node, NodeConstructor } from '../nodes/node';
 
 type Unbind = () => void;
@@ -33,9 +34,6 @@ export interface NodeExtension<Host extends Node = Node, Views = SceneViewMap> {
 type ViewHook = AnyNodeViewBinder<Node>;
 // Prototype members live on the class prototype and are shared across scene instances.
 const extensionMembers = new WeakMap<object, Set<PropertyKey>>();
-const instanceMembers = new Set<string>(['id', 'type', 'onEnterTree', 'onReady', 'onExitTree'] satisfies Array<
-  keyof Node
->);
 
 function assertChannel(channel: string, context: string): void {
   if (!Guard.IsString(channel) || channel.trim().length === 0) {
@@ -110,7 +108,7 @@ export function validateNodeRegistration(node: NodeConstructor): void {
   }
 
   for (const key of Object.keys(node.exports)) {
-    if (instanceMembers.has(key)) {
+    if (RESERVED_NODE_KEYS.has(key)) {
       throw new TypeError(`Cannot register ${node.type}: exported field "${key}" conflicts with reserved Node member.`);
     }
     if (installedOnChain.has(key)) {
@@ -150,7 +148,7 @@ export function installNodeExtension<Host extends Node, Views = SceneViewMap>(
   for (const key of memberKeys) {
     if (
       key in target.prototype ||
-      (typeof key === 'string' && (instanceMembers.has(key) || globalThis.Object.hasOwn(target.exports, key)))
+      (typeof key === 'string' && (RESERVED_NODE_KEYS.has(key) || globalThis.Object.hasOwn(target.exports, key)))
     ) {
       throw new TypeError(`Cannot extend ${target.type}: member "${String(key)}" already exists.`);
     }

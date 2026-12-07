@@ -172,6 +172,54 @@ declare global {
   }
 }
 
+const taskActors = new WeakMap<Game_CharacterBase, PixelTaskActor>();
+
+function getOrCreateTaskActor(character: Game_CharacterBase): PixelTaskActor {
+  let actor = taskActors.get(character);
+  if (!actor) {
+    actor = {
+      getFootPosition: () =>
+        characterFootPosition(character._realX, character._realY, $gameMap.tileWidth(), $gameMap.tileHeight()),
+      getStepSpeedPx: () => character.distancePerFrame() * $gameMap.tileWidth(),
+      deltaPosition: (from, to) => {
+        const tw = $gameMap.tileWidth();
+        const th = $gameMap.tileHeight();
+        return {
+          x: $gameMap.deltaX(to.x / tw, from.x / tw) * tw,
+          y: $gameMap.deltaY(to.y / th, from.y / th) * th,
+        };
+      },
+      moveByStep: (dxPx, dyPx, ignoreCollision) => {
+        const prevThrough = character.isThrough();
+        if (ignoreCollision) {
+          character.setThrough(true);
+        }
+        try {
+          const foot = characterFootPosition(
+            character._realX,
+            character._realY,
+            $gameMap.tileWidth(),
+            $gameMap.tileHeight(),
+          );
+          return character.moveTowardPixel(foot.x + dxPx, foot.y + dyPx);
+        } finally {
+          if (ignoreCollision) {
+            character.setThrough(prevThrough);
+          }
+        }
+      },
+      resolveTargetFoot: (targetId) => {
+        const target = character.pixelMoveTarget(targetId);
+        return target
+          ? characterFootPosition(target._realX, target._realY, $gameMap.tileWidth(), $gameMap.tileHeight())
+          : undefined;
+      },
+    };
+    taskActors.set(character, actor);
+  }
+  return actor;
+}
+
 export function installPixelMoveTasks(): void {
   // oxlint-disable-next-line typescript/unbound-method -- Preserve Game_CharacterBase prototype methods.
   const { update, setPosition } = Game_CharacterBase.prototype;
@@ -247,34 +295,7 @@ export function installPixelMoveTasks(): void {
   Game_CharacterBase.prototype.update = function () {
     const task = this._pixelMoveTask;
     if (task && !this.isJumping()) {
-      const tw = $gameMap.tileWidth();
-      const th = $gameMap.tileHeight();
-      const outcome = stepPixelMoveTask(task, {
-        getFootPosition: () => characterFootPosition(this._realX, this._realY, tw, th),
-        getStepSpeedPx: () => this.distancePerFrame() * tw,
-        deltaPosition: (from, to) => ({
-          x: $gameMap.deltaX(to.x / tw, from.x / tw) * tw,
-          y: $gameMap.deltaY(to.y / th, from.y / th) * th,
-        }),
-        moveByStep: (dxPx, dyPx, ignoreCollision) => {
-          const prevThrough = this.isThrough();
-          if (ignoreCollision) {
-            this.setThrough(true);
-          }
-          try {
-            const foot = characterFootPosition(this._realX, this._realY, tw, th);
-            return this.moveTowardPixel(foot.x + dxPx, foot.y + dyPx);
-          } finally {
-            if (ignoreCollision) {
-              this.setThrough(prevThrough);
-            }
-          }
-        },
-        resolveTargetFoot: (targetId) => {
-          const target = this.pixelMoveTarget(targetId);
-          return target ? characterFootPosition(target._realX, target._realY, tw, th) : undefined;
-        },
-      });
+      const outcome = stepPixelMoveTask(task, getOrCreateTaskActor(this));
 
       if (outcome.done) {
         this._pixelMoveTask = undefined;

@@ -7,7 +7,7 @@ import { cloneExportDefault, validateExportedValue } from './props';
 import type { ExportedProps, NodeExports } from './props';
 import type { ActionMapOf, NODE_ACTIONS, NODE_SIGNALS, NodeActions, NodeSignals, SignalMapOf } from './signal';
 
-const RESERVED_NODE_KEYS = new Set<string>([
+export const RESERVED_NODE_KEYS = new Set<string>([
   'id',
   'type',
   'parent',

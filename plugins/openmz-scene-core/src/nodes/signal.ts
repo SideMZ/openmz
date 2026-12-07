@@ -136,7 +136,27 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
   }
 
   function emit(...args: Args): void {
-    if (entries.size === 0) {
+    const size = entries.size;
+    if (size === 0) {
+      return;
+    }
+    if (size === 1) {
+      const first = entries.values().next().value;
+      if (!first || first.cancelled) {
+        return;
+      }
+      if (first.oneShot) {
+        entries.delete(first.listener);
+      }
+      if (first.deferred) {
+        enqueueDeferred(() => {
+          if (!first.cancelled) {
+            first.listener(...args);
+          }
+        });
+      } else {
+        first.listener(...args);
+      }
       return;
     }
     const snapshot = [...entries.values()];

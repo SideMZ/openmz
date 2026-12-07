@@ -60,12 +60,13 @@ export interface NodeConstructor<
   new (id: string): T;
 }
 
-const propertyEmitters = new WeakMap<Node, (property: string) => void>();
+const EMIT_PROPERTY_CHANGED = Symbol('emitPropertyChanged');
+const updateTreeStack: Array<Node> = [];
 
 function noop(): void {}
 
 export function emitNodePropertyChanged(node: Node, property: string): void {
-  propertyEmitters.get(node)?.(property);
+  node[EMIT_PROPERTY_CHANGED](property);
 }
 
 function validateNodeId(id: string): string {
@@ -283,10 +284,10 @@ export class Node {
         this.#propertyChangedSignal.emit(prop);
       }
     });
+  }
 
-    propertyEmitters.set(this, (property) => {
-      this.#propertyChangedSignal.emit(property);
-    });
+  [EMIT_PROPERTY_CHANGED](property: string): void {
+    this.#propertyChangedSignal.emit(property);
   }
 
   /** @internal */
@@ -939,13 +940,23 @@ export class Node {
     }
     this.onUpdate?.(dt);
     this.#script?.onUpdate(dt);
-    if (!this.#inTree) {
+    const count = this.#children.length;
+    if (!this.#inTree || count === 0) {
       return;
     }
-    for (const child of this.#children.slice()) {
-      if (child.#inTree) {
-        child.updateTree(dt);
+    const start = updateTreeStack.length;
+    for (let i = 0; i < count; i++) {
+      updateTreeStack.push(this.#children[i]);
+    }
+    try {
+      for (let i = start; i < start + count; i++) {
+        const child = updateTreeStack[i];
+        if (child.#inTree) {
+          child.updateTree(dt);
+        }
       }
+    } finally {
+      updateTreeStack.length = start;
     }
   }
 

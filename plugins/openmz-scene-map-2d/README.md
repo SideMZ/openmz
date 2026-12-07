@@ -93,3 +93,5 @@ $gameScene.extendNode('Oak', {
 ```
 
 移除节点和销毁地图视图都会执行绑定返回的清理函数。TypeScript 插件可从 `@openmz/plugin-scene-map-2d` 导入 `MapCamera2D`、`ReadonlyMapCamera2D`、`MapLayerHost`、`MAP_LAYER_ORDER`、`MapRenderer`、`MapSpriteView`、`Game_MapScenes` 与 `MapSceneSaveData` 等类与类型。
+
+> **存档序列化说明**：`makeSaveData` 默认使用展开序列化（`serialize`），以保证读档时无需重新异步拉取 Prefab 资源即可恢复场景树；因此读档后节点不再保留 Prefab 实例来源（`getInstanceScene()` 返回 `undefined`）。

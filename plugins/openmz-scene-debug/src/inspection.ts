@@ -197,21 +197,11 @@ function isPlainObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function hasEditorMetaProp(
-  schema: NodeExports[string],
-): schema is NodeExports[string] & { readonly 'x-editor': EditorFieldMeta } {
-  return 'x-editor' in schema && isPlainObject(schema['x-editor']);
-}
-
 function readEditorMeta(schema: NodeExports[string] | undefined): EditorFieldMeta | undefined {
   if (!schema) {
     return undefined;
   }
-  const helper = getSceneCoreRuntime()?.getEditorMeta;
-  if (helper) {
-    return helper(schema);
-  }
-  return hasEditorMetaProp(schema) ? schema['x-editor'] : undefined;
+  return getSceneCoreRuntime()?.getEditorMeta?.(schema);
 }
 
 function isBooleanSchema(schema: NodeExports[string]): boolean {
@@ -331,7 +321,7 @@ export function hasDynamicDebugState(node: Node): boolean {
 }
 
 function collectExportedSections(node: Node, spatial: boolean): Array<NodeInspectionSection> {
-  const ctor = node.getNodeConstructor?.() ?? globalThis.$gameScene?.registry.get(node.type);
+  const ctor = node.getNodeConstructor();
   const exportsRecord: NodeExports | undefined = ctor?.exports;
   if (!exportsRecord) {
     return [];
@@ -457,11 +447,8 @@ function collectIncomingConnectionsSection(node: Node): NodeInspectionSection | 
 
 export function applyNodeFieldEdit(node: Node, edit: NodeFieldEdit): boolean {
   if (edit.kind === 'boolean' && edit.target === 'node') {
-    if (node.hasAction('toggleProp')) {
-      node.invokeAction('toggleProp', edit.key);
-      return true;
-    }
-    return Reflect.set(node, edit.key, !edit.value);
+    node.invokeAction('toggleProp', edit.key);
+    return true;
   }
   // TODO(live-edit): Dispatch non-boolean edits via `node.invokeAction('setProp', edit.key, nextValue)`.
   return false;

@@ -120,20 +120,37 @@ export class Game_MapScenes {
     };
   }
 
-  #preloadAndMount(mapId: number, root: Node, generation: number): Node | Promise<Node | undefined> {
+  #loadUncachedResources(
+    root: Node,
+    generation: number,
+    onReady: () => Node | undefined,
+    rethrowForCurrentGen: boolean,
+  ): Promise<Node | undefined> | Node | undefined {
     const { textures, atlases } = this.#collectUncachedResources(root);
     if (textures.length === 0 && atlases.length === 0) {
-      return this.#mountRoot(mapId, root);
+      return onReady();
     }
     return Promise.all([
       ...textures.map((uri) => ResourceManager.loadTexture(uri)),
       ...atlases.map((uri) => ResourceManager.loadAtlas(uri)),
-    ]).then(() => {
-      if (generation !== this.#generation) {
+    ]).then(
+      () => {
+        if (generation !== this.#generation) {
+          return undefined;
+        }
+        return onReady();
+      },
+      (error: unknown) => {
+        if (rethrowForCurrentGen ? generation === this.#generation : true) {
+          throw error;
+        }
         return undefined;
-      }
-      return this.#mountRoot(mapId, root);
-    });
+      },
+    );
+  }
+
+  #preloadAndMount(mapId: number, root: Node, generation: number): Node | Promise<Node | undefined> | undefined {
+    return this.#loadUncachedResources(root, generation, () => this.#mountRoot(mapId, root), false);
   }
 
   #trackPending(mapId: number, task: Promise<Node | undefined>): Promise<Node | undefined> {
@@ -160,33 +177,22 @@ export class Game_MapScenes {
           return pending;
         }
       }
-      const { textures, atlases } = this.#collectUncachedResources(existing);
-      if (textures.length === 0 && atlases.length === 0) {
-        existing.activateTree();
-        return existing;
-      }
       const generation = this.#generation;
-      const task = Promise.all([
-        ...textures.map((uri) => ResourceManager.loadTexture(uri)),
-        ...atlases.map((uri) => ResourceManager.loadAtlas(uri)),
-      ]).then(
+      const result = this.#loadUncachedResources(
+        existing,
+        generation,
         () => {
-          if (generation !== this.#generation) {
-            return undefined;
-          }
           if (this.#activeMapId === mapId) {
             existing.activateTree();
           }
           return existing;
         },
-        (error: unknown) => {
-          if (generation === this.#generation) {
-            throw error;
-          }
-          return undefined;
-        },
+        true,
       );
-      return trackPending ? this.#trackPending(mapId, task) : task;
+      if (!result || !('then' in result)) {
+        return result;
+      }
+      return trackPending ? this.#trackPending(mapId, result) : result;
     }
     if (!sceneUri) {
       return undefined;

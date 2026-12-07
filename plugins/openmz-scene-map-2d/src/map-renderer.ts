@@ -98,6 +98,19 @@ class Sprite_MapNode extends Sprite {
   }
 }
 
+interface CachedLocalBounds {
+  readonly texture: unknown;
+  readonly sx: number;
+  readonly sy: number;
+  readonly rotation: number;
+  readonly anchorX: number;
+  readonly anchorY: number;
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+
 interface SpriteEntry {
   readonly node: Node2D;
   readonly primary: Sprite_MapNode;
@@ -108,14 +121,40 @@ interface SpriteEntry {
   zIndex: number;
   ySort: boolean;
   treeOrder: number;
+  boundsCache?: CachedLocalBounds;
 }
 
 function resolveSpriteWorldBounds(
   worldX: number,
   worldY: number,
-  sprite: Sprite_MapNode,
+  entry: SpriteEntry,
   camera: ReadonlyMapCamera2D,
 ): MapCameraRect {
+  const sprite = entry.primary;
+  const sx = sprite.scale?.x ?? 1;
+  const sy = sprite.scale?.y ?? 1;
+  const rotation = sprite.rotation ?? 0;
+  const anchorX = sprite.anchor?.x ?? 0;
+  const anchorY = sprite.anchor?.y ?? 0;
+  const texture = sprite.texture;
+  const canCache = (sprite.children?.length ?? 0) === 0;
+  const cached = canCache ? entry.boundsCache : undefined;
+  if (
+    cached &&
+    cached.texture === texture &&
+    cached.sx === sx &&
+    cached.sy === sy &&
+    cached.rotation === rotation &&
+    cached.anchorX === anchorX &&
+    cached.anchorY === anchorY
+  ) {
+    return {
+      minX: worldX + cached.minX,
+      minY: worldY + cached.minY,
+      maxX: worldX + cached.maxX,
+      maxY: worldY + cached.maxY,
+    };
+  }
   if (typeof sprite.getLocalBounds === 'function') {
     const local = sprite.getLocalBounds();
     if (
@@ -126,8 +165,6 @@ function resolveSpriteWorldBounds(
       local.maxX > local.minX &&
       local.maxY > local.minY
     ) {
-      const sx = sprite.scale?.x ?? 1;
-      const sy = sprite.scale?.y ?? 1;
       const x1 = local.minX * sx;
       const x2 = local.maxX * sx;
       const y1 = local.minY * sy;
@@ -136,30 +173,30 @@ function resolveSpriteWorldBounds(
       const maxLocalX = Math.max(x1, x2);
       const minLocalY = Math.min(y1, y2);
       const maxLocalY = Math.max(y1, y2);
-      const rotation = sprite.rotation ?? 0;
-      if (rotation === 0) {
-        return {
-          minX: worldX + minLocalX,
-          minY: worldY + minLocalY,
-          maxX: worldX + maxLocalX,
-          maxY: worldY + maxLocalY,
-        };
-      }
-      const cos = Math.cos(rotation);
-      const sin = Math.sin(rotation);
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const cx of [minLocalX, maxLocalX]) {
-        for (const cy of [minLocalY, maxLocalY]) {
-          const rx = cx * cos - cy * sin;
-          const ry = cx * sin + cy * cos;
-          minX = Math.min(minX, rx);
-          maxX = Math.max(maxX, rx);
-          minY = Math.min(minY, ry);
-          maxY = Math.max(maxY, ry);
+      let minX = minLocalX;
+      let minY = minLocalY;
+      let maxX = maxLocalX;
+      let maxY = maxLocalY;
+      if (rotation !== 0) {
+        const cos = Math.cos(rotation);
+        const sin = Math.sin(rotation);
+        minX = Infinity;
+        minY = Infinity;
+        maxX = -Infinity;
+        maxY = -Infinity;
+        for (const cx of [minLocalX, maxLocalX]) {
+          for (const cy of [minLocalY, maxLocalY]) {
+            const rx = cx * cos - cy * sin;
+            const ry = cx * sin + cy * cos;
+            minX = Math.min(minX, rx);
+            maxX = Math.max(maxX, rx);
+            minY = Math.min(minY, ry);
+            maxY = Math.max(maxY, ry);
+          }
         }
+      }
+      if (canCache) {
+        entry.boundsCache = { texture, sx, sy, rotation, anchorX, anchorY, minX, minY, maxX, maxY };
       }
       return {
         minX: worldX + minX,
@@ -243,11 +280,13 @@ export class MapRenderer {
         sprite instanceof Sprite_MapNode &&
         sprite.visible &&
         sprite.alpha > 0 &&
-        sprite.getBounds().rectangle.contains(x, y) &&
-        sprite.zIndex >= pickedOrder
+        sprite.getBounds().rectangle.contains(x, y)
       ) {
-        picked = sprite;
-        pickedOrder = sprite.zIndex;
+        const order = sprite._sceneZIndex || sprite.zIndex;
+        if (order >= pickedOrder) {
+          picked = sprite;
+          pickedOrder = order;
+        }
       }
     }
     return picked?.node;
@@ -352,7 +391,7 @@ export class MapRenderer {
 
     const positions = this.#scratchPositions;
     positions.length = 0;
-    const bounds = resolveSpriteWorldBounds(x, y, primary, camera);
+    const bounds = resolveSpriteWorldBounds(x, y, entry, camera);
     camera.forEachProjectedBounds(x, y, bounds, (sx, sy) => {
       positions.push({ x: sx, y: sy });
     });
