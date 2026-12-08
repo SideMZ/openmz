@@ -54,7 +54,7 @@ Main build outputs:
 - `packages/core/dist/release/`: Core release archive and `manifest.json` generated via `pnpm --filter @openmz/core run pack`
 - `plugins/<plugin-dir>/dist/*.js`: Standalone installable scripts built by each plugin package
 
-Plugin authors can use `@openmz/core` for global types, `@openmz/plugin/macro` for plugin metadata and commands, and `@openmz/cli` to build a game-ready script. See the [plugin development example](./docs/development_en.md#plugin-development).
+Plugin authors can use `@openmz/core` for global types, `@openmz/plugin/macro` for plugin metadata and commands, and `@openmz/plugin/rolldown` or `@openmz/cli` to build a game-ready script. See the [plugin development example](./docs/development_en.md#plugin-development).
 
 ## Development & Testing
 
@@ -75,9 +75,8 @@ See the [Development & Release Guide](./docs/development_en.md) for package-scop
 .
 ├── packages/
 │   ├── core/             # Engine source and internal build/pack scripts; npm ships declarations only
-│   ├── plugin/           # Plugin runtime helpers and authoring macros
+│   ├── plugin/           # Runtime helpers, authoring macros and Rolldown plugins
 │   ├── cli/              # Plugin CLI, configuration and Node build API
-│   ├── build-utils/      # Internal utilities: AST prototype transform, plugin macro compiler, Rolldown & formatting
 │   └── release-spec/     # Internal spec: release manifest, semver, and tar archive protocol
 ├── plugins/              # Standalone plugin packages (built outputs published to the plugins branch)
 │   ├── openmz-updater/   # Updater plugin package (emits dist/OpenMzUpdater.js)

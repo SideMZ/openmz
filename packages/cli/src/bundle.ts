@@ -1,10 +1,6 @@
 import type { InputOptions, OutputOptions } from 'rolldown';
 import { resolve } from 'node:path';
-import { format } from 'oxfmt';
 import { rolldown } from 'rolldown';
-import formatOptions from '../../../.oxfmtrc.json' with { type: 'json' };
-
-export const outputFormatOptions = { ...formatOptions, printWidth: 120 };
 
 export type BundleScriptOptions = Omit<OutputOptions, 'plugins'> & Pick<InputOptions, 'external' | 'plugins'>;
 
@@ -26,12 +22,4 @@ export async function bundleScript(input: string, { external, plugins, ...output
   } finally {
     await bundle.close();
   }
-}
-
-export async function formatOutput(filename: string, source: string) {
-  const { code, errors } = await format(filename, source, outputFormatOptions);
-  if (errors.length) {
-    throw new Error(`Failed to format ${filename}: ${errors.map((error) => error.message).join('; ')}`);
-  }
-  return code;
 }

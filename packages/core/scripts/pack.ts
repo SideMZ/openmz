@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
-import { formatOutput } from '@openmz-internal/build-utils';
+import { formatOutput } from '../../plugin/src/rolldown/format.ts';
 import { manifestSchema } from '@openmz-internal/release-spec';
 import { createTarBuffer } from '@openmz-internal/release-spec/tar';
 import { buildRuntime, packageRoot, resolveVersion } from './build-runtime.ts';

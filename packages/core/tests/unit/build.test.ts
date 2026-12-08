@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { runInNewContext, Script } from 'node:vm';
 import { afterAll, beforeAll, test } from 'vitest';
 import { Lang, parse as parseAst } from '@ast-grep/napi';
-import { transformClasses } from '@openmz-internal/build-utils';
+import { transformClasses } from '../../../plugin/src/rolldown/transform-classes.ts';
 import { emitEngineSource } from '../../scripts/emit-engine.ts';
 import { buildRuntime } from '../../scripts/build-runtime.ts';
 

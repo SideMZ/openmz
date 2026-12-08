@@ -34,15 +34,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ast-grep/napi": "catalog:",
+    "@openmz/plugin": "workspace:^",
     "c12": "catalog:",
     "citty": "catalog:",
-    "oxfmt": "catalog:",
-    "rolldown": "catalog:",
-    "typebox": "catalog:"
+    "rolldown": "catalog:"
   },
   "devDependencies": {
-    "@openmz-internal/build-utils": "workspace:*",
     "tsdown": "catalog:",
     "typescript": "catalog:"
   }

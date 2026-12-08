@@ -221,7 +221,7 @@ catalogs:
       version: 1.65.1
     rolldown:
       specifier: ^1.3.3
-      version: 1.3.3
+      version: 1.3.4
     tsdown:
       specifier: ^0.23.8
       version: 0.23.8
@@ -270,45 +270,21 @@ importers:
         specifier: 'catalog:'
         version: 5.1.1(@types/node@24.19.4)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(vite@8.3.8(@types/node@24.19.4)(jiti@2.7.0)(yaml@2.9.1))
 
-  packages/build-utils:
-    dependencies:
-      '@ast-grep/napi':
-        specifier: 'catalog:'
-        version: 0.51.3
-      oxfmt:
-        specifier: 'catalog:'
-        version: 0.80.0
-      rolldown:
-        specifier: 'catalog:'
-        version: 1.3.3
-      typebox:
-        specifier: 'catalog:'
-        version: 1.4.7
-
   packages/cli:
     dependencies:
-      '@ast-grep/napi':
-        specifier: 'catalog:'
-        version: 0.51.3
+      '@openmz/plugin':
+        specifier: workspace:^
+        version: link:../plugin
       c12:
         specifier: 'catalog:'
         version: 3.3.4
       citty:
         specifier: 'catalog:'
         version: 0.2.2
-      oxfmt:
-        specifier: 'catalog:'
-        version: 0.80.0
       rolldown:
         specifier: 'catalog:'
         version: 1.3.3
-      typebox:
-        specifier: 'catalog:'
-        version: 1.4.7
     devDependencies:
-      '@openmz-internal/build-utils':
-        specifier: workspace:*
-        version: link:../build-utils
       tsdown:
         specifier: 'catalog:'
         version: 0.23.8(tsrs@7.1.0-beta.tsrs6)(typescript@6.0.3)
@@ -325,9 +301,6 @@ importers:
       '@ast-grep/napi':
         specifier: 'catalog:'
         version: 0.51.3
-      '@openmz-internal/build-utils':
-        specifier: workspace:*
-        version: link:../build-utils
       '@openmz-internal/release-spec':
         specifier: workspace:*
         version: link:../release-spec
@@ -337,12 +310,24 @@ importers:
       playwright:
         specifier: 'catalog:'
         version: 1.65.1
+      rolldown:
+        specifier: 'catalog:'
+        version: 1.3.4
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
 
   packages/plugin:
     dependencies:
+      '@ast-grep/napi':
+        specifier: 'catalog:'
+        version: 0.51.3
+      oxfmt:
+        specifier: 'catalog:'
+        version: 0.80.0
+      rolldown:
+        specifier: 'catalog:'
+        version: 1.3.4
       typebox:
         specifier: 'catalog:'
         version: 1.4.7

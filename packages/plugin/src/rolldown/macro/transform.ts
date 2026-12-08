@@ -2,11 +2,11 @@ import type { Edit, SgNode } from '@ast-grep/napi';
 import type { Plugin } from 'rolldown';
 import type { CollectedPluginMacros } from './types.ts';
 import { Buffer } from 'node:buffer';
-import { dirname } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Lang, parse } from '@ast-grep/napi';
 import { rolldown } from 'rolldown';
-import { normalizePluginOptions, validateCommandSchema, validateParametersSchema } from './banner.ts';
+import { emitPluginBanner, normalizePluginOptions, validateCommandSchema, validateParametersSchema } from './banner.ts';
 import { emitReadParametersCode, emitRegisterCommandCode } from './codegen.ts';
 
 const MACRO_MODULE_ID = '@openmz/plugin/macro';
@@ -506,24 +506,57 @@ function pruneDeadMacroBindings(source: string, macroSliceBindings: ReadonlySet<
   return current;
 }
 
-export interface PluginMacroController {
-  readonly plugin: Plugin;
-  readonly collected: CollectedPluginMacros;
-  hasMacros(): boolean;
+function extractManualHeader(source: string): string {
+  return parse(Lang.TypeScript, source)
+    .root()
+    .children()
+    .filter(
+      (node) => node.kind() === 'comment' && (node.text().startsWith('/*:') || node.text().startsWith('/*~struct~')),
+    )
+    .map((node) => node.text())
+    .join('\n');
 }
 
-/**
- * Creates a Rolldown plugin that compiles OpenMZ plugin macros (`definePlugin`, `defineParameters`, `defineCommand`).
- */
-export function createPluginMacroPlugin(fallbackPluginName: string): PluginMacroController {
-  const collected: CollectedPluginMacros = { commands: [] };
+/** Compiles macros and keeps their metadata inside the Rolldown lifecycle. */
+export function createPluginMacroPlugin(): Plugin {
+  let collected: CollectedPluginMacros = { commands: [] };
   const commandNames = new Set<string>();
+  const manualHeaders = new Map<string, string>();
+  let fallbackPluginName: string;
   let macroCount = 0;
   let evalCounter = 0;
 
-  const plugin: Plugin = {
+  return {
     name: 'openmz-plugin-macro',
+    outputOptions(options) {
+      if (!options.file) {
+        throw new Error('Set output.file to the RPG Maker plugin filename.');
+      }
+      fallbackPluginName = basename(options.file).replace(/\.js$/i, '');
+      return { format: 'iife', codeSplitting: false, strict: false, ...options };
+    },
+    buildStart() {
+      collected = { commands: [] };
+      commandNames.clear();
+      manualHeaders.clear();
+      macroCount = 0;
+      evalCounter = 0;
+    },
+    generateBundle(_options, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type === 'chunk' && chunk.isEntry) {
+          const header = macroCount > 0 ? emitPluginBanner(collected) : manualHeaders.get(chunk.facadeModuleId ?? '');
+          if (header) {
+            // Banner hooks are skipped for chunks containing only erased macro declarations.
+            chunk.code = `${header}\n${chunk.code}`;
+          }
+        }
+      }
+    },
     async transform(code, id) {
+      if (code.includes('/*:') || code.includes('/*~struct~')) {
+        manualHeaders.set(id, extractManualHeader(code));
+      }
       if (!code.includes(MACRO_MODULE_ID)) {
         return null;
       }
@@ -726,11 +759,5 @@ export function createPluginMacroPlugin(fallbackPluginName: string): PluginMacro
 
       return { code: transformed };
     },
-  };
-
-  return {
-    plugin,
-    collected,
-    hasMacros: () => macroCount > 0,
   };
 }

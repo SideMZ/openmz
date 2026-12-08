@@ -1,7 +1,7 @@
 {
   "name": "@openmz/plugin",
   "version": "2.0.0-beta.7",
-  "description": "Runtime helpers and compile-time macros for RPG Maker MZ plugins.",
+  "description": "Runtime helpers, compile-time macros and Rolldown plugins for RPG Maker MZ.",
   "type": "module",
   "license": "MIT",
   "publishConfig": {
@@ -19,6 +19,10 @@
     "./macro": {
       "types": "./dist/macro.d.ts",
       "import": "./dist/macro.js"
+    },
+    "./rolldown": {
+      "types": "./dist/rolldown.d.ts",
+      "import": "./dist/rolldown.js"
     }
   },
   "scripts": {
@@ -28,6 +32,9 @@
     "test:unit": "vitest run"
   },
   "dependencies": {
+    "@ast-grep/napi": "catalog:",
+    "oxfmt": "catalog:",
+    "rolldown": "catalog:",
     "typebox": "catalog:"
   },
   "peerDependencies": {

@@ -36,7 +36,22 @@ export default defineConfig({
 2. 执行 `pnpm exec openmz build`。Citty 解析参数，c12 加载工程配置。显式 `--entry`、`--out-file` 优先；相对路径以主配置文件目录为准，无配置时使用工作目录。可用 `--cwd` 或 `--config` 指定工程或配置。
 3. Node 脚本可从 `@openmz/cli/build` 导入 `buildPlugin(options)` 或 `bundleScript(input, options)`；它们不自动读取配置。引擎的构建、打包和清单服务仍为 `packages/core/scripts/` 内部脚本。
 
-`pnpm test:packages` 会把三个 npm 压缩包装入临时外部工程，执行严格类型检查，并比较 CLI 与 Node API 生成的插件。它会触发 `prepack`，请在类型检查和单测结束后单独运行。
+直接使用 Rolldown 时，安装 `pnpm add -D @openmz/core @openmz/plugin rolldown`，执行 `pnpm exec rolldown -c`：
+
+```ts
+// rolldown.config.ts
+import { openmzPlugin } from '@openmz/plugin/rolldown';
+
+export default {
+  input: 'src/index.ts',
+  plugins: [openmzPlugin()],
+  output: { file: 'dist/MyPlugin.js' },
+};
+```
+
+`openmzPlugin()` 负责宏编译、插件头、原型转换与格式化。`output.file` 指定游戏插件文件名；默认使用 `format: 'iife'`、`strict: false`、`codeSplitting: false`。使用 `openmzPlugin({ transformPrototype: false })` 可以保留 class。同一入口还导出 `prototypePlugin()` 和 `formatPlugin()`，供自定义构建链路组合；`prototypePlugin({ includeAssets: /^js\/rmmz_.*\.js$/ })` 还会转换匹配的全局脚本资源。这个入口仅用于 Node.js，运行时入口不导入它。
+
+`pnpm test:packages` 会把三个 npm 压缩包装入临时外部工程，严格检查公共入口类型，并比较 CLI、Node API 和直接使用 Rolldown 生成的插件。它会触发 `prepack`，请在类型检查和单测结束后单独运行。
 
 ## 测试体系
 
@@ -44,8 +59,8 @@ export default defineConfig({
 
 | 项目             | 运行环境            | 覆盖范围                                                      |
 | ---------------- | ------------------- | ------------------------------------------------------------- |
-| `build-utils`    | Node.js             | AST 类转原型、Pixi 初始化恢复等公共转换工具                   |
-| `core`           | Node.js             | 引擎类型擦除、原型结构与完整运行时构建                        |
+| `plugin`         | Node.js             | 运行时助手、宏、Rolldown 构建与类转原型                       |
+| `core`           | Node.js             | 引擎类型擦除、Pixi 初始化恢复、原型结构与完整运行时构建       |
 | `openmz-updater` | Node.js             | 清单解析、压缩包校验、传输重试、安装回滚与标题 UI 集成        |
 | `plugin-compat`  | Playwright Chromium | 使用最小工程夹具对照原版 MZ 与构建产物测试插件、UI 与渲染表现 |
 

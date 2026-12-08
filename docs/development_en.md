@@ -36,18 +36,33 @@ export default defineConfig({
 2. Run `pnpm exec openmz build`. Citty handles command arguments and c12 loads project configuration. Explicit `--entry` and `--out-file` take precedence. Paths resolve relative to the main config file, or to the working directory without one. Use `--cwd` or `--config` to select another project or config.
 3. Node scripts can import `buildPlugin(options)` and `bundleScript(input, options)` from `@openmz/cli/build` without loading any configuration. Engine builds, archives and manifest serving remain internal scripts in `packages/core/scripts/`.
 
-`pnpm test:packages` installs all three npm tarballs in a temporary external project, type-checks it strictly, and compares plugin output from the CLI and Node API. Run it after type-checking and unit tests, since packing runs the `prepack` scripts.
+To use Rolldown directly, install `pnpm add -D @openmz/core @openmz/plugin rolldown` and run `pnpm exec rolldown -c`:
+
+```ts
+// rolldown.config.ts
+import { openmzPlugin } from '@openmz/plugin/rolldown';
+
+export default {
+  input: 'src/index.ts',
+  plugins: [openmzPlugin()],
+  output: { file: 'dist/MyPlugin.js' },
+};
+```
+
+`openmzPlugin()` compiles macros, generates plugin annotations, converts classes to prototypes and formats output. Set `output.file` to the game plugin filename; defaults are `format: 'iife'`, `strict: false` and `codeSplitting: false`. Use `openmzPlugin({ transformPrototype: false })` to retain classes. The same entry exports `prototypePlugin()` and `formatPlugin()` for custom build pipelines; `prototypePlugin({ includeAssets: /^js\/rmmz_.*\.js$/ })` also transforms matching emitted global scripts. The Node-only entry stays separate from runtime imports.
+
+`pnpm test:packages` installs all three npm tarballs in a temporary external project, type-checks the public entry points, and compares output from the CLI, Node API and direct Rolldown usage. Run it after type-checking and unit tests, since packing runs the `prepack` scripts.
 
 ## Test Suite
 
 The root `vitest.config.ts` aggregates projects across workspace packages:
 
-| Project          | Environment         | Coverage                                                                        |
-| ---------------- | ------------------- | ------------------------------------------------------------------------------- |
-| `build-utils`    | Node.js             | AST class-to-prototype transforms and Pixi initializer restoration              |
-| `core`           | Node.js             | Engine type stripping, prototype structure, and full runtime builds             |
-| `openmz-updater` | Node.js             | Manifest parsing, archive validation, downloads, install/rollback, and title UI |
-| `plugin-compat`  | Playwright Chromium | Compares vanilla MZ and built runtime across plugins, UI, scenes, and rendering |
+| Project          | Environment         | Coverage                                                                                          |
+| ---------------- | ------------------- | ------------------------------------------------------------------------------------------------- |
+| `plugin`         | Node.js             | Runtime helpers, macros, Rolldown builds and class-to-prototype transforms                        |
+| `core`           | Node.js             | Engine type stripping, Pixi initializer restoration, prototype structure, and full runtime builds |
+| `openmz-updater` | Node.js             | Manifest parsing, archive validation, downloads, install/rollback, and title UI                   |
+| `plugin-compat`  | Playwright Chromium | Compares vanilla MZ and built runtime across plugins, UI, scenes, and rendering                   |
 
 Install Chromium before running browser compatibility tests for the first time:
 

@@ -6,5 +6,4 @@ export default defineConfig({
   target: 'node24',
   fixedExtension: false,
   dts: { tsc: { eager: true } },
-  deps: { alwaysBundle: ['@openmz-internal/build-utils'] },
 });

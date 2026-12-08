@@ -5,7 +5,17 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { buildPlugin } from '../../src/plugin.ts';
+import { rolldown } from 'rolldown';
+import { openmzPlugin } from '../../src/rolldown.ts';
+
+async function buildPlugin({ entry, outFile }: { entry: string; outFile: string }) {
+  const bundle = await rolldown({ input: entry, plugins: [openmzPlugin()] });
+  try {
+    await bundle.write({ file: outFile });
+  } finally {
+    await bundle.close();
+  }
+}
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
 const pluginPackageDir = join(repoRoot, 'packages/plugin');
@@ -20,7 +30,7 @@ async function createTempPluginDir(t: TestContext): Promise<string> {
   return dir;
 }
 
-describe('buildPlugin macro compilation', () => {
+describe('openmzPlugin macro compilation', () => {
   it('compiles definePlugin, defineParameters, and defineCommand with imported variables and eliminates typebox', async (t) => {
     const dir = await createTempPluginDir(t);
     await writeFile(
@@ -403,7 +413,58 @@ defineParameters({
     ).rejects.toThrow(/Conflicting struct definition for "Dup"/);
   });
 
-  it('preserves backward compatibility for plugins with hand-written /*: headers', async (t) => {
+  it('reuses plugin instances across builds and derives fallback names from output.file', async (t) => {
+    const dir = await createTempPluginDir(t);
+    const entry = join(dir, 'index.ts');
+    await writeFile(
+      entry,
+      `import { definePlugin, defineCommand } from '@openmz/plugin/macro';
+definePlugin({ plugindesc: 'Reusable build' });
+defineCommand({ name: 'run', handler() {} });
+class Counter {
+  constructor() { this.value = 1; }
+  increment() { this.value += 1; }
+}
+globalThis.Counter = Counter;
+`,
+    );
+    const plugins = openmzPlugin();
+    for (const name of ['First', 'Second']) {
+      const bundle = await rolldown({ input: entry, plugins });
+      try {
+        const result = await bundle.generate({ file: join(dir, `${name}.js`) });
+        const code = result.output[0].code;
+        expect(code).toMatch(/^\/\*:/);
+        expect(code.match(/@command run/g)).toHaveLength(1);
+        expect(code).not.toMatch(/\bclass\s|use strict/);
+        const registrations: Array<string> = [];
+        const context = {
+          PluginManager: {
+            registerCommand(pluginName: string) {
+              registrations.push(pluginName);
+            },
+          },
+        };
+        vm.runInNewContext(code, context);
+        expect(registrations).toEqual([name]);
+        expect(vm.runInNewContext('const counter = new Counter(); counter.increment(); counter.value;', context)).toBe(
+          2,
+        );
+      } finally {
+        await bundle.close();
+      }
+    }
+
+    const bundle = await rolldown({ input: entry, plugins: [openmzPlugin({ transformPrototype: false })] });
+    try {
+      const result = await bundle.generate({ file: join(dir, 'Native.js') });
+      expect(result.output[0].code).toMatch(/\bclass\s/);
+    } finally {
+      await bundle.close();
+    }
+  });
+
+  it('preserves hand-written /*: headers', async (t) => {
     const dir = await createTempPluginDir(t);
     await writeFile(
       join(dir, 'legacy.ts'),
