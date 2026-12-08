@@ -4,7 +4,7 @@
   "description": "OpenMZ monorepo containing the core engine, internal build/release tools, and official plugins.",
   "scripts": {
     "build": "pnpm -r --if-present run build",
-    "build:sdk": "pnpm --filter @openmz/core run build:types && pnpm --filter @openmz/plugin --filter @openmz/cli run build",
+    "build:sdk": "pnpm --filter @openmz/core run build:types && pnpm --filter @openmz/plugin run build",
     "test:packages": "node scripts/test-packages.ts",
     "release": "node scripts/release.ts",
     "lint": "oxlint --deny-warnings",

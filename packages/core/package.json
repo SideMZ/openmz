@@ -33,10 +33,10 @@
   },
   "devDependencies": {
     "@ast-grep/napi": "catalog:",
-    "@openmz-internal/build-utils": "workspace:*",
     "@openmz-internal/release-spec": "workspace:*",
     "@vitest/browser-playwright": "catalog:",
     "playwright": "catalog:",
+    "rolldown": "catalog:",
     "typescript": "catalog:"
   }
 }

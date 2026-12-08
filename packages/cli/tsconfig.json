@@ -1,9 +1,0 @@
-{
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": {
-    "rootDir": "..",
-    "paths": { "@openmz-internal/build-utils": ["../build-utils/src/index.ts"] },
-    "types": ["node"]
-  },
-  "include": ["src", "tests", "*.config.ts"]
-}

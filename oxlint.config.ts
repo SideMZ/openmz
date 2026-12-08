@@ -15,7 +15,7 @@ export default defineConfig({
   ],
   overrides: [
     {
-      files: ['scripts/release.ts', 'packages/core/scripts/**/*.ts', 'packages/cli/src/cli.ts'],
+      files: ['scripts/release.ts', 'packages/core/scripts/**/*.ts'],
       rules: { 'no-console': ['error', { allow: ['log'] }] },
     },
     {

@@ -1,7 +1,13 @@
-import { fileURLToPath } from 'node:url';
-import { buildPlugin } from '@openmz/cli/build';
-import config from '../openmz.config.ts';
+import { rolldown } from 'rolldown';
+import config from '../rolldown.config.ts';
 
-export function buildUpdater({ outFile }: { outFile: string }) {
-  return buildPlugin({ ...config.build, entry: fileURLToPath(new URL('../src/index.ts', import.meta.url)), outFile });
+export async function buildUpdater({ outFile }: { outFile: string }) {
+  const { output, ...input } = config;
+  const bundle = await rolldown(input);
+  try {
+    await bundle.write({ ...output, file: outFile });
+    return outFile;
+  } finally {
+    await bundle.close();
+  }
 }

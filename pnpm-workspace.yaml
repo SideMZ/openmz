@@ -9,14 +9,11 @@ catalog:
   '@types/nw.js': ^0.13.21
   '@vitest/browser-playwright': ^5.1.1
   bumpp: ^12.3.0
-  c12: ^3.3.4
-  citty: ^0.2.2
   oxfmt: ^0.80.0
   oxlint: ^1.95.0
   pixi.js: 8.23.0
   playwright: ^1.65.1
   rolldown: ^1.3.3
-  tsdown: ^0.23.8
   tsrs: 7.1.0-beta.tsrs6
   typebox: ^1.4.7
   typescript: ^6.0.3
@@ -29,8 +26,6 @@ permissions:
     skills: true
   pixi.js:
     skills: true
-  tsdown:
-    skills: false
 
 skills:
   dirs:

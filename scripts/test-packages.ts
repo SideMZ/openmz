@@ -14,17 +14,7 @@ try {
   await mkdir(tarballs);
   execFileSync(
     'pnpm',
-    [
-      '--filter',
-      '@openmz/core',
-      '--filter',
-      '@openmz/plugin',
-      '--filter',
-      '@openmz/cli',
-      'pack',
-      '--pack-destination',
-      tarballs,
-    ],
+    ['--filter', '@openmz/core', '--filter', '@openmz/plugin', 'pack', '--pack-destination', tarballs],
     { cwd: repo, stdio: 'inherit' },
   );
   await writeFile(
@@ -32,21 +22,48 @@ try {
     JSON.stringify({ name: 'openmz-consumer', private: true, type: 'module' }),
   );
   const archives = await readdir(tarballs);
-  assert.equal(archives.length, 3);
+  const rolldownPackage: unknown = JSON.parse(
+    await readFile(join(repo, 'packages/plugin/node_modules/rolldown/package.json'), 'utf8'),
+  );
+  assert(
+    rolldownPackage &&
+      typeof rolldownPackage === 'object' &&
+      'version' in rolldownPackage &&
+      typeof rolldownPackage.version === 'string',
+  );
+  assert.equal(archives.length, 2);
+  const overrides = Object.fromEntries(
+    ['core', 'plugin'].map((name) => {
+      const archive = archives.find((file) => file.startsWith(`openmz-${name}-`));
+      assert(archive, `Missing @openmz/${name} tarball`);
+      return [`@openmz/${name}`, `file:${join(tarballs, archive)}`];
+    }),
+  );
+  // Resolve public package dependencies to these tarballs before their versions are published.
+  await writeFile(join(cwd, 'pnpm-workspace.yaml'), JSON.stringify({ overrides }));
   execFileSync(
     'pnpm',
-    ['add', '--prefer-offline', '--ignore-scripts', ...archives.map((file) => join(tarballs, file))],
+    [
+      'add',
+      '--prefer-offline',
+      '--ignore-scripts',
+      `rolldown@${rolldownPackage.version}`,
+      ...archives.map((file) => join(tarballs, file)),
+    ],
     { cwd, stdio: 'inherit' },
   );
   const core = join(cwd, 'node_modules/@openmz/core');
   assert.deepEqual(await readdir(join(core, 'dist')), ['types']);
   assert(!existsSync(join(core, 'src')) && !existsSync(join(core, 'scripts')));
 
-  await mkdir(join(cwd, 'config'));
   await writeFile(
-    join(cwd, 'config/openmz.config.ts'),
-    `import { defineConfig } from '@openmz/cli';
-export default defineConfig({ build: { entry: '../plugin.ts', outFile: '../unused.js' } });\n`,
+    join(cwd, 'rolldown.config.ts'),
+    `import { openmz } from '@openmz/plugin/rolldown';
+export default {
+  input: 'plugin.ts',
+  plugins: [openmz()],
+  output: { file: 'cli/Sample.js' },
+};\n`,
   );
   await writeFile(
     join(cwd, 'plugin.ts'),
@@ -57,6 +74,9 @@ defineCommand({ name: 'pause', args: { frames: MZAnnotationType.Number() }, hand
   await writeFile(
     join(cwd, 'types.ts'),
     `import type { StorageManager as EngineStorage, Window as EngineWindow } from '@openmz/core';
+import { openmz, prototypePlugin, formatPlugin } from '@openmz/plugin/rolldown';
+import type { Plugin } from 'rolldown';
+const plugins: Plugin[] = [...openmz(), prototypePlugin(), formatPlugin()];
 declare const StorageManager: typeof EngineStorage;
 StorageManager.exists('slot');
 declare const Window: typeof EngineWindow;
@@ -87,22 +107,23 @@ new RmmzWindow();\n`,
     }),
   );
   execFileSync(process.execPath, [join(repo, 'node_modules/typescript/bin/tsc'), '-p', '.'], { cwd, stdio: 'inherit' });
-  execFileSync(
-    'pnpm',
-    ['exec', 'openmz', 'build', '--config', 'config/openmz.config.ts', '--out-file', '../cli/Sample.js'],
-    { cwd, stdio: 'inherit' },
-  );
-  assert(!existsSync(join(cwd, 'unused.js')));
+  execFileSync('pnpm', ['exec', 'rolldown', '-c'], { cwd, stdio: 'inherit' });
   execFileSync(
     process.execPath,
     [
       '--input-type=module',
       '--eval',
       `import assert from 'node:assert/strict';
-import { buildPlugin, bundleScript } from '@openmz/cli/build';
+import { rolldown } from 'rolldown';
+import config from './rolldown.config.ts';
 await assert.rejects(import('@openmz/core'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
-assert.equal(typeof bundleScript, 'function');
-await buildPlugin({ entry: 'plugin.ts', outFile: 'api/Sample.js' });`,
+const { output, ...input } = config;
+const bundle = await rolldown(input);
+try {
+  await bundle.write({ ...output, file: 'api/Sample.js' });
+} finally {
+  await bundle.close();
+}`,
     ],
     { cwd, stdio: 'inherit' },
   );

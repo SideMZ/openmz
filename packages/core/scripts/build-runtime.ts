@@ -1,11 +1,15 @@
+import type { Plugin } from 'rolldown';
 import type { RuntimeMetadata } from '@openmz-internal/release-spec';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Lang, parse } from '@ast-grep/napi';
-import { bundleScript, formatOutput, restorePixiInitializers, transformClasses } from '@openmz-internal/build-utils';
 import { coreScripts, isVersion, runtimeFormat, statePath } from '@openmz-internal/release-spec';
+import { rolldown } from 'rolldown';
+// Core types must be generated before the plugin package can compile its public entry points.
+import { formatPlugin, prototypePlugin } from '../../plugin/src/rolldown.ts';
 import { emitEngineSource } from './emit-engine.ts';
+import { restorePixiInitializers } from './restore-pixi.ts';
 import packageInfo from '../package.json' with { type: 'json' };
 
 export interface BuildRuntimeOptions {
@@ -20,6 +24,7 @@ export const runtimeDir = join(packageRoot, 'dist/runtime');
 const engineDir = join(packageRoot, 'src');
 const vendorLibraryDir = join(repoRoot, 'vendor/js/libs');
 const sourceLibraryDir = join(engineDir, 'libs');
+const pixiPath = 'js/libs/pixi.js';
 const pixiPackage: unknown = JSON.parse(await readFile(join(packageRoot, 'node_modules/pixi.js/package.json'), 'utf8'));
 if (
   !pixiPackage ||
@@ -55,33 +60,37 @@ function stripContainerNameAccessor(code: string) {
   );
 }
 
-const libraryProcessors = new Map<string, (sourcePath: string, metadata: RuntimeMetadata) => Promise<string | Buffer>>([
-  [
-    'pixi.js',
-    async (sourcePath, metadata) => {
-      const pixi = await bundleScript(sourcePath, {
-        name: 'PIXI',
-        plugins: [
-          {
-            name: 'strip-container-name',
-            transform(code, id) {
-              if (!/[\\/]findMixin\.mjs$/.test(id)) {
-                return null;
-              }
-              return stripContainerNameAccessor(code);
-            },
-          },
-        ],
-        banner: `/*! PixiJS v${metadata.pixiVersion} | ${pixiLicense} | https://pixijs.com
- * Modified by OpenMZ v${metadata.version} | https://github.com/enpitsuLin/openmz
- * Runtime format: ${metadata.format}; modern JavaScript syntax preserved.
- * Classes converted to functions/prototypes for legacy plugin construction.
- */`,
-      });
-      return transformClasses(pixi, 'js/libs/pixi.js');
+function runtimePlugin(librarySources: Map<string, string>, metadata: RuntimeMetadata): Plugin {
+  return {
+    name: 'openmz-runtime',
+    async buildStart() {
+      this.emitFile({ type: 'asset', fileName: statePath, source: JSON.stringify(metadata) });
+      await Promise.all([
+        ...coreScripts.map(async (name) => {
+          const sourcePath = join(engineDir, name.replace(/\.js$/, '.ts'));
+          this.addWatchFile(sourcePath);
+          let source = emitEngineSource(await readFile(sourcePath, 'utf8'));
+          if (name.startsWith('rmmz_')) {
+            source = restorePixiInitializers(source, name);
+          }
+          // Assets preserve cross-script globals instead of entering the module bundling graph.
+          this.emitFile({ type: 'asset', fileName: `js/${name}`, source });
+        }),
+        ...[...librarySources].map(async ([fileName, sourcePath]) => {
+          if (fileName === pixiPath) {
+            return;
+          }
+          this.addWatchFile(sourcePath);
+          const source = await readFile(sourcePath, fileName.endsWith('.js') ? 'utf8' : null);
+          this.emitFile({ type: 'asset', fileName, source });
+        }),
+      ]);
     },
-  ],
-]);
+    transform(code, id) {
+      return /[\\/]findMixin\.mjs$/.test(id) ? stripContainerNameAccessor(code) : null;
+    },
+  };
+}
 
 export function resolveVersion(version: string = packageInfo.version) {
   const value = version.replace(/^v/, '');
@@ -105,34 +114,32 @@ export async function buildRuntime({ outDir = runtimeDir, version }: BuildRuntim
     }
   }
   const files = [...coreScripts.map((name) => `js/${name}`), ...librarySources.keys(), statePath].sort();
-  await Promise.all(
-    files.map(async (path) => {
-      const librarySource = librarySources.get(path);
-      let content;
-      if (path === statePath) {
-        content = `${JSON.stringify(metadata, null, 2)}\n`;
-      } else if (librarySource) {
-        const processLibrary = libraryProcessors.get(basename(path));
-        content = processLibrary
-          ? await processLibrary(librarySource, metadata)
-          : await readFile(librarySource, path.endsWith('.js') ? 'utf8' : null);
-      } else {
-        const sourcePath = join(engineDir, path.slice(3).replace(/\.js$/, '.ts'));
-        let source = emitEngineSource(await readFile(sourcePath, 'utf8'));
-        if (path.startsWith('js/rmmz_')) {
-          source = restorePixiInitializers(source, path);
-          source = transformClasses(source, path);
-        }
-        content = source;
-      }
-      if (typeof content === 'string') {
-        content = await formatOutput(path, content);
-      }
-      const target = join(outDir, path);
-      await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, content);
-    }),
-  );
+  const bundle = await rolldown({
+    input: librarySources.get(pixiPath),
+    platform: 'browser',
+    plugins: [
+      runtimePlugin(librarySources, metadata),
+      prototypePlugin({ includeAssets: /^js\/rmmz_.*\.js$/ }),
+      formatPlugin(),
+    ],
+  });
+  try {
+    await bundle.write({
+      dir: outDir,
+      entryFileNames: pixiPath,
+      format: 'iife',
+      name: 'PIXI',
+      codeSplitting: false,
+      strict: false,
+      banner: `/*! PixiJS v${metadata.pixiVersion} | ${pixiLicense} | https://pixijs.com
+ * Modified by OpenMZ v${metadata.version} | https://github.com/enpitsuLin/openmz
+ * Runtime format: ${metadata.format}; modern JavaScript syntax preserved.
+ * Classes converted to functions/prototypes for legacy plugin construction.
+ */`,
+    });
+  } finally {
+    await bundle.close();
+  }
   return { outDir, files, metadata };
 }
 

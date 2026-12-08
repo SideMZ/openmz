@@ -54,7 +54,7 @@ pnpm build
 - `packages/core/dist/release/`：执行 `pnpm --filter @openmz/core run pack` 生成的发布压缩包与 `manifest.json`
 - `plugins/<plugin-dir>/dist/*.js`：各插件子包独立构建的可安装插件脚本
 
-开发插件时，`@openmz/core` 提供引擎全局类型，`@openmz/plugin/macro` 声明插件元数据与命令，`@openmz/cli` 生成游戏脚本。见[插件开发示例](./docs/development.md#插件开发)。
+开发插件时，`@openmz/core` 提供引擎全局类型，`@openmz/plugin/macro` 声明插件元数据与命令，`@openmz/plugin/rolldown` 生成游戏脚本。见[插件开发示例](./docs/development.md#插件开发)。
 
 ## 开发与测试
 
@@ -75,9 +75,7 @@ pnpm build
 .
 ├── packages/
 │   ├── core/             # 引擎源码与内部构建脚本；npm 仅发布类型
-│   ├── plugin/           # 插件运行时助手及宏
-│   ├── cli/              # 插件命令行、配置与 Node 构建 API
-│   ├── build-utils/      # 内部工具：AST 原型转换、插件宏编译、Rolldown 打包与格式化
+│   ├── plugin/           # 插件运行时助手、宏与 Rolldown 构建插件
 │   └── release-spec/     # 内部协议：发布清单、版本比较与 tar 归档
 ├── plugins/              # 独立插件子包（构建产物持续发布至 plugins 分支）
 │   ├── openmz-updater/   # 更新器插件子包（输出 dist/OpenMzUpdater.js）

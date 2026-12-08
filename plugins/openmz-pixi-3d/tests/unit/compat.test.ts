@@ -1,15 +1,19 @@
-import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { bundleScript } from '@openmz/cli/build';
+import { rolldown } from 'rolldown';
 import { describe, expect, it } from 'vitest';
+import config from '../../rolldown.config.ts';
 
 describe('OpenMzPixi3D bundle preflight', () => {
   it('throws OpenMZ compatibility error before evaluating @pixi/3d internals', async () => {
-    const bundled = await bundleScript(fileURLToPath(new URL('../../src/index.ts', import.meta.url)), {
-      name: 'PIXI3D',
-      external: ['pixi.js'],
-      globals: { 'pixi.js': 'PIXI' },
-    });
+    const { output, ...input } = config;
+    const bundle = await rolldown(input);
+    let bundled: string;
+    try {
+      const result = await bundle.generate(output);
+      bundled = result.output[0].code;
+    } finally {
+      await bundle.close();
+    }
 
     const vanillaMz = vm.createContext({
       Utils: { RPGMAKER_NAME: 'MZ', RPGMAKER_VERSION: '1.8.0' },
