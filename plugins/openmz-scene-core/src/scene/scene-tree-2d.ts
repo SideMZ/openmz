@@ -25,7 +25,6 @@ interface HostSpatialEntry extends WorldTransform {
   parent?: HostSpatialEntry;
   index: number;
   subtreeEnd: number;
-  dirty: boolean;
   disconnectProp?: () => void;
 }
 
@@ -70,8 +69,7 @@ export class SceneTree2DHost {
   readonly #consumers = new Set<HostConsumerSlot>();
   #epoch = 0;
   #treeChanged = true;
-  #firstDirty = Infinity;
-  #dirtyEnd = 0;
+  readonly #dirtySubtrees = new Set<HostSpatialEntry>();
 
   private constructor(root: Node) {
     this.#root = root;
@@ -118,29 +116,25 @@ export class SceneTree2DHost {
       this.#treeChanged = false;
       this.#epoch++;
       this.#transforms.length = 0;
-      this.#firstDirty = Infinity;
-      this.#dirtyEnd = 0;
       this.#visit(this.#root, undefined);
       this.#cleanupRemoved();
     }
 
-    const start = this.#firstDirty;
-    const end = this.#dirtyEnd;
-    if (start >= end) {
+    if (this.#dirtySubtrees.size === 0) {
       return;
     }
-    this.#firstDirty = Infinity;
-    this.#dirtyEnd = 0;
+    const pending = [...this.#dirtySubtrees].sort((a, b) => a.index - b.index);
+    this.#dirtySubtrees.clear();
 
-    // Each subtree occupies one contiguous range in preorder.
-    let changedEnd = 0;
-    for (let i = start; i < end; i++) {
-      const transform = this.#transforms[i];
-      if (transform.dirty) {
-        changedEnd = Math.max(changedEnd, transform.subtreeEnd);
-        transform.dirty = false;
+    // Preorder ranges are either disjoint or nested. An updated ancestor covers its descendants.
+    let updatedEnd = 0;
+    for (const { index, subtreeEnd } of pending) {
+      if (index < updatedEnd) {
+        continue;
       }
-      if (i < changedEnd) {
+      updatedEnd = subtreeEnd;
+      for (let i = index; i < subtreeEnd; i++) {
+        const transform = this.#transforms[i];
         const { node, parent } = transform;
         transform.worldX = (parent?.worldX ?? 0) + node.x;
         transform.worldY = (parent?.worldY ?? 0) + node.y;
@@ -167,11 +161,6 @@ export class SceneTree2DHost {
   #invalidate = (): void => {
     this.#treeChanged = true;
   };
-
-  #markRangeDirty(start: number, end: number): void {
-    this.#firstDirty = Math.min(this.#firstDirty, start);
-    this.#dirtyEnd = Math.max(this.#dirtyEnd, end);
-  }
 
   #markEntryDirtyForConsumers(spatial: HostSpatialEntry): void {
     for (const consumer of this.#consumers) {
@@ -205,7 +194,6 @@ export class SceneTree2DHost {
 
   #visit(node: Node, parent?: HostSpatialEntry): void {
     let entry = this.#entries.get(node);
-    const isNewEntry = !entry;
     if (!entry) {
       entry = {
         node,
@@ -239,7 +227,6 @@ export class SceneTree2DHost {
       treeOrder: 0,
       index: 0,
       subtreeEnd: 0,
-      dirty: true,
     };
     const parentChanged = hadSpatial && spatial.parent !== parent;
     const prevIndex = spatial.index;
@@ -255,8 +242,7 @@ export class SceneTree2DHost {
       }
       spatial.disconnectProp = node.propertyChanged.connect((property) => {
         if (SPATIAL_PROPS.has(property)) {
-          spatial.dirty = true;
-          this.#markRangeDirty(spatial.index, spatial.subtreeEnd);
+          this.#dirtySubtrees.add(spatial);
           return;
         }
         for (const consumer of this.#consumers) {
@@ -272,9 +258,8 @@ export class SceneTree2DHost {
     }
     spatial.subtreeEnd = this.#transforms.length;
 
-    if (!hadSpatial || isNewEntry || parentChanged || spatial.dirty) {
-      spatial.dirty = true;
-      this.#markRangeDirty(spatial.index, spatial.subtreeEnd);
+    if (!hadSpatial || parentChanged) {
+      this.#dirtySubtrees.add(spatial);
     } else if (prevIndex !== nextIndex) {
       spatial.treeOrder = nextIndex;
       this.#markEntryDirtyForConsumers(spatial);
@@ -291,6 +276,7 @@ export class SceneTree2DHost {
       entry.disconnectAdded();
       entry.disconnectRemoved();
       if (entry.spatial) {
+        this.#dirtySubtrees.delete(entry.spatial);
         entry.spatial.disconnectProp?.();
         for (const consumer of this.#consumers) {
           consumer.dirtyEntries.delete(entry.spatial);
@@ -319,8 +305,7 @@ export class SceneTree2DHost {
     this.#entries.clear();
     this.#transforms.length = 0;
     this.#treeChanged = true;
-    this.#firstDirty = Infinity;
-    this.#dirtyEnd = 0;
+    this.#dirtySubtrees.clear();
   }
 }
 

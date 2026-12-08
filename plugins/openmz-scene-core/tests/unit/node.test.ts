@@ -34,6 +34,25 @@ describe('scene node tree', () => {
     expect(events).toEqual(['exit:child', 'exit:parent', 'exit:root', 'enter:root', 'enter:parent', 'enter:child']);
   });
 
+  it('updates a reparented node once per tick and uses its new parent on the next tick', () => {
+    const root = new Node('root');
+    const left = root.addChild(new Node('left'));
+    const right = root.addChild(new Node('right'));
+    const moving = left.addChild(new Node('moving'));
+    const parents: Array<Node | undefined> = [];
+    moving.onUpdate = () => {
+      parents.push(moving.parent);
+      if (moving.parent === left) {
+        left.removeChild(moving);
+        right.addChild(moving);
+      }
+    };
+    root.activateTree();
+    root.updateTree(1 / 60);
+    root.updateTree(1 / 60);
+    expect(parents).toEqual([left, right]);
+  });
+
   it('publishes committed structural changes before hooks, including self-removal on ready', () => {
     const events: Array<string> = [];
     const root = new TestNode('root');
@@ -94,6 +113,7 @@ describe('scene node tree', () => {
     expect(children).toEqual([first, sibling, last]);
     expect(root.getChild('sibling')).toBe(sibling);
     expect(Reflect.set(first, 'parent', sibling)).toBe(false);
+    expect(Reflect.set(first, 'id', 'renamed')).toBe(false);
     expect(Reflect.set(children, 'length', 0)).toBe(false);
     expect('emit' in root.childAdded).toBe(false);
     expect('emit' in root.childRemoved).toBe(false);

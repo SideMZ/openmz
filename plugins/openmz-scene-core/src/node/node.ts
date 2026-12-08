@@ -50,6 +50,8 @@ export interface NodeConstructor<
 
 const EMIT_PROPERTY_CHANGED = Symbol('emitPropertyChanged');
 const updateTreeStack: Array<Node> = [];
+let nextUpdateTick = 0;
+let activeUpdateTick = 0;
 
 export function emitNodePropertyChanged(node: Node, property: string): void {
   node[EMIT_PROPERTY_CHANGED](property);
@@ -191,11 +193,13 @@ export class Node {
   declare readonly [NODE_ACTIONS]: ActionMapOf<typeof BASE_NODE_ACTIONS>;
 
   readonly type: string;
-  readonly id: string;
+  declare readonly id: string;
 
   readonly #ctor: NodeConstructor;
   #parent?: Node;
   #children: Array<Node> = [];
+  #childrenById?: Map<string, Node>;
+  #lastUpdateTick = 0;
   #childrenView = new Proxy(this.#children, readonlyChildren);
   readonly #signalHub: NodeSignalHub;
   readonly #connectionGraph: NodeConnectionGraph;
@@ -214,7 +218,7 @@ export class Node {
   constructor(id: string) {
     this.#ctor = new.target;
     this.type = new.target.type;
-    this.id = validateNodeId(id);
+    Object.defineProperty(this, 'id', { value: validateNodeId(id), enumerable: true });
 
     this.#connectionGraph = new NodeConnectionGraph({
       node: this,
@@ -562,25 +566,33 @@ export class Node {
     if (!this.#inTree) {
       return;
     }
-    this.onUpdate?.(dt);
-    this.#script?.onUpdate(dt);
-    const count = this.#children.length;
-    if (!this.#inTree || count === 0) {
+    const previousTick = activeUpdateTick;
+    const tick = previousTick || ++nextUpdateTick;
+    if (this.#lastUpdateTick === tick) {
       return;
     }
+    this.#lastUpdateTick = tick;
+    activeUpdateTick = tick;
     const start = updateTreeStack.length;
-    for (let i = 0; i < count; i++) {
-      updateTreeStack.push(this.#children[i]);
-    }
     try {
+      this.onUpdate?.(dt);
+      this.#script?.onUpdate(dt);
+      if (!this.#inTree) {
+        return;
+      }
+      const count = this.#children.length;
+      for (let i = 0; i < count; i++) {
+        updateTreeStack.push(this.#children[i]);
+      }
       for (let i = start; i < start + count; i++) {
         const child = updateTreeStack[i];
-        if (child.#inTree) {
+        if (child.#lastUpdateTick !== tick && child.#inTree) {
           child.updateTree(dt);
         }
       }
     } finally {
       updateTreeStack.length = start;
+      activeUpdateTick = previousTick;
     }
   }
 
@@ -620,6 +632,7 @@ export class Node {
     if (this.getChild(child.id)) {
       throw new Error(`Duplicate sibling node id "${child.id}" under "${this.id}".`);
     }
+    (this.#childrenById ??= new Map()).set(child.id, child);
     this.#children.splice(index, 0, child);
     child.#parent = this;
     publishChange({
@@ -633,6 +646,7 @@ export class Node {
       return;
     }
     this.#children.splice(this.#children.indexOf(child), 1);
+    this.#childrenById?.delete(child.id);
     child.#parent = undefined;
     NodeConnectionGraph.cleanupBrokenInSubtree(child);
     publishChange({
@@ -642,7 +656,7 @@ export class Node {
   }
 
   getChild(id: string): Node | undefined {
-    return this.#children.find((child) => child.id === id);
+    return this.#childrenById?.get(id);
   }
 
   getNode(path: string): Node | undefined {

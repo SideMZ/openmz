@@ -280,6 +280,12 @@ describe('node scripts (script: { source, props? })', () => {
     expect(target.visible).toBe(true);
     btn.emitSignal('triggered', 'player');
     expect(target.visible).toBe(false);
+
+    ResourceManager.clear();
+    const pending = scene.loadScript('res://scripts/toggle-script.mjs');
+    ResourceManager.clear();
+    await pending;
+    expect(scene.getScript('res://scripts/toggle-script.mjs')).toBeUndefined();
   });
 
   it('enforces script target class, schema validation, and loaded checks', () => {

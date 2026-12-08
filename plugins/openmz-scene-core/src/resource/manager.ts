@@ -266,49 +266,63 @@ export class ResourceManager {
 
   static async preloadSceneRefs(data: SceneNodeData, rootUri?: string, options?: LoadResourceOptions): Promise<void> {
     const generation = this.#cacheGeneration;
-    const pending = new Map<string, Promise<SceneNodeData>>();
-    const loadRef = (uri: string): Promise<SceneNodeData> => {
+    const loadRef = async (uri: string): Promise<SceneNodeData> => {
       resolveResourceUri(uri, '');
       if (!options?.reload) {
         const cached = this.#loadedScenes.get(uri);
         if (cached) {
-          return Promise.resolve(cached);
+          return cached;
         }
       }
-      const existing = pending.get(uri);
-      if (existing) {
-        return existing;
+      const parsed = readSceneData(await this.loadJson(uri));
+      if (generation === this.#cacheGeneration) {
+        this.#loadedScenes.set(uri, parsed);
       }
-      const task = this.loadJson(uri).then((raw) => {
-        const parsed = readSceneData(raw);
-        if (generation === this.#cacheGeneration) {
-          this.#loadedScenes.set(uri, parsed);
-        }
-        return parsed;
-      });
-      pending.set(uri, task);
-      return task;
+      return parsed;
     };
 
-    const visit = async (nodeData: SceneNodeData, ancestors: ReadonlyArray<string>): Promise<void> => {
+    const dependencies = new Map<string | undefined, Array<string> | undefined>();
+    const scripts = new Set<string>();
+    const visit = async (nodeData: SceneNodeData, uri?: string): Promise<void> => {
       const sceneRefs = collectSceneRefs(nodeData);
-      const scriptRefs = collectScriptRefs(nodeData);
+      dependencies.set(uri, sceneRefs);
       const tasks: Array<Promise<unknown>> = [];
-      for (const uri of scriptRefs) {
-        tasks.push(this.loadScript(uri, options));
+      for (const source of collectScriptRefs(nodeData)) {
+        if (!scripts.has(source)) {
+          scripts.add(source);
+          tasks.push(this.loadScript(source, options));
+        }
       }
       for (const ref of sceneRefs) {
-        if (ancestors.includes(ref)) {
-          throw new RangeError(`Circular scene reference detected: ${[...ancestors, ref].join(' -> ')}.`);
+        if (!dependencies.has(ref)) {
+          dependencies.set(ref, undefined);
+          tasks.push(loadRef(ref).then((childData) => visit(childData, ref)));
         }
-        tasks.push(loadRef(ref).then((childData) => visit(childData, [...ancestors, ref])));
       }
-      if (tasks.length > 0) {
-        await Promise.all(tasks);
-      }
+      await Promise.all(tasks);
     };
 
-    await visit(data, rootUri ? [rootUri] : []);
+    await visit(data, rootUri);
+
+    // A shared dependency can close a cycle across two concurrently loaded branches.
+    const path = new Set<string | undefined>();
+    const checkCycles = (uri: string | undefined): void => {
+      if (path.has(uri)) {
+        throw new RangeError(
+          `Circular scene reference detected: ${[...path, uri].filter((ref) => ref !== undefined).join(' -> ')}.`,
+        );
+      }
+      const refs = dependencies.get(uri);
+      if (refs) {
+        path.add(uri);
+        for (const ref of refs) {
+          checkCycles(ref);
+        }
+        path.delete(uri);
+        dependencies.delete(uri);
+      }
+    };
+    checkCycles(rootUri);
   }
 
   static getTexture(uri: string): Texture | undefined {

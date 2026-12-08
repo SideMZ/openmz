@@ -271,6 +271,30 @@ describe('reusable scenes / prefabs', () => {
     }
   });
 
+  it('expands shared scene references once and detects cycles between sibling branches', async () => {
+    const scene = createSceneCore();
+    const root: SceneNodeData = {
+      id: 'root',
+      type: 'Node',
+      props: {},
+      children: [
+        { id: 'left', scene: 'res://left.json' },
+        { id: 'right', scene: 'res://right.json' },
+      ],
+    };
+    const shared = { id: 'shared', scene: 'res://shared.json' };
+    scene.registerScene('res://left.json', shared);
+    scene.registerScene('res://right.json', shared);
+    scene.registerScene('res://shared.json', { ...oakPrefab, script: { source: 'res://leaf.js' } });
+    scene.registerScript('res://leaf.js', {});
+    const loadScript = vi.spyOn(ResourceManager, 'loadScript');
+    await scene.preloadSceneRefs(root);
+    expect(loadScript).toHaveBeenCalledExactlyOnceWith('res://leaf.js', undefined);
+
+    scene.registerScene('res://shared.json', { id: 'right', scene: 'res://right.json' });
+    await expect(scene.preloadSceneRefs(root)).rejects.toThrow(/Circular scene reference/);
+  });
+
   it('rejects circular references, missing scenes, malformed instance objects and invalid override paths', async () => {
     const scene = createSceneCore();
     const cyclicFiles = new Map<string, JsonValue>([

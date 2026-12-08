@@ -23,6 +23,19 @@ vi.stubGlobal('Sprite', MapSprite);
 const { installSceneMap2D } = await import('../../src/runtime/hooks.ts');
 const { compareTilemapChildren } = await import('../../src/render/renderer.ts');
 
+function delayScriptLoad() {
+  let resolveScript!: (value: AnyNodeScriptDef) => void;
+  let rejectScript!: (error: Error) => void;
+  const pending = new Promise<AnyNodeScriptDef>((resolve, reject) => {
+    resolveScript = resolve;
+    rejectScript = reject;
+  });
+  const loadScript = vi
+    .spyOn(ResourceManager, 'loadScript')
+    .mockImplementationOnce((uri) => pending.then((def) => ResourceManager.registerScript(uri, def)));
+  return { loadScript, resolveScript, rejectScript };
+}
+
 function setup(mapMeta: Record<number, Record<string, string | boolean>> = {}) {
   class Oak extends Node2D {
     static override readonly type: string = 'Oak';
@@ -1115,13 +1128,7 @@ it('blocks Scene_Map.isReady and prevents Scene_Map.onMapLoaded from overwriting
   });
 
   const scriptReady = vi.fn();
-  let resolveScript!: (value: AnyNodeScriptDef) => void;
-  const loadScript = vi.spyOn(ResourceManager, 'loadScript').mockImplementation(
-    () =>
-      new Promise<AnyNodeScriptDef>((resolve) => {
-        resolveScript = resolve;
-      }),
-  );
+  const { loadScript, resolveScript } = delayScriptLoad();
 
   let resolveTexture!: (value: Texture) => void;
   const getTexture = vi.spyOn(ResourceManager, 'getTexture').mockReturnValue(undefined);
@@ -1193,13 +1200,7 @@ it('loads an unsaved current map from map meta after restoring uncached scripts 
     1: { scene: 'res://data/scenes/Map001.json' },
   });
 
-  let resolveScript!: (value: AnyNodeScriptDef) => void;
-  vi.spyOn(ResourceManager, 'loadScript').mockImplementation(
-    () =>
-      new Promise<AnyNodeScriptDef>((resolve) => {
-        resolveScript = resolve;
-      }),
-  );
+  const { resolveScript } = delayScriptLoad();
   const loadJson = vi.spyOn(ResourceManager, 'loadJson').mockResolvedValueOnce({
     type: 'Oak',
     id: 'fresh_map1',
@@ -1238,15 +1239,7 @@ it.each(['resolve', 'reject'] as const)(
   'ignores an obsolete cold-start save restore when its script load finishes with %s',
   async (result) => {
     const { dataManager, catchException } = setup();
-    let resolveScript!: (value: AnyNodeScriptDef) => void;
-    let rejectScript!: (error: Error) => void;
-    vi.spyOn(ResourceManager, 'loadScript').mockImplementationOnce(
-      () =>
-        new Promise<AnyNodeScriptDef>((resolve, reject) => {
-          resolveScript = resolve;
-          rejectScript = reject;
-        }),
-    );
+    const { resolveScript, rejectScript } = delayScriptLoad();
 
     const previous = $gameMapScenes;
     dataManager.extractSaveContents({
@@ -1345,13 +1338,7 @@ it('does not read stale $dataMap when mid-game save script restore finishes befo
   await vi.waitFor(() => expect($gameMapScenes.root(1)?.id).toBe('map1_oak'));
   loadJson.mockClear();
 
-  let resolveScript!: (value: AnyNodeScriptDef) => void;
-  vi.spyOn(ResourceManager, 'loadScript').mockImplementationOnce(
-    () =>
-      new Promise<AnyNodeScriptDef>((resolve) => {
-        resolveScript = resolve;
-      }),
-  );
+  const { resolveScript } = delayScriptLoad();
 
   // Load a save whose current map is Map 2 (unsaved), while Map 3 has an uncached script.
   // Before Scene_Map.onMapLoaded runs, globalThis.$dataMap STILL points to Map 1!

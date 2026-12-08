@@ -141,10 +141,7 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
       return;
     }
     if (size === 1) {
-      const first = entries.values().next().value;
-      if (!first || first.cancelled) {
-        return;
-      }
+      const [first] = entries.values();
       if (first.oneShot) {
         entries.delete(first.listener);
       }

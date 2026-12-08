@@ -54,12 +54,8 @@ export class Game_SceneCore {
     ResourceManager.clearScripts();
   }
 
-  async loadScript(uri: string, options?: LoadSceneOptions): Promise<AnyNodeScriptDef> {
-    const def = await ResourceManager.loadScript(uri, options);
-    if (!ResourceManager.getScript(uri)) {
-      ResourceManager.registerScript(uri, def);
-    }
-    return def;
+  loadScript(uri: string, options?: LoadSceneOptions): Promise<AnyNodeScriptDef> {
+    return ResourceManager.loadScript(uri, options);
   }
 
   preloadScriptRefs(data: SceneNodeData, options?: LoadSceneOptions): Promise<void> {
