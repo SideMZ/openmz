@@ -1,11 +1,10 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createContext, runInContext } from 'node:vm';
-import { buildPlugin } from '@openmz/cli/build';
+import { rolldown } from 'rolldown';
 import { expect, it } from 'vitest';
-import config from '../../openmz.config.ts';
+import config from '../../rolldown.config.ts';
 
 function LegacyUrl(input: string, base?: string): URL {
   return new URL(input, base);
@@ -14,11 +13,14 @@ function LegacyUrl(input: string, base?: string): URL {
 it('round-trips scene data with the APIs available in NW.js 0.51.0', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'openmz-scene-core-'));
   try {
-    const output = await buildPlugin({
-      ...config.build,
-      entry: fileURLToPath(new URL('../../src/index.ts', import.meta.url)),
-      outFile: join(temporary, 'OpenMzSceneCore.js'),
-    });
+    const output = join(temporary, 'OpenMzSceneCore.js');
+    const { output: outputOptions, ...input } = config;
+    const bundle = await rolldown(input);
+    try {
+      await bundle.write({ ...outputOptions, file: output });
+    } finally {
+      await bundle.close();
+    }
     const context = createContext({
       URL: LegacyUrl,
       TextEncoder,

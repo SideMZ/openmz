@@ -1,11 +1,10 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { buildPlugin } from '@openmz/cli/build';
+import { rolldown } from 'rolldown';
 import { expect, it } from 'vitest';
-import config from '../../openmz.config.ts';
+import config from '../../rolldown.config.ts';
 
 const original = () => true;
 
@@ -25,11 +24,14 @@ interface DebugPluginSandbox {
 it('installs the standalone map hooks only in playtest', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'openmz-scene-debug-'));
   try {
-    const file = await buildPlugin({
-      ...config.build,
-      entry: fileURLToPath(new URL('../../src/index.ts', import.meta.url)),
-      outFile: join(dir, 'OpenMzSceneDebug.js'),
-    });
+    const file = join(dir, 'OpenMzSceneDebug.js');
+    const { output: outputOptions, ...input } = config;
+    const bundle = await rolldown(input);
+    try {
+      await bundle.write({ ...outputOptions, file });
+    } finally {
+      await bundle.close();
+    }
     const script = await readFile(file, 'utf8');
     for (const playtest of [false, true]) {
       const prototype = { isMapTouchOk: original };

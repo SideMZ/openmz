@@ -6,14 +6,14 @@
   "type": "module",
   "exports": "./src/api.ts",
   "scripts": {
-    "build": "openmz build",
+    "build": "rolldown -c",
     "test": "vitest run",
     "test:unit": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "license": "MIT",
   "devDependencies": {
-    "@openmz/cli": "workspace:*",
+    "rolldown": "catalog:",
     "@openmz/core": "workspace:*",
     "@openmz/plugin": "workspace:*",
     "@openmz/plugin-scene-core": "workspace:*",

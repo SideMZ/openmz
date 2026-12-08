@@ -6,7 +6,7 @@
   "type": "module",
   "exports": "./src/api.ts",
   "scripts": {
-    "build": "openmz build",
+    "build": "rolldown -c",
     "test": "vitest run",
     "test:unit": "vitest run",
     "typecheck": "tsc --noEmit"
@@ -16,7 +16,7 @@
     "typebox": "catalog:"
   },
   "devDependencies": {
-    "@openmz/cli": "workspace:*",
+    "rolldown": "catalog:",
     "@openmz/core": "workspace:*",
     "@openmz/plugin": "workspace:*",
     "core-js-pure": "catalog:"
