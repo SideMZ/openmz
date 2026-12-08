@@ -50780,7 +50780,7 @@ vec2 portalScreenUV(vec3 worldPos) {
   };
   const SPREAD_FLOATS = 16;
   /** Caps a step, so a tab back from the background doesn't age every live particle to death at once */
-  const MAX_STEP = 1 / 10;
+  const MAX_STEP = 0.1;
   const _pos = new Vector3();
   const _dir = new Vector3();
   const _origin3 = new Vector3();

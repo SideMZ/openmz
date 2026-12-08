@@ -1119,17 +1119,18 @@
     function Window_OpenMzMessage() {
       return Object.getPrototypeOf(Window_OpenMzMessage).apply(this, arguments);
     }
-
     Window_OpenMzMessage.prototype = Object.create(Window_Base.prototype, {
-      constructor: { value: Window_OpenMzMessage, writable: true, configurable: true },
+      constructor: {
+        value: Window_OpenMzMessage,
+        writable: true,
+        configurable: true,
+      },
     });
     Object.setPrototypeOf(Window_OpenMzMessage, Window_Base);
-
     Window_OpenMzMessage.prototype.initialize = function (rect) {
       Reflect.get(Object.getPrototypeOf(Window_OpenMzMessage.prototype), 'initialize', this).call(this, rect);
       this.openness = 0;
     };
-
     Window_OpenMzMessage.prototype.setMessage = function (title, lines, progress) {
       const inset = this.itemPadding();
       const width = Math.max(1, this.innerWidth - inset * 2);
@@ -1149,7 +1150,6 @@
       body.forEach((line, index) => this.drawText(line, inset, (heading.length + index) * lineHeight, width));
       if (hasProgress) this.drawProgress(progress, inset, (heading.length + body.length) * lineHeight, width);
     };
-
     Window_OpenMzMessage.prototype.drawProgress = function (progress, x, y, width) {
       const rate = Math.min(Math.max(progress, 0), 1);
       const labelWidth = this.textWidth('100%');
@@ -1170,35 +1170,33 @@
       }
       this.drawText(`${Math.floor(rate * 100)}%`, x + width - labelWidth, y, labelWidth, 'right');
     };
-
     Window_OpenMzMessage.prototype.wrapLine = function (text, width) {
       return wrapTextLine(text, width, (value) => this.textWidth(value));
     };
     function Window_OpenMzConfirm() {
       return Object.getPrototypeOf(Window_OpenMzConfirm).apply(this, arguments);
     }
-
     Window_OpenMzConfirm.prototype = Object.create(Window_HorzCommand.prototype, {
-      constructor: { value: Window_OpenMzConfirm, writable: true, configurable: true },
+      constructor: {
+        value: Window_OpenMzConfirm,
+        writable: true,
+        configurable: true,
+      },
     });
     Object.setPrototypeOf(Window_OpenMzConfirm, Window_HorzCommand);
-
     Window_OpenMzConfirm.prototype.initialize = function (rect) {
       Reflect.get(Object.getPrototypeOf(Window_OpenMzConfirm.prototype), 'initialize', this).call(this, rect);
       this.openness = 0;
       this.deactivate();
     };
-
     Window_OpenMzConfirm.prototype.maxCols = function () {
       return Math.max(1, Math.min(2, this._openMzCommands?.length || 1));
     };
-
     Window_OpenMzConfirm.prototype.setCommands = function (commands) {
       this._openMzCommands = commands;
       this.refresh();
       this.select(0);
     };
-
     Window_OpenMzConfirm.prototype.makeCommandList = function () {
       for (const [label, symbol] of this._openMzCommands || []) this.addCommand(label, symbol);
     };
