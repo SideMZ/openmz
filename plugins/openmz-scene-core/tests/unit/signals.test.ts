@@ -49,6 +49,38 @@ class LampNode extends Node.make({
 }) {}
 
 describe('Godot-style signal system', () => {
+  it('consumes oneShot listeners once across nested emissions', () => {
+    const sig = createSignal();
+    const once = vi.fn();
+    sig.connect(() => sig.emit(), { oneShot: true });
+    sig.connect(once, { oneShot: true });
+    sig.emit();
+    expect(once).toHaveBeenCalledOnce();
+  });
+
+  it('cancels pending deliveries and keeps old handles invalid after reusing a signal name', () => {
+    const node = new Node2D('actor');
+    const old = node.addUserSignal('hit');
+    const hits = vi.fn();
+    old.connect(hits, { deferred: true });
+    old.connect(
+      () => {
+        hits();
+      },
+      { oneShot: true, deferred: true },
+    );
+    old.emit();
+    node.removeUserSignal('hit');
+    const current = node.addUserSignal('hit');
+    current.connect(hits);
+    flushDeferredSignals();
+    expect(hits).not.toHaveBeenCalled();
+    expect(() => old.emit()).toThrow(/unknown signal/);
+    old.clear();
+    current.emit();
+    expect(hits).toHaveBeenCalledOnce();
+  });
+
   it('supports oneShot, deferred, disconnect-before-flush, and waitFor on createSignal', async () => {
     const sig = createSignal<[value: number]>();
     const syncHits: Array<number> = [];

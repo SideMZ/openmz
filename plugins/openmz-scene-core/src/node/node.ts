@@ -1,8 +1,7 @@
 import { Guard } from 'typebox/guard';
 import { cloneSignalConnection } from '../schema/schema.ts';
 import type { JsonObject, NodeScriptData, SignalConnectionData } from '../schema/schema.ts';
-import { defineNode } from '../script/define-node.ts';
-import { validateExportedValue } from '../script/props.ts';
+import { defineNode, writeExportedValue } from '../script/define-node.ts';
 import type { NodeExports } from '../script/props.ts';
 import { NodeScriptAttachment } from '../script/script.ts';
 import type { AnyNodeScriptDef } from '../script/script.ts';
@@ -146,8 +145,7 @@ const BASE_NODE_ACTIONS = Object.freeze({
       if (!globalThis.Object.hasOwn(ctor.exports, key)) {
         throw new TypeError(`${target.type} "${target.id}": property "${key}" is not exported.`);
       }
-      const validated = validateExportedValue(ctor.exports[key], value, key, target.type);
-      if (!Reflect.set(target, key, validated)) {
+      if (!writeExportedValue(target, key, ctor.exports[key], value)) {
         throw new TypeError(`${target.type} "${target.id}": property "${key}" is not writable.`);
       }
     },
@@ -167,8 +165,7 @@ const BASE_NODE_ACTIONS = Object.freeze({
       if (typeof current !== 'boolean') {
         throw new TypeError(`${target.type} "${target.id}": toggleProp requires boolean property "${key}".`);
       }
-      const validated = validateExportedValue(ctor.exports[key], !current, key, target.type);
-      if (!Reflect.set(target, key, validated)) {
+      if (!writeExportedValue(target, key, ctor.exports[key], !current)) {
         throw new TypeError(`${target.type} "${target.id}": property "${key}" is not writable.`);
       }
     },
@@ -580,20 +577,46 @@ export class Node {
       if (!this.#inTree) {
         return;
       }
+      // Static leaves need no tick. Snapshot from the first callback-capable branch:
+      // its hooks can move siblings or install an onUpdate on a later leaf.
       const count = this.#children.length;
-      for (let i = 0; i < count; i++) {
+      let first = 0;
+      while (first < count) {
+        const child = this.#children[first];
+        if (child.#needsUpdate()) {
+          break;
+        }
+        if (child.#inTree) {
+          child.#lastUpdateTick = tick;
+        }
+        first++;
+      }
+      for (let i = first; i < count; i++) {
         updateTreeStack.push(this.#children[i]);
       }
-      for (let i = start; i < start + count; i++) {
+      for (let i = start; i < start + count - first; i++) {
         const child = updateTreeStack[i];
-        if (child.#lastUpdateTick !== tick && child.#inTree) {
-          child.updateTree(dt);
+        if (child.#inTree && child.#lastUpdateTick !== tick) {
+          if (child.#needsUpdate()) {
+            child.updateTree(dt);
+          } else {
+            child.#lastUpdateTick = tick;
+          }
         }
       }
     } finally {
       updateTreeStack.length = start;
       activeUpdateTick = previousTick;
     }
+  }
+
+  #needsUpdate(): boolean {
+    return (
+      this.#children.length > 0 ||
+      typeof this.onUpdate === 'function' ||
+      typeof this.#script?.def.onUpdate === 'function' ||
+      this.updateTree !== updateNodeTree
+    );
   }
 
   #setRootActive(active: boolean): void {
@@ -714,3 +737,6 @@ export class Node {
   onUpdate?(dt: number): void;
   onExitTree?(): void;
 }
+
+// oxlint-disable-next-line typescript/unbound-method -- Retain the original for plugin override detection.
+const updateNodeTree = Node.prototype.updateTree;

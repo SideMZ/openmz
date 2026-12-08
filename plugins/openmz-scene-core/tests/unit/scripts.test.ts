@@ -37,6 +37,23 @@ describe('node scripts (script: { source, props? })', () => {
     }
   });
 
+  it('unbinds listeners established before a script setup failure', () => {
+    const source = new Node2D('source');
+    const target = new Node2D('target');
+    const listener = vi.fn();
+    expect(() =>
+      target.attachScript('broken', {
+        setup(ctx) {
+          ctx.connect(source, 'propertyChanged', listener);
+          throw new Error('setup failed');
+        },
+      }),
+    ).toThrow('setup failed');
+    source.x++;
+    expect(listener).not.toHaveBeenCalled();
+    expect(source.propertyChanged.hasConnections()).toBe(false);
+  });
+
   it('runs lifecycle hooks, isolates setup state per instance, wires connections, and persists script.props', () => {
     const scene = new Game_SceneCore();
     scene.register(SwitchNode);

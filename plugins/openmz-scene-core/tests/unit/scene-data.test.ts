@@ -10,6 +10,35 @@ import { getEditorMeta, Prop } from '../../src/script/props.ts';
 import type { ExportedProps } from '../../src/script/props.ts';
 
 describe('offline scene data', () => {
+  it('normalizes each write once and checks numeric multiples on every write path', () => {
+    const normalize = vi.fn((value: number) => value + 1);
+    const Counter = Node.make({
+      type: 'Counter',
+      exports: {
+        amount: Prop.number({ default: 0, normalize }),
+        step: Prop.int({ default: 0, multipleOf: 2 }),
+        rate: Prop.number({ default: 0, multipleOf: 0.25 }),
+      },
+    });
+    const scene = new Game_SceneCore();
+    scene.register(Counter);
+    normalize.mockClear();
+    const node = scene.instantiate({ type: 'Counter', id: 'c', props: { amount: 10 }, children: [] });
+    assert.instanceOf(node, Counter);
+    expect(node.amount).toBe(11);
+    node.invokeAction('setProp', 'amount', 20);
+    expect(node.amount).toBe(21);
+    expect(normalize).toHaveBeenCalledTimes(2);
+    expect(() => {
+      node.step = 3;
+    }).toThrow(RangeError);
+    expect(() => {
+      node.rate = 0.2;
+    }).toThrow(RangeError);
+    node.rate = 0.75;
+    expect(node.rate).toBe(0.75);
+  });
+
   it('derives world pixels and visibility through logical groups, including after moving and reparenting', () => {
     const tree = new Node2D('tree');
     const group = tree.addChild(new Node('parts'));

@@ -203,7 +203,12 @@ function checkSchemaValue(schema: TSchema, value: unknown, propertyName: string,
   return value;
 }
 
-function checkNumberRange(value: number, options: PropNumberOptions | undefined, label: string): void {
+function checkNumberRange(
+  value: number,
+  schema: TNumber | TInteger,
+  options: PropNumberOptions | undefined,
+  label: string,
+): void {
   if (options?.min !== undefined && options?.max !== undefined && (value < options.min || value > options.max)) {
     throw new RangeError(`${label} must be between ${options.min} and ${options.max}.`);
   }
@@ -212,6 +217,9 @@ function checkNumberRange(value: number, options: PropNumberOptions | undefined,
   }
   if (options?.max !== undefined && value > options.max) {
     throw new RangeError(`${label} must be at most ${options.max}.`);
+  }
+  if (options?.multipleOf !== undefined && !Check(schema, value)) {
+    throw new RangeError(`${label} must be a multiple of ${options.multipleOf}.`);
   }
 }
 
@@ -303,7 +311,7 @@ export const Prop = {
         if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
           throw new TypeError(`${label} must be an integer.`);
         }
-        checkNumberRange(value, options, label);
+        checkNumberRange(value, schema, options, label);
         return value;
       },
     });
@@ -318,7 +326,7 @@ export const Prop = {
         if (typeof value !== 'number' || !Number.isFinite(value)) {
           throw new TypeError(`${label} must be a finite number.`);
         }
-        checkNumberRange(value, options, label);
+        checkNumberRange(value, schema, options, label);
         return value;
       },
     });

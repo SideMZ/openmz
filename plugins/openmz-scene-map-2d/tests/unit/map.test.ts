@@ -519,7 +519,7 @@ it.each(['resolve', 'reject'] as const)('ignores an old game load when it finish
   });
   const data = { type: 'Oak', id: 'oak', props: {}, children: [] };
   vi.spyOn(ResourceManager, 'loadJson').mockReturnValueOnce(oldLoad).mockResolvedValueOnce(data);
-  const instantiate = vi.spyOn(scene, 'instantiate');
+  const instantiate = vi.spyOn(scene.serializer, 'instantiateParsed');
   getGameMap().setup(1);
   const previous = $gameMapScenes;
   dataManager.createGameObjects();

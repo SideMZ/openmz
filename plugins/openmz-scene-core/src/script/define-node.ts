@@ -1,3 +1,4 @@
+import type { TSchema } from 'typebox';
 import { Guard } from 'typebox/guard';
 import { emitNodePropertyChanged, Node } from '../node/node.ts';
 import type { NodeConstructor } from '../node/node.ts';
@@ -13,6 +14,26 @@ import type {
 } from '../signal/signal.ts';
 import { cloneExportDefault, validateExportedValue } from './props.ts';
 import type { ExportedProps, NodeExports } from './props.ts';
+
+const generatedSetters = new WeakMap<object, TSchema>();
+
+export function writeExportedValue(node: Node, key: string, schema: TSchema, value: unknown): boolean {
+  // A handwritten export can shadow an inherited generated setter.
+  for (let proto: unknown = node; Guard.IsObject(proto); proto = Object.getPrototypeOf(proto)) {
+    const descriptor: { set?: (this: Node, value: unknown) => void } | undefined = Object.getOwnPropertyDescriptor(
+      proto,
+      key,
+    );
+    if (descriptor) {
+      if (descriptor.set && generatedSetters.get(descriptor.set) === schema) {
+        descriptor.set.call(node, value);
+        return true;
+      }
+      break;
+    }
+  }
+  return Reflect.set(node, key, validateExportedValue(schema, value, key, node.type));
+}
 
 export const RESERVED_NODE_KEYS = new Set<string>([
   'id',
@@ -212,24 +233,25 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
   Object.defineProperty(DefinedNode, 'name', { value: options.type });
 
   for (const [key, schema] of ownEntries) {
+    function set(this: Node, rawValue: unknown): void {
+      const values = slots.get(this);
+      if (!values) {
+        throw new TypeError(`Cannot set exported property "${key}" on uninitialized ${options.type}.`);
+      }
+      const nextValue = validateExportedValue(schema, rawValue, key, this.type);
+      const currentValue = values.get(key);
+      if (!jsonEqual(currentValue, nextValue)) {
+        values.set(key, nextValue);
+        emitNodePropertyChanged(this, key);
+      }
+    }
+    generatedSetters.set(set, schema);
     Object.defineProperty(DefinedNode.prototype, key, {
-      enumerable: false,
       configurable: true,
       get(this: Node) {
         return slots.get(this)?.get(key);
       },
-      set(this: Node, rawValue: unknown) {
-        const values = slots.get(this);
-        if (!values) {
-          throw new TypeError(`Cannot set exported property "${key}" on uninitialized ${options.type}.`);
-        }
-        const nextValue = validateExportedValue(schema, rawValue, key, this.type);
-        const currentValue = values.get(key);
-        if (currentValue === undefined || !jsonEqual(currentValue, nextValue)) {
-          values.set(key, nextValue);
-          emitNodePropertyChanged(this, key);
-        }
-      },
+      set,
     });
   }
 

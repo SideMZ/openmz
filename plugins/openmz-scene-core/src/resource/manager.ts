@@ -1,5 +1,11 @@
 import { Guard } from 'typebox/guard';
-import { collectSceneRefs, collectScriptRefs, isJsonValue, isScriptUri, readSceneData } from '../schema/schema.ts';
+import {
+  collectSceneDependencies,
+  collectScriptRefs,
+  isJsonValue,
+  isScriptUri,
+  readSceneData,
+} from '../schema/schema.ts';
 import type { JsonValue, SceneNodeData } from '../schema/schema.ts';
 import { validateNodeScriptDef } from '../script/script.ts';
 import type { AnyNodeScriptDef } from '../script/script.ts';
@@ -92,6 +98,9 @@ export class ResourceManager {
   static readonly #loadedScripts = new Map<string, AnyNodeScriptDef>();
   static readonly #pendingTextures = new Map<string, PendingResource<Texture>>();
   static readonly #pendingAtlases = new Map<string, PendingResource<Spritesheet>>();
+  static readonly #registeredScenes = new Map<string, SceneNodeData>();
+  static readonly #registeredScripts = new Map<string, AnyNodeScriptDef>();
+  static readonly #pendingScenes = new Map<string, Promise<SceneNodeData>>();
   static readonly #pendingScripts = new Map<string, Promise<AnyNodeScriptDef>>();
 
   constructor() {
@@ -103,7 +112,15 @@ export class ResourceManager {
   }
 
   static set resourceDir(value: string) {
-    this.#resourceDir = normalizeResourceDir(value);
+    const dir = normalizeResourceDir(value);
+    if (dir !== this.#resourceDir) {
+      this.#resourceDir = dir;
+      this.#cacheGeneration++;
+      this.#loadedScenes.clear();
+      this.#loadedScripts.clear();
+      this.#pendingScenes.clear();
+      this.#pendingScripts.clear();
+    }
   }
 
   static normalizeDir(resourceDir: string): string {
@@ -156,15 +173,18 @@ export class ResourceManager {
       resolveResourceUri(source, '');
     }
     const validated = validateNodeScriptDef(def, `registerScript("${source}")`);
-    this.#loadedScripts.set(source, validated);
+    this.#pendingScripts.delete(source);
+    this.#loadedScripts.delete(source);
+    this.#registeredScripts.set(source, validated);
     return validated;
   }
 
   static getScript(source: string): AnyNodeScriptDef | undefined {
-    return this.#loadedScripts.get(source);
+    return this.#loadedScripts.get(source) ?? this.#registeredScripts.get(source);
   }
 
   static clearScripts(): void {
+    this.#registeredScripts.clear();
     this.#loadedScripts.clear();
     this.#pendingScripts.clear();
   }
@@ -172,7 +192,7 @@ export class ResourceManager {
   static async loadScript(uri: string, options?: LoadResourceOptions): Promise<AnyNodeScriptDef> {
     const resolved = this.resolve(uri);
     if (!options?.reload) {
-      const cached = this.#loadedScripts.get(uri);
+      const cached = this.getScript(uri);
       if (cached) {
         return cached;
       }
@@ -182,7 +202,6 @@ export class ResourceManager {
       }
     }
 
-    const generation = this.#cacheGeneration;
     const href =
       typeof location !== 'undefined' && typeof location.href === 'string'
         ? new URL(resolved, location.href).href
@@ -192,21 +211,21 @@ export class ResourceManager {
     const task = (async () => {
       const mod: unknown = await import(/* @vite-ignore */ targetUrl);
       const raw = Guard.IsObject(mod) && 'default' in mod ? mod.default : mod;
-      const validated = validateNodeScriptDef(raw, `loadScript("${uri}")`);
-      if (generation === this.#cacheGeneration) {
-        this.#loadedScripts.set(uri, validated);
-      }
-      return validated;
+      return validateNodeScriptDef(raw, `loadScript("${uri}")`);
     })();
 
     this.#pendingScripts.set(uri, task);
-    const cleanup = () => {
+    try {
+      const script = await task;
+      if (this.#pendingScripts.get(uri) === task) {
+        this.#loadedScripts.set(uri, script);
+      }
+      return script;
+    } finally {
       if (this.#pendingScripts.get(uri) === task) {
         this.#pendingScripts.delete(uri);
       }
-    };
-    void task.then(cleanup, cleanup);
-    return task;
+    }
   }
 
   static async preloadScriptRefs(data: SceneNodeData, options?: LoadResourceOptions): Promise<void> {
@@ -220,74 +239,102 @@ export class ResourceManager {
   static registerScene(uri: string, data: unknown): SceneNodeData {
     resolveResourceUri(uri, '');
     const parsed = readSceneData(data);
-    this.#loadedScenes.set(uri, parsed);
+    this.#pendingScenes.delete(uri);
+    this.#loadedScenes.delete(uri);
+    this.#registeredScenes.set(uri, parsed);
     return structuredClone(parsed);
   }
 
   static getScene(uri: string): SceneNodeData | undefined {
-    const data = this.#loadedScenes.get(uri);
+    const data = this.#loadedScenes.get(uri) ?? this.#registeredScenes.get(uri);
     return data ? structuredClone(data) : undefined;
   }
 
   static clearScenes(): void {
+    this.#cacheGeneration++;
+    this.#registeredScenes.clear();
     this.#loadedScenes.clear();
+    this.#pendingScenes.clear();
   }
 
-  static async loadSceneData(uri: string, options?: LoadResourceOptions): Promise<SceneNodeData> {
-    resolveResourceUri(uri, '');
-    const generation = this.#cacheGeneration;
-    const cached = options?.reload ? undefined : this.#loadedScenes.get(uri);
-    const data = cached ?? readSceneData(await this.loadJson(uri));
-    await this.preloadSceneRefs(data, uri, options);
-    if (!cached && generation === this.#cacheGeneration) {
-      this.#loadedScenes.set(uri, data);
-    }
-    return data;
+  static loadSceneData(uri: string, options?: LoadResourceOptions): Promise<SceneNodeData> {
+    return this.#loadTemplate(uri, options, true);
   }
 
   static async loadOptionalSceneData(uri: string, options?: LoadResourceOptions): Promise<SceneNodeData | undefined> {
-    resolveResourceUri(uri, '');
-    const generation = this.#cacheGeneration;
-    const cached = options?.reload ? undefined : this.#loadedScenes.get(uri);
-    let data = cached;
-    if (!data) {
-      const raw = await this.loadOptionalJson(uri);
-      if (raw === undefined) {
+    try {
+      return await this.loadSceneData(uri, options);
+    } catch (error) {
+      if (this.isNotFoundError(error) && error.uri === uri) {
         return undefined;
       }
-      data = readSceneData(raw);
+      throw error;
     }
-    await this.preloadSceneRefs(data, uri, options);
-    if (!cached && generation === this.#cacheGeneration) {
-      this.#loadedScenes.set(uri, data);
+  }
+
+  static async #loadTemplate(
+    uri: string,
+    options: LoadResourceOptions | undefined,
+    preload: boolean,
+  ): Promise<SceneNodeData> {
+    resolveResourceUri(uri, '');
+    const cached = options?.reload ? undefined : (this.#loadedScenes.get(uri) ?? this.#registeredScenes.get(uri));
+    if (cached) {
+      if (preload) {
+        await this.preloadSceneRefs(cached, uri, options);
+      }
+      return cached;
     }
-    return data;
+    // Share the raw read, not dependency traversal: a prefab can refer back to an in-flight root.
+    const pending = options?.reload ? undefined : this.#pendingScenes.get(uri);
+    const task = pending ?? this.loadJson(uri).then(readSceneData);
+    this.#pendingScenes.set(uri, task);
+    try {
+      const data = await task;
+      if (preload && (this.#pendingScenes.get(uri) === task || this.#loadedScenes.get(uri) === data)) {
+        await this.preloadSceneRefs(data, uri, options);
+      }
+      if (this.#pendingScenes.get(uri) === task) {
+        this.#loadedScenes.set(uri, data);
+      }
+      return data;
+    } finally {
+      if (this.#pendingScenes.get(uri) === task) {
+        this.#pendingScenes.delete(uri);
+      }
+    }
   }
 
   static async preloadSceneRefs(data: SceneNodeData, rootUri?: string, options?: LoadResourceOptions): Promise<void> {
-    const generation = this.#cacheGeneration;
-    const loadRef = async (uri: string): Promise<SceneNodeData> => {
-      resolveResourceUri(uri, '');
-      if (!options?.reload) {
-        const cached = this.#loadedScenes.get(uri);
-        if (cached) {
-          return cached;
-        }
-      }
-      const parsed = readSceneData(await this.loadJson(uri));
-      if (generation === this.#cacheGeneration) {
-        this.#loadedScenes.set(uri, parsed);
-      }
-      return parsed;
-    };
+    await this.preloadSceneRefsIfNeeded(data, rootUri, options);
+  }
 
+  static preloadSceneRefsIfNeeded(
+    data: SceneNodeData,
+    rootUri?: string,
+    options?: LoadResourceOptions,
+  ): Promise<void> | undefined {
+    const refs = collectSceneDependencies(data);
+    if (refs.scenes.length || refs.scripts.length) {
+      return this.#preloadDependencies(refs, rootUri, options);
+    }
+  }
+
+  static async #preloadDependencies(
+    root: ReturnType<typeof collectSceneDependencies>,
+    rootUri?: string,
+    options?: LoadResourceOptions,
+  ): Promise<void> {
+    const generation = this.#cacheGeneration;
     const dependencies = new Map<string | undefined, Array<string> | undefined>();
     const scripts = new Set<string>();
-    const visit = async (nodeData: SceneNodeData, uri?: string): Promise<void> => {
-      const sceneRefs = collectSceneRefs(nodeData);
+    const visit = async ({ scenes: sceneRefs, scripts: scriptRefs }: typeof root, uri?: string): Promise<void> => {
+      if (generation !== this.#cacheGeneration) {
+        return;
+      }
       dependencies.set(uri, sceneRefs);
       const tasks: Array<Promise<unknown>> = [];
-      for (const source of collectScriptRefs(nodeData)) {
+      for (const source of scriptRefs) {
         if (!scripts.has(source)) {
           scripts.add(source);
           tasks.push(this.loadScript(source, options));
@@ -296,13 +343,17 @@ export class ResourceManager {
       for (const ref of sceneRefs) {
         if (!dependencies.has(ref)) {
           dependencies.set(ref, undefined);
-          tasks.push(loadRef(ref).then((childData) => visit(childData, ref)));
+          tasks.push(
+            this.#loadTemplate(ref, options, false).then((childData) =>
+              visit(collectSceneDependencies(childData), ref),
+            ),
+          );
         }
       }
       await Promise.all(tasks);
     };
 
-    await visit(data, rootUri);
+    await visit(root, rootUri);
 
     // A shared dependency can close a cycle across two concurrently loaded branches.
     const path = new Set<string | undefined>();
@@ -421,18 +472,16 @@ export class ResourceManager {
   }
 
   static clear(): void {
-    this.#cacheGeneration++;
     for (const pending of [...this.#pendingTextures.values(), ...this.#pendingAtlases.values()]) {
       pending.controller.abort();
     }
     for (const entry of [...this.#loadedAtlases.values(), ...this.#loadedTextures.values()]) {
       entry.dispose();
     }
-    this.#loadedScenes.clear();
-    this.#loadedScripts.clear();
+    this.clearScenes();
+    this.clearScripts();
     this.#pendingTextures.clear();
     this.#pendingAtlases.clear();
-    this.#pendingScripts.clear();
   }
 
   /** Release derived resources; ImageManager retains ownership of shared bitmaps. */
@@ -446,6 +495,9 @@ export class ResourceManager {
     this.#pendingAtlases.get(url)?.controller.abort();
     this.#loadedAtlases.get(url)?.dispose();
     this.#loadedTextures.get(url)?.dispose();
+    this.#registeredScenes.delete(uri);
+    this.#registeredScripts.delete(uri);
+    this.#pendingScenes.delete(uri);
     this.#loadedScenes.delete(uri);
     this.#loadedScripts.delete(uri);
     this.#pendingTextures.delete(url);

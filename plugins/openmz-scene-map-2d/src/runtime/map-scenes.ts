@@ -1,4 +1,4 @@
-import { collectSceneRefs, collectScriptRefs, readSceneData, ResourceManager } from '@openmz/plugin-scene-core';
+import { collectScriptRefs, readSceneData, ResourceManager } from '@openmz/plugin-scene-core';
 import type { Game_SceneCore, Node, SceneNodeData } from '@openmz/plugin-scene-core';
 import { TileYSortRegistry } from '../tile/ysort.ts';
 
@@ -249,15 +249,12 @@ export class Game_MapScenes {
           return undefined;
         }
         const data = readSceneData(raw);
-        if (collectSceneRefs(data).length === 0 && collectScriptRefs(data).length === 0) {
-          return this.#preloadAndMount(mapId, this.#scene.instantiate(data), generation);
-        }
-        return this.#scene.preloadSceneRefs(data, sceneUri).then(() => {
-          if (generation !== this.#generation) {
-            return undefined;
-          }
-          return this.#preloadAndMount(mapId, this.#scene.instantiate(data), generation);
-        });
+        const mount = () =>
+          generation === this.#generation
+            ? this.#preloadAndMount(mapId, this.#scene.serializer.instantiateParsed(data), generation)
+            : undefined;
+        const pending = ResourceManager.preloadSceneRefsIfNeeded(data, sceneUri);
+        return pending ? pending.then(mount) : mount();
       },
       (error: unknown) => {
         if (generation === this.#generation) {
@@ -355,7 +352,7 @@ export class Game_MapScenes {
               return;
             }
             for (const { mapId, sceneData } of entries) {
-              this.#roots.set(mapId, this.#scene.instantiate(sceneData));
+              this.#roots.set(mapId, this.#scene.serializer.instantiateParsed(sceneData));
             }
             if (this.#pendingRestore === restoreTask) {
               this.#pendingRestore = undefined;
@@ -391,7 +388,7 @@ export class Game_MapScenes {
         return this.#trackPending(targetMapId, task);
       }
       for (const { mapId, sceneData } of entries) {
-        this.#roots.set(mapId, this.#scene.instantiate(sceneData));
+        this.#roots.set(mapId, this.#scene.serializer.instantiateParsed(sceneData));
       }
     }
     return this.activateMap(currentMapId ?? 0);

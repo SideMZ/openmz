@@ -1,6 +1,7 @@
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { Node } from '../../src/node/node.ts';
 import { Node2D } from '../../src/node/node-2d.ts';
+import { ResourceNotFoundError } from '../../src/resource/uri.ts';
 import { ResourceManager } from '../../src/resource/manager.ts';
 import { Game_SceneCore, PackedScene } from '../../src/scene/scene.ts';
 import { isSceneInstanceData } from '../../src/schema/schema.ts';
@@ -58,6 +59,61 @@ afterEach(() => {
 });
 
 describe('reusable scenes / prefabs', () => {
+  it('round-trips edits to prefab structure by expanding the edited instance', () => {
+    const scene = createSceneCore();
+    const uri = 'res://oak.json';
+    scene.registerScene(uri, oakPrefab);
+    const root = scene.instantiate({
+      type: 'Node',
+      id: 'root',
+      props: {},
+      children: [
+        { id: 'edited', scene: uri },
+        { id: 'clean', scene: uri },
+      ],
+    });
+    const edited = root.getChild('edited')!;
+    const trunk = edited.getChild('trunk')!;
+    edited.removeChild(trunk);
+    edited.getChild('collider')!.addChild(trunk);
+    const saved = scene.serialize(root, { preserveInstances: true });
+    expect(saved.children?.[1]).toEqual({ id: 'clean', scene: uri });
+    expect(scene.serialize(scene.instantiate(saved))).toEqual(scene.serialize(root));
+    edited.getChild('collider')!.removeChild(trunk);
+    expect(scene.serialize(scene.instantiate(scene.serialize(root, { preserveInstances: true })))).toEqual(
+      scene.serialize(root),
+    );
+  });
+
+  it('discards stale reads on unload and uses the new resource directory for file-backed scenes', async () => {
+    const dir = ResourceManager.resourceDir;
+    const uri = 'res://map.json';
+    let finishRead: ((value: JsonValue) => void) | undefined;
+    const read = new Promise<JsonValue>((resolve) => {
+      finishRead = resolve;
+    });
+    const fetch = vi
+      .spyOn(ResourceManager, 'loadJson')
+      .mockReturnValueOnce(read)
+      .mockImplementation(() => Promise.resolve({ ...oakPrefab, id: ResourceManager.resourceDir }));
+    try {
+      const pending = ResourceManager.loadSceneData(uri);
+      ResourceManager.unload(uri);
+      finishRead?.(oakPrefab);
+      await pending;
+      expect(ResourceManager.getScene(uri)).toBeUndefined();
+      ResourceManager.resourceDir = 'first';
+      ResourceManager.registerScene('res://memory.json', oakPrefab);
+      expect((await ResourceManager.loadSceneData(uri)).id).toBe('first');
+      ResourceManager.resourceDir = 'second';
+      expect((await ResourceManager.loadSceneData(uri)).id).toBe('second');
+      expect(ResourceManager.getScene('res://memory.json')?.id).toBe(oakPrefab.id);
+      expect(fetch).toHaveBeenCalledTimes(3);
+    } finally {
+      ResourceManager.resourceDir = dir;
+    }
+  });
+
   it('instantiates registered prefabs with root props, descendant overrides and extra children', () => {
     const scene = createSceneCore();
     scene.registerScene('res://data/prefabs/oak.json', oakPrefab);
@@ -369,13 +425,16 @@ describe('reusable scenes / prefabs', () => {
 
   it('caches optional loaded scenes so PackedScene.instantiate succeeds and returns undefined when missing', async () => {
     const scene = createSceneCore();
-    const loadOptionalSpy = vi.spyOn(ResourceManager, 'loadOptionalJson').mockImplementation((uri: string) => {
+    const loadOptionalSpy = vi.spyOn(ResourceManager, 'loadJson').mockImplementation((uri: string) => {
       if (uri === 'res://data/prefabs/oak.json') {
         return Promise.resolve(structuredClone(oakPrefab));
       }
-      return Promise.resolve(undefined);
+      return Promise.reject(new ResourceNotFoundError(uri, uri));
     });
 
+    scene.registerScene('res://parent.json', { id: 'child', scene: 'res://missing-child.json' });
+    await expect(scene.loadOptionalScene('res://parent.json')).rejects.toThrow('res://missing-child.json');
+    loadOptionalSpy.mockClear();
     const missing = await scene.loadOptionalScene('res://data/prefabs/missing.json');
     expect(missing).toBeUndefined();
 

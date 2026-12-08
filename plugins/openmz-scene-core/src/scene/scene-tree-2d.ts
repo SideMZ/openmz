@@ -69,6 +69,7 @@ export class SceneTree2DHost {
   readonly #consumers = new Set<HostConsumerSlot>();
   #epoch = 0;
   #treeChanged = true;
+  #changedRootChild?: Node;
   readonly #dirtySubtrees = new Set<HostSpatialEntry>();
 
   private constructor(root: Node) {
@@ -114,10 +115,14 @@ export class SceneTree2DHost {
   syncLayout(): void {
     if (this.#treeChanged) {
       this.#treeChanged = false;
-      this.#epoch++;
-      this.#transforms.length = 0;
-      this.#visit(this.#root, undefined);
-      this.#cleanupRemoved();
+      const child = this.#changedRootChild;
+      this.#changedRootChild = undefined;
+      if (!child || !this.#syncTail(child)) {
+        this.#epoch++;
+        this.#transforms.length = 0;
+        this.#visit(this.#root, undefined);
+        this.#cleanupRemoved();
+      }
     }
 
     if (this.#dirtySubtrees.size === 0) {
@@ -159,8 +164,43 @@ export class SceneTree2DHost {
   }
 
   #invalidate = (): void => {
+    this.#changedRootChild = undefined;
     this.#treeChanged = true;
   };
+
+  #invalidateRootChild = (child: Node): void => {
+    this.#changedRootChild = this.#treeChanged ? undefined : child;
+    this.#treeChanged = true;
+  };
+
+  #syncTail(child: Node): boolean {
+    const entry = this.#entries.get(child);
+    const rootSpatial = this.#entries.get(this.#root)?.spatial;
+    const children = this.#root.children;
+    const lastIndex = children.length - 1;
+    if (!entry && child.parent === this.#root && children[lastIndex] === child) {
+      this.#visit(child, rootSpatial);
+    } else if (
+      entry?.spatial &&
+      !child.parent &&
+      child.children.length === 0 &&
+      entry.spatial.index === this.#transforms.length - 1
+    ) {
+      this.#transforms.pop();
+      entry.epoch = -1;
+      if (rootSpatial) {
+        rootSpatial.subtreeEnd = this.#transforms.length;
+      }
+      this.#cleanupRemoved([entry]);
+      return true;
+    } else {
+      return false;
+    }
+    if (rootSpatial) {
+      rootSpatial.subtreeEnd = this.#transforms.length;
+    }
+    return true;
+  }
 
   #markEntryDirtyForConsumers(spatial: HostSpatialEntry): void {
     for (const consumer of this.#consumers) {
@@ -195,10 +235,11 @@ export class SceneTree2DHost {
   #visit(node: Node, parent?: HostSpatialEntry): void {
     let entry = this.#entries.get(node);
     if (!entry) {
+      const invalidate = node === this.#root ? this.#invalidateRootChild : this.#invalidate;
       entry = {
         node,
-        disconnectAdded: node.childAdded.connect(this.#invalidate),
-        disconnectRemoved: node.childRemoved.connect(this.#invalidate),
+        disconnectAdded: node.childAdded.connect(invalidate),
+        disconnectRemoved: node.childRemoved.connect(invalidate),
         epoch: this.#epoch,
       };
       this.#entries.set(node, entry);
@@ -266,13 +307,13 @@ export class SceneTree2DHost {
     }
   }
 
-  #cleanupRemoved(): void {
+  #cleanupRemoved(entries: Iterable<HostNodeEntry> = this.#entries.values()): void {
     const errors: Array<unknown> = [];
-    for (const [node, entry] of this.#entries) {
+    for (const entry of entries) {
       if (entry.epoch === this.#epoch) {
         continue;
       }
-      this.#entries.delete(node);
+      this.#entries.delete(entry.node);
       entry.disconnectAdded();
       entry.disconnectRemoved();
       if (entry.spatial) {
@@ -304,7 +345,7 @@ export class SceneTree2DHost {
     }
     this.#entries.clear();
     this.#transforms.length = 0;
-    this.#treeChanged = true;
+    this.#invalidate();
     this.#dirtySubtrees.clear();
   }
 }
@@ -315,6 +356,7 @@ export class SceneTree2D<T> {
   readonly #bindings = new Map<HostSpatialEntry, T>();
   readonly #slot: HostConsumerSlot;
   #host?: SceneTree2DHost;
+  #bindFailure?: { error: unknown };
   #root?: Node;
 
   constructor(view: TreeView<T>) {
@@ -323,9 +365,17 @@ export class SceneTree2D<T> {
       dirtyAll: false,
       dirtyEntries: new Set(),
       bindNode: (spatial) => {
-        const bound = this.#view.bind(spatial.node);
-        if (bound !== undefined) {
-          this.#bindings.set(spatial, bound);
+        if (this.#bindFailure) {
+          return;
+        }
+        try {
+          const bound = this.#view.bind(spatial.node);
+          if (bound !== undefined) {
+            this.#bindings.set(spatial, bound);
+          }
+        } catch (error) {
+          // Other consumers still need the host to finish visiting the tree.
+          this.#bindFailure = { error };
         }
       },
       releaseNode: (spatial) => {
@@ -336,6 +386,7 @@ export class SceneTree2D<T> {
         }
       },
       releaseAll: () => {
+        this.#bindFailure = undefined;
         const errors: Array<unknown> = [];
         for (const value of this.#bindings.values()) {
           try {
@@ -380,6 +431,11 @@ export class SceneTree2D<T> {
       host.attach(this.#slot);
     }
     host.syncLayout();
+    if (this.#bindFailure) {
+      const { error } = this.#bindFailure;
+      this.clear();
+      throw error;
+    }
 
     const dirtyAll = this.#slot.dirtyAll;
     const dirtyEntries = this.#slot.dirtyEntries;

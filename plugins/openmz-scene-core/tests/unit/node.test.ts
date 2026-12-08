@@ -17,6 +17,72 @@ function tracedNode(id: string, events: Array<string>): TestNode {
 }
 
 describe('scene node tree', () => {
+  it('picks up updates installed on an active leaf during a sibling tick', () => {
+    const root = new Node('root');
+    const a = root.addChild(new Node('a'));
+    const b = root.addChild(new Node('b'));
+    root.activateTree();
+    root.updateTree(1);
+    const update = vi.fn();
+    a.onUpdate = () => {
+      b.onUpdate = update;
+    };
+    root.updateTree(1);
+    expect(update).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it('keeps an already visited static leaf from ticking again after a move', () => {
+    const root = new Node('root');
+    const leaf = root.addChild(new Node('leaf'));
+    const mover = root.addChild(new Node('mover'));
+    const destination = root.addChild(new Node('destination'));
+    const update = vi.fn();
+    mover.onUpdate = () => {
+      if (leaf.parent === root) {
+        root.removeChild(leaf);
+        destination.addChild(leaf);
+        leaf.onUpdate = update;
+      }
+    };
+    root.activateTree();
+    root.updateTree(1);
+    expect(update).not.toHaveBeenCalled();
+    root.updateTree(1);
+    expect(update).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it('keeps tail edits local and finishes shared layout when a view binder fails', () => {
+    const root = new Node2D('root');
+    const head = root.addChild(new Node2D('head'));
+    const updates = vi.fn<(id: string) => void>();
+    const good = new SceneTree2D({ bind: (node) => node.id, release: () => {}, update: updates });
+    const bad = new SceneTree2D({
+      bind: (node) => {
+        if (node.id === 'bad') {
+          throw new Error('bad view');
+        }
+        return node.id;
+      },
+      release: () => {},
+      update: () => {},
+    });
+    good.sync(root);
+    bad.sync(root);
+    const reads = vi.spyOn(head, 'children', 'get');
+    const tail = root.addChild(new Node2D('tail'));
+    good.sync(root);
+    root.removeChild(tail);
+    good.sync(root);
+    expect(reads).not.toHaveBeenCalled();
+    updates.mockClear();
+    root.addChild(new Node2D('bad'));
+    root.addChild(new Node2D('later'));
+    expect(() => bad.sync(root)).toThrow('bad view');
+    good.sync(root);
+    expect(updates.mock.calls.map(([id]) => id)).toEqual(['bad', 'later']);
+    good.clear();
+  });
+
   it('activates a preassembled subtree explicitly and readies each node only once', () => {
     const events: Array<string> = [];
     const root = tracedNode('root', events);

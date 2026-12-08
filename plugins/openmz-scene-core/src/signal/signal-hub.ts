@@ -78,8 +78,9 @@ export class NodeSignalHub {
     this.#userSignals.set(name, meta);
 
     const signal = createSignal<Args>(meta);
+    const isActive = () => this.#userSignals.get(name) === meta;
     const clear = (): void => {
-      if (!this.#userSignals.has(name)) {
+      if (!isActive()) {
         return;
       }
       this.#host.onUserSignalCleared(name);
@@ -92,11 +93,11 @@ export class NodeSignalHub {
       hasConnections: signal.hasConnections,
       meta: signal.meta,
       emit: signal.emit,
-      clear,
+      clear: signal.clear,
     });
 
     const assertActive = (): void => {
-      if (!this.#userSignals.has(name)) {
+      if (!isActive()) {
         throw new TypeError(`${this.#host.type} "${this.#host.id}": unknown signal "${name}".`);
       }
     };
@@ -106,13 +107,12 @@ export class NodeSignalHub {
         assertActive();
         return signal.connect(listener, options);
       },
-      disconnect: (listener: SignalListener<Args>) =>
-        this.#userSignals.has(name) ? signal.disconnect(listener) : false,
+      disconnect: (listener: SignalListener<Args>) => isActive() && signal.disconnect(listener),
       waitFor: () => {
         assertActive();
         return signal.waitFor();
       },
-      hasConnections: () => (this.#userSignals.has(name) ? signal.hasConnections() : false),
+      hasConnections: () => isActive() && signal.hasConnections(),
       emit: (...args: Args) => {
         assertActive();
         signal.emit(...args);
@@ -127,9 +127,9 @@ export class NodeSignalHub {
       return false;
     }
     this.#userSignals.delete(name);
-    this.#host.onUserSignalCleared(name);
     this.#channels.get(name)?.clear();
     this.#channels.delete(name);
+    this.#host.onUserSignalCleared(name);
     return true;
   }
 

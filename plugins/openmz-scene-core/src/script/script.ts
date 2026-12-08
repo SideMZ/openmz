@@ -125,7 +125,7 @@ export class NodeScriptAttachment {
   readonly #propSchemas: NodeExports;
   readonly #propValues = new Map<string, JsonValue>();
   readonly #propsProxy: JsonObject;
-  readonly #cleanups: Array<() => void> = [];
+  readonly #cleanups = new Set<() => void>();
   readonly #state: NodeScriptState;
   readonly #ctx: NodeScriptContext<Node, JsonObject, NodeScriptState>;
   #disposed = false;
@@ -192,15 +192,12 @@ export class NodeScriptAttachment {
         throw new TypeError(`script("${this.source}"): signal source "${String(sourceNodeOrPath)}" not found.`);
       }
       const unbind = this.#bridge.connectDynamic(targetNode, signal, listener, options);
-      const trackedUnbind = () => {
-        const index = this.#cleanups.indexOf(trackedUnbind);
-        if (index >= 0) {
-          this.#cleanups.splice(index, 1);
+      this.#cleanups.add(unbind);
+      return () => {
+        if (this.#cleanups.delete(unbind)) {
+          unbind();
         }
-        unbind();
       };
-      this.#cleanups.push(trackedUnbind);
-      return trackedUnbind;
     };
 
     const getNode = (path: string) => this.#bridge.node.getNode(path);
@@ -215,7 +212,12 @@ export class NodeScriptAttachment {
       connect,
     });
 
-    this.#state = this.def.setup ? this.def.setup(setupCtx) : undefined;
+    try {
+      this.#state = this.def.setup?.(setupCtx);
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
     this.#ctx = Object.freeze({
       node: this.#bridge.node,
       props: this.#propsProxy,
@@ -303,8 +305,9 @@ export class NodeScriptAttachment {
       return;
     }
     this.#disposed = true;
-    while (this.#cleanups.length > 0) {
-      this.#cleanups.pop()?.();
+    for (const unbind of [...this.#cleanups].reverse()) {
+      unbind();
     }
+    this.#cleanups.clear();
   }
 }

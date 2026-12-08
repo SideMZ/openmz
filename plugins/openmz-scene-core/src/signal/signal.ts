@@ -92,6 +92,8 @@ function enqueueDeferred(run: () => void): void {
 export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(meta?: Meta): Signal<Args, Meta> {
   const entries = new Map<SignalListener<Args>, ListenerEntry<Args>>();
 
+  let clearGeneration = 0;
+
   function disconnect(listener: SignalListener<Args>): boolean {
     const entry = entries.get(listener);
     if (!entry) {
@@ -141,42 +143,36 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
       return;
     }
     if (size === 1) {
-      const [first] = entries.values();
-      if (first.oneShot) {
-        entries.delete(first.listener);
-      }
-      if (first.deferred) {
-        enqueueDeferred(() => {
-          if (!first.cancelled) {
-            first.listener(...args);
-          }
-        });
-      } else {
-        first.listener(...args);
-      }
+      const [entry] = entries.values();
+      deliver(entry, args);
       return;
     }
     const snapshot = [...entries.values()];
     for (const entry of snapshot) {
-      if (entry.cancelled) {
-        continue;
-      }
-      if (entry.oneShot) {
-        entries.delete(entry.listener);
-      }
-      if (entry.deferred) {
-        enqueueDeferred(() => {
-          if (!entry.cancelled) {
-            entry.listener(...args);
-          }
-        });
-      } else {
-        entry.listener(...args);
+      if (entries.get(entry.listener) === entry) {
+        deliver(entry, args);
       }
     }
   }
 
+  function deliver(entry: ListenerEntry<Args>, args: Args): void {
+    if (entry.oneShot) {
+      entries.delete(entry.listener);
+    }
+    if (entry.deferred) {
+      const generation = clearGeneration;
+      enqueueDeferred(() => {
+        if (!entry.cancelled && generation === clearGeneration) {
+          entry.listener(...args);
+        }
+      });
+    } else {
+      entry.listener(...args);
+    }
+  }
+
   function clear(): void {
+    clearGeneration++;
     for (const entry of entries.values()) {
       entry.cancelled = true;
     }
