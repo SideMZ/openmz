@@ -35,6 +35,6 @@ export interface OpenMzPluginOptions {
 }
 
 /** Compiles one RPG Maker MZ plugin, including macros, annotations and formatted output. */
-export function openmzPlugin({ transformPrototype = true }: OpenMzPluginOptions = {}): Array<Plugin> {
+export function openmz({ transformPrototype = true }: OpenMzPluginOptions = {}): Array<Plugin> {
   return [createPluginMacroPlugin(), ...(transformPrototype ? [prototypePlugin()] : []), formatPlugin()];
 }

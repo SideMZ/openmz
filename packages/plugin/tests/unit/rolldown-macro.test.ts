@@ -6,10 +6,10 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { rolldown } from 'rolldown';
-import { openmzPlugin } from '../../src/rolldown.ts';
+import { openmz } from '../../src/rolldown.ts';
 
 async function buildPlugin({ entry, outFile }: { entry: string; outFile: string }) {
-  const bundle = await rolldown({ input: entry, plugins: [openmzPlugin()] });
+  const bundle = await rolldown({ input: entry, plugins: [openmz()] });
   try {
     await bundle.write({ file: outFile });
   } finally {
@@ -30,7 +30,7 @@ async function createTempPluginDir(t: TestContext): Promise<string> {
   return dir;
 }
 
-describe('openmzPlugin macro compilation', () => {
+describe('openmz macro compilation', () => {
   it('compiles definePlugin, defineParameters, and defineCommand with imported variables and eliminates typebox', async (t) => {
     const dir = await createTempPluginDir(t);
     await writeFile(
@@ -428,7 +428,7 @@ class Counter {
 globalThis.Counter = Counter;
 `,
     );
-    const plugins = openmzPlugin();
+    const plugins = openmz();
     for (const name of ['First', 'Second']) {
       const bundle = await rolldown({ input: entry, plugins });
       try {
@@ -455,7 +455,7 @@ globalThis.Counter = Counter;
       }
     }
 
-    const bundle = await rolldown({ input: entry, plugins: [openmzPlugin({ transformPrototype: false })] });
+    const bundle = await rolldown({ input: entry, plugins: [openmz({ transformPrototype: false })] });
     try {
       const result = await bundle.generate({ file: join(dir, 'Native.js') });
       expect(result.output[0].code).toMatch(/\bclass\s/);

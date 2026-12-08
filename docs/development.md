@@ -27,16 +27,16 @@
 
 ```ts
 // rolldown.config.ts
-import { openmzPlugin } from '@openmz/plugin/rolldown';
+import { openmz } from '@openmz/plugin/rolldown';
 
 export default {
   input: 'src/index.ts',
-  plugins: [openmzPlugin()],
+  plugins: [openmz()],
   output: { file: 'dist/MyPlugin.js' },
 };
 ```
 
-`openmzPlugin()` 负责宏编译、插件头、原型转换与格式化。`output.file` 指定游戏插件文件名；默认使用 `format: 'iife'`、`strict: false`、`codeSplitting: false`。使用 `openmzPlugin({ transformPrototype: false })` 可以保留 class。同一入口还导出 `prototypePlugin()` 和 `formatPlugin()`，供自定义构建链路组合；`prototypePlugin({ includeAssets: /^js\/rmmz_.*\.js$/ })` 还会转换匹配的全局脚本资源。这个入口仅用于 Node.js，运行时入口不导入它。
+`openmz()` 负责宏编译、插件头、原型转换与格式化。`output.file` 指定游戏插件文件名；默认使用 `format: 'iife'`、`strict: false`、`codeSplitting: false`。使用 `openmz({ transformPrototype: false })` 可以保留 class。同一入口还导出 `prototypePlugin()` 和 `formatPlugin()`，供自定义构建链路组合；`prototypePlugin({ includeAssets: /^js\/rmmz_.*\.js$/ })` 还会转换匹配的全局脚本资源。这个入口仅用于 Node.js，运行时入口不导入它。
 
 仓库内的 `openmz-updater` 和 `openmz-pixi-3d` 均使用 `rolldown.config.ts`，通过 `pnpm build` 执行 `rolldown -c`；测试复用同一配置。Node 脚本可直接使用 `rolldown` 包的 API 和这份配置。引擎的构建、打包和清单服务仍为 `packages/core/scripts/` 内部脚本。
 

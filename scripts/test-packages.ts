@@ -58,10 +58,10 @@ try {
 
   await writeFile(
     join(cwd, 'rolldown.config.ts'),
-    `import { openmzPlugin } from '@openmz/plugin/rolldown';
+    `import { openmz } from '@openmz/plugin/rolldown';
 export default {
   input: 'plugin.ts',
-  plugins: [openmzPlugin()],
+  plugins: [openmz()],
   output: { file: 'cli/Sample.js' },
 };\n`,
   );
@@ -74,9 +74,9 @@ defineCommand({ name: 'pause', args: { frames: MZAnnotationType.Number() }, hand
   await writeFile(
     join(cwd, 'types.ts'),
     `import type { StorageManager as EngineStorage, Window as EngineWindow } from '@openmz/core';
-import { openmzPlugin, prototypePlugin, formatPlugin } from '@openmz/plugin/rolldown';
+import { openmz, prototypePlugin, formatPlugin } from '@openmz/plugin/rolldown';
 import type { Plugin } from 'rolldown';
-const plugins: Plugin[] = [...openmzPlugin(), prototypePlugin(), formatPlugin()];
+const plugins: Plugin[] = [...openmz(), prototypePlugin(), formatPlugin()];
 declare const StorageManager: typeof EngineStorage;
 StorageManager.exists('slot');
 declare const Window: typeof EngineWindow;

@@ -27,16 +27,16 @@ Import macros from `@openmz/plugin/macro` and runtime helpers from `@openmz/plug
 
 ```ts
 // rolldown.config.ts
-import { openmzPlugin } from '@openmz/plugin/rolldown';
+import { openmz } from '@openmz/plugin/rolldown';
 
 export default {
   input: 'src/index.ts',
-  plugins: [openmzPlugin()],
+  plugins: [openmz()],
   output: { file: 'dist/MyPlugin.js' },
 };
 ```
 
-`openmzPlugin()` compiles macros, generates plugin annotations, converts classes to prototypes and formats output. Set `output.file` to the game plugin filename; defaults are `format: 'iife'`, `strict: false` and `codeSplitting: false`. Use `openmzPlugin({ transformPrototype: false })` to retain classes. The same entry exports `prototypePlugin()` and `formatPlugin()` for custom build pipelines; `prototypePlugin({ includeAssets: /^js\/rmmz_.*\.js$/ })` also transforms matching emitted global scripts. The Node-only entry stays separate from runtime imports.
+`openmz()` compiles macros, generates plugin annotations, converts classes to prototypes and formats output. Set `output.file` to the game plugin filename; defaults are `format: 'iife'`, `strict: false` and `codeSplitting: false`. Use `openmz({ transformPrototype: false })` to retain classes. The same entry exports `prototypePlugin()` and `formatPlugin()` for custom build pipelines; `prototypePlugin({ includeAssets: /^js\/rmmz_.*\.js$/ })` also transforms matching emitted global scripts. The Node-only entry stays separate from runtime imports.
 
 The official `openmz-updater` and `openmz-pixi-3d` plugins use `rolldown.config.ts`; `pnpm build` runs `rolldown -c`, and tests reuse the same configuration. Node scripts can use the `rolldown` package API with this configuration. Engine builds, archives and manifest serving remain internal scripts in `packages/core/scripts/`.
 
