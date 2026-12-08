@@ -53,6 +53,9 @@ export function installMapDebug(key: string): void {
   let enabled = false;
   let pendingAutoPlaceMapId: number | undefined;
   let activeDebug: MapDebugState | undefined;
+  let transferModalBlockingUpdate = false;
+  const isTransferModalBlocking = (): boolean =>
+    transferModalBlockingUpdate || Boolean(activeDebug?.transferList.visible);
   const layers: DebugOverlayLayers = {
     passage: true,
     regions: false,
@@ -68,11 +71,11 @@ export function installMapDebug(key: string): void {
     }
   };
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the scene receiver and earlier plugins.
-  const { start, stop, update, isMapTouchOk, onMapLoaded } = Scene_Map.prototype;
+  const { start, stop, update, isMapTouchOk, isMenuEnabled, onMapLoaded } = Scene_Map.prototype;
   // oxlint-disable-next-line typescript/unbound-method -- Preserve the player receiver and earlier plugins.
   const { canMove } = Game_Player.prototype;
   Game_Player.prototype.canMove = function () {
-    if (activeDebug?.transferList.visible) {
+    if (isTransferModalBlocking()) {
       return false;
     }
     return canMove.call(this);
@@ -93,13 +96,25 @@ export function installMapDebug(key: string): void {
     document.removeEventListener('keydown', toggle);
     destroyMapDebug(this);
     activeDebug = undefined;
+    transferModalBlockingUpdate = false;
     stop.call(this);
   };
   Scene_Map.prototype.isMapTouchOk = function () {
     return !enabled && isMapTouchOk.call(this);
   };
+  Scene_Map.prototype.isMenuEnabled = function () {
+    if (isTransferModalBlocking()) {
+      return false;
+    }
+    return isMenuEnabled ? isMenuEnabled.call(this) : true;
+  };
   Scene_Map.prototype.update = function () {
-    update.call(this);
+    transferModalBlockingUpdate = Boolean(activeDebug?.transferList.visible);
+    try {
+      update.call(this);
+    } finally {
+      transferModalBlockingUpdate = false;
+    }
     if (enabled && this.isActive()) {
       const debug = (this._mapDebug ??= createMapDebug(this, layers, (mapId, x, y) => {
         if (x !== undefined && y !== undefined) {

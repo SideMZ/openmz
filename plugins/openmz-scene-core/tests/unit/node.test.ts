@@ -250,4 +250,53 @@ describe('scene node tree', () => {
 
     tree.clear();
   });
+
+  it('recomputes dirty nodes whose preorder index shifts or whose dirty tail sibling is removed in the same frame', () => {
+    const root = new Node2D('root');
+    const leading = root.addChild(new Node2D('leading'));
+    const target = root.addChild(new Node2D('target'));
+    const child = target.addChild(new Node2D('child'));
+    child.x = 5;
+    const tail = root.addChild(new Node2D('tail'));
+
+    const latest = new Map<string, number>();
+    const tree = new SceneTree2D({
+      bind: (node) => node.id,
+      release: (id) => {
+        latest.delete(id);
+      },
+      update: (id, transform) => {
+        latest.set(id, transform.worldX);
+      },
+    });
+
+    tree.sync(root);
+    expect(latest.get('target')).toBe(0);
+    expect(latest.get('child')).toBe(5);
+
+    // Dirty target, then remove leading sibling so target shifts left before its old dirty range.
+    target.x = 40;
+    root.removeChild(leading);
+    tree.sync(root);
+    expect(latest.get('target')).toBe(40);
+    expect(latest.get('child')).toBe(45);
+
+    // Dirty target, then insert a new sibling before it so target shifts right beyond its old dirty range.
+    const inserted = new Node2D('inserted');
+    target.x = 70;
+    root.removeChild(target);
+    root.addChild(inserted);
+    root.addChild(target);
+    tree.sync(root);
+    expect(latest.get('target')).toBe(70);
+    expect(latest.get('child')).toBe(75);
+
+    // Dirty the trailing sibling, then remove it in the same frame; sync must not read out of bounds.
+    tail.x = 123;
+    root.removeChild(tail);
+    expect(() => tree.sync(root)).not.toThrow();
+    expect(latest.has('tail')).toBe(false);
+
+    tree.clear();
+  });
 });

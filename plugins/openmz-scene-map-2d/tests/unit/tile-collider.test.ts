@@ -21,6 +21,7 @@ import { collectTileObstacles } from '../../src/tile/passability.ts';
 import { TileCollisionRegistry } from '../../src/tile/registry.ts';
 import type { TilePassabilityMap } from '../../src/tile/registry.ts';
 import { parseTileSelectors } from '../../src/tile/selector.ts';
+import { TileYSortRegistry } from '../../src/tile/ysort.ts';
 import { MapCollisionWorld } from '../../src/world/world.ts';
 
 function createSceneCore(): Game_SceneCore {
@@ -509,5 +510,79 @@ describe('TileCollisionRegistry & multi-layer tile collisions', () => {
     );
     expect(waterCell).toHaveLength(1);
     expect(waterCell[0].source).toBe('custom');
+  });
+
+  it('preserves vanilla passability and earlier custom shapes for ySort-only TileCollider2D declarations', async () => {
+    const scene = createSceneCore();
+    const tileYSort = new TileYSortRegistry();
+    scene.registerScene('res://data/tilesets/Outside_B_ysort.json', {
+      type: 'Node',
+      id: 'Outside_B',
+      props: {},
+      children: [
+        {
+          type: 'TileCollider2D',
+          id: 'pillar-base-shape',
+          props: { tiles: '1,0', mode: 'replace' },
+          children: [
+            {
+              type: 'SolidBody2D',
+              id: 'body',
+              props: { layer: 1, mask: 1 },
+              children: [
+                {
+                  type: 'RectShape2D',
+                  id: 'rect',
+                  props: { x: 24, y: 48, width: 24, height: 16, anchorX: 0.5, anchorY: 1 },
+                  children: [],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'TileCollider2D',
+          id: 'pillar-ysort-only',
+          props: { tiles: '1,0; 2,0', ySort: true, sortOffsetY: 6, sortRowOffset: 0 },
+          children: [],
+        },
+      ],
+    });
+
+    const registry = new TileCollisionRegistry(
+      [{ image: 'Outside_B', resource: 'res://data/tilesets/Outside_B_ysort.json' }],
+      () => scene,
+      () => tileYSort,
+    );
+
+    // Tile 1 has custom shape + subsequent ySort-only rule; tile 2 has only ySort-only rule over vanilla impassable tile.
+    const map = createLayeredTileMap({
+      width: 4,
+      height: 2,
+      tilesetNames: ['', '', '', '', '', 'Outside_B', '', '', ''],
+      tileLayers: {
+        '0,0': [1, 0],
+        '1,0': [2, 0],
+      },
+      flags: { 0: 0, 1: 0x0f, 2: 0x0f },
+    });
+
+    await registry.prepareForTileMap(map);
+    const rules = registry.getCompiledRules(map);
+    const ySortRules = tileYSort.getCompiledRules(['', '', '', '', '', 'Outside_B', '', '', '']);
+    expect(ySortRules).toBeDefined();
+    expect(tileYSort.lookup(ySortRules!, 1)).toEqual({ sortOffsetY: 6, sortRowOffset: 0 });
+    expect(tileYSort.lookup(ySortRules!, 2)).toEqual({ sortOffsetY: 6, sortRowOffset: 0 });
+
+    // Tile 1 keeps its earlier custom shape instead of being cleared by the ySort-only entry.
+    const tile1Obs = collectTileObstacles(map, { minX: 0, minY: 0, maxX: 48, maxY: 48 }, undefined, undefined, rules);
+    expect(tile1Obs).toHaveLength(1);
+    expect(tile1Obs[0].source).toBe('custom');
+    expect(tile1Obs[0].shape).toEqual({ kind: 'rect', minX: 12, minY: 32, maxX: 36, maxY: 48 });
+
+    // Tile 2 preserves its vanilla impassable block instead of becoming walkable.
+    const tile2Obs = collectTileObstacles(map, { minX: 48, minY: 0, maxX: 96, maxY: 48 }, undefined, undefined, rules);
+    expect(tile2Obs).toHaveLength(1);
+    expect(tile2Obs[0].source).toBe('passability');
   });
 });

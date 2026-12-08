@@ -344,11 +344,20 @@ export class TileCollisionRegistry {
                 mode: mapping.mode ?? template.prefabEntry.mode,
                 shapes: template.prefabEntry.shapes,
                 autotileEdge: template.prefabEntry.autotileEdge,
+                ySort: template.prefabEntry.ySort,
+                sortOffsetY: template.prefabEntry.sortOffsetY,
+                sortRowOffset: template.prefabEntry.sortRowOffset,
               },
             ]
           : template.sheetEntries;
 
         for (const entry of entries) {
+          // A ySort-only TileCollider2D (no SolidBody2D shapes and no autotileEdge)
+          // only declares Tilemap ySort metadata and must not clear vanilla passability
+          // or overwrite earlier collision rules on the same tiles.
+          if (entry.ySort && entry.shapes.length === 0 && !entry.autotileEdge) {
+            continue;
+          }
           const selectors = parseTileSelectors(entry.tiles);
           const mode = isPrefab ? (mapping.mode ?? entry.mode) : entry.mode;
           for (const selector of selectors) {

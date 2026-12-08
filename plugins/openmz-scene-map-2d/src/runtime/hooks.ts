@@ -38,6 +38,14 @@ export function installSceneMap2D(options: SceneMap2DInstallOptions = {}): void 
   let mapScenes: Game_MapScenes | undefined;
   let collisionWorld: MapCollisionWorld | undefined;
   let preparedMapId: number | undefined;
+  let loadedDataMapId: number | undefined;
+
+  const resolveLoadedMapSceneUri = (mapId: number): string | undefined => {
+    if (loadedDataMapId !== mapId) {
+      return undefined;
+    }
+    return safeReadMapSceneUri();
+  };
 
   const sharedTileYSort = new TileYSortRegistry(tileYSortMappings);
   const sharedTileRegistry = new TileCollisionRegistry(
@@ -86,9 +94,10 @@ export function installSceneMap2D(options: SceneMap2DInstallOptions = {}): void 
     mapScenes?.reset();
     collisionWorld?.dispose();
     preparedMapId = undefined;
+    loadedDataMapId = undefined;
     createGameObjects.call(this);
 
-    const nextScenes = new Game_MapScenes($gameScene, sharedTileYSort, safeReadMapSceneUri);
+    const nextScenes = new Game_MapScenes($gameScene, sharedTileYSort, resolveLoadedMapSceneUri);
     const nextCollision = new MapCollisionWorld({
       cellSize: spatialCellSize,
       actionReach,
@@ -111,6 +120,7 @@ export function installSceneMap2D(options: SceneMap2DInstallOptions = {}): void 
   DataManager.extractSaveContents = function (contents) {
     extractSaveContents.call(this, contents);
     preparedMapId = undefined;
+    loadedDataMapId = undefined;
     if (mapScenes) {
       void mapScenes.restoreSaveData(contents.openmzSceneMap2d, $gameMap.mapId()).catch((error: unknown) => {
         SceneManager.catchException(error);
@@ -122,6 +132,7 @@ export function installSceneMap2D(options: SceneMap2DInstallOptions = {}): void 
   const { setup, changeTileset, refreshTileEvents, update: updateMap } = Game_Map.prototype;
   Game_Map.prototype.setup = function (mapId) {
     setup.call(this, mapId);
+    loadedDataMapId = mapId;
     enterMap(mapId);
     prepareTileCollisions(mapId, true);
   };
@@ -208,6 +219,7 @@ export function installSceneMap2D(options: SceneMap2DInstallOptions = {}): void 
   Scene_Map.prototype.onMapLoaded = function () {
     onMapLoaded.call(this);
     const mapId = $gameMap.mapId();
+    loadedDataMapId = mapId;
     // Cold-start save loads enter Scene_Map without calling Game_Map.setup().
     if (mapScenes && !mapScenes.root(mapId) && mapScenes.isReady(mapId) && mapScenes.status !== 'error') {
       enterMap(mapId);

@@ -1306,3 +1306,65 @@ it('routes synchronous save validation and onEnterTree errors through async reje
   await Promise.resolve();
   expect(catchException).not.toHaveBeenCalled();
 });
+
+it('does not read stale $dataMap when mid-game save script restore finishes before Scene_Map.onMapLoaded', async () => {
+  const { MapScene, dataManager, getGameMap, catchException } = setup({
+    1: { scene: 'res://data/scenes/Map001.json' },
+    2: { scene: 'res://data/scenes/Map002.json' },
+  });
+
+  const loadJson = vi.spyOn(ResourceManager, 'loadJson').mockImplementation((uri: string) => {
+    if (uri === 'res://data/scenes/Map001.json') {
+      return Promise.resolve({ type: 'Oak', id: 'map1_oak', props: {}, children: [] });
+    }
+    if (uri === 'res://data/scenes/Map002.json') {
+      return Promise.resolve({ type: 'Oak', id: 'map2_oak', props: {}, children: [] });
+    }
+    return Promise.reject(new Error(`Unexpected scene load: ${uri}`));
+  });
+
+  // Start on Map 1 so globalThis.$dataMap holds Map 1's <scene:...> tag.
+  getGameMap().setup(1);
+  await vi.waitFor(() => expect($gameMapScenes.root(1)?.id).toBe('map1_oak'));
+  loadJson.mockClear();
+
+  let resolveScript!: (value: AnyNodeScriptDef) => void;
+  vi.spyOn(ResourceManager, 'loadScript').mockImplementationOnce(
+    () =>
+      new Promise<AnyNodeScriptDef>((resolve) => {
+        resolveScript = resolve;
+      }),
+  );
+
+  // Load a save whose current map is Map 2 (unsaved), while Map 3 has an uncached script.
+  // Before Scene_Map.onMapLoaded runs, globalThis.$dataMap STILL points to Map 1!
+  dataManager.createGameObjects();
+  dataManager.extractSaveContents({
+    mapId: 2,
+    openmzSceneMap2d: {
+      3: {
+        type: 'Oak',
+        id: 'saved_map3',
+        props: {},
+        script: { source: 'res://data/scripts/map3.js' },
+        children: [],
+      },
+    },
+  });
+
+  // Script finishes BEFORE Map 2's $dataMap has loaded: must NOT load Map 1's scene as Map 2.
+  resolveScript({});
+  await vi.waitFor(() => expect($gameMapScenes.root(3)?.id).toBe('saved_map3'));
+  await Promise.resolve();
+  expect(loadJson).not.toHaveBeenCalled();
+  expect($gameMapScenes.root(2)).toBeUndefined();
+
+  // Now Scene_Map loads Map 2's $dataMap and calls onMapLoaded(): Map 2's scene loads accurately.
+  const mapScene = new MapScene();
+  mapScene.onMapLoaded();
+  await vi.waitFor(() => expect(mapScene.isReady()).toBe(true));
+  expect(loadJson).toHaveBeenCalledExactlyOnceWith('res://data/scenes/Map002.json');
+  expect($gameMapScenes.root(2)?.id).toBe('map2_oak');
+  expect(catchException).not.toHaveBeenCalled();
+  mapScene.destroy();
+});

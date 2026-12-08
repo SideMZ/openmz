@@ -118,6 +118,8 @@ export class SceneTree2DHost {
       this.#treeChanged = false;
       this.#epoch++;
       this.#transforms.length = 0;
+      this.#firstDirty = Infinity;
+      this.#dirtyEnd = 0;
       this.#visit(this.#root, undefined);
       this.#cleanupRemoved();
     }
@@ -270,7 +272,7 @@ export class SceneTree2DHost {
     }
     spatial.subtreeEnd = this.#transforms.length;
 
-    if (!hadSpatial || isNewEntry || parentChanged) {
+    if (!hadSpatial || isNewEntry || parentChanged || spatial.dirty) {
       spatial.dirty = true;
       this.#markRangeDirty(spatial.index, spatial.subtreeEnd);
     } else if (prevIndex !== nextIndex) {

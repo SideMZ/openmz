@@ -218,12 +218,20 @@ export class ResourceManager {
 
   static async loadOptionalSceneData(uri: string, options?: LoadResourceOptions): Promise<SceneNodeData | undefined> {
     resolveResourceUri(uri, '');
-    const raw = await this.loadOptionalJson(uri);
-    if (raw === undefined) {
-      return undefined;
+    const generation = this.#cacheGeneration;
+    const cached = options?.reload ? undefined : this.#loadedScenes.get(uri);
+    let data = cached;
+    if (!data) {
+      const raw = await this.loadOptionalJson(uri);
+      if (raw === undefined) {
+        return undefined;
+      }
+      data = readSceneData(raw);
     }
-    const data = readSceneData(raw);
     await this.preloadSceneRefs(data, uri, options);
+    if (!cached && generation === this.#cacheGeneration) {
+      this.#loadedScenes.set(uri, data);
+    }
     return data;
   }
 

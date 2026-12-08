@@ -342,4 +342,31 @@ describe('reusable scenes / prefabs', () => {
     assert.instanceOf(trunk, PropSprite);
     expect(trunk.opacity).toBe(200);
   });
+
+  it('caches optional loaded scenes so PackedScene.instantiate succeeds and returns undefined when missing', async () => {
+    const scene = createSceneCore();
+    const loadOptionalSpy = vi.spyOn(ResourceManager, 'loadOptionalJson').mockImplementation((uri: string) => {
+      if (uri === 'res://data/prefabs/oak.json') {
+        return Promise.resolve(structuredClone(oakPrefab));
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const missing = await scene.loadOptionalScene('res://data/prefabs/missing.json');
+    expect(missing).toBeUndefined();
+
+    const packed = await scene.loadOptionalScene('res://data/prefabs/oak.json');
+    assert.isDefined(packed);
+    expect(packed).toBeInstanceOf(PackedScene);
+
+    const oak = packed.instantiate('oak_optional', { props: { x: 64, y: 32 } });
+    assert.instanceOf(oak, Node2D);
+    expect([oak.x, oak.y]).toEqual([64, 32]);
+    expect(scene.getInstanceScene(oak)).toBe('res://data/prefabs/oak.json');
+
+    // Subsequent call without reload hits the scene cache.
+    const cached = await scene.loadOptionalScene('res://data/prefabs/oak.json');
+    assert.isDefined(cached);
+    expect(loadOptionalSpy).toHaveBeenCalledTimes(2);
+  });
 });
