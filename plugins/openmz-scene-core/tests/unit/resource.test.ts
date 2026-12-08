@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { ResourceManager } from '../../src/resource/manager.ts';
 import { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from '../../src/resource/uri.ts';
+import { setupImageEngine, TestSpritesheet } from './resource-fixture.ts';
 
 function stubRequests(responses: Record<string, string | ArrayBuffer | number>, protocol = 'https:') {
   vi.stubGlobal('location', { protocol });
@@ -80,155 +81,217 @@ describe('res:// resource resolution and ResourceManager', () => {
     await expect(ResourceManager.loadJson('res://Map999.json')).rejects.toSatisfy(ResourceManager.isNotFoundError);
   });
 
-  it('delegates unencrypted textures and atlases directly to PIXI.Assets', async () => {
-    const oakTexture = { id: 'oak-tex' };
-    const atlasSheet = { textures: { walk: { id: 'walk-tex' } } };
-    const assetsLoad = vi.fn((input: unknown) => {
-      if (input === 'assets/img/oak.png') {
-        return Promise.resolve(oakTexture);
-      }
-      if (input === 'assets/img/hero.json') {
-        return Promise.resolve(atlasSheet);
-      }
-      return Promise.resolve(null);
-    });
-    vi.stubGlobal('Utils', { hasEncryptedImages: () => false });
-    vi.stubGlobal('PIXI', { Assets: { load: assetsLoad } });
-
-    ResourceManager.resourceDir = 'assets';
-    await expect(ResourceManager.loadTexture('res://img/oak.png')).resolves.toBe(oakTexture);
-    await expect(ResourceManager.loadAtlas('res://img/hero.json')).resolves.toBe(atlasSheet);
-    await expect(ResourceManager.loadTexture('res://img/missing.png')).rejects.toThrow(/PixiJS texture/);
+  it('shares ImageManager bitmaps and deduplicates concurrent texture loads without PIXI.Assets', async () => {
+    const { bitmap, image } = setupImageEngine();
+    const shared = bitmap('img/trees/oak.png');
+    const first = ResourceManager.loadTexture('res://img/trees/oak.png');
+    const second = ResourceManager.loadTexture('res://img/trees/oak.png');
+    expect(first).toBe(second);
+    image(shared).succeed();
+    const texture = await first;
+    expect(texture.source).toBe(shared.textureSource);
+    expect(ResourceManager.getTexture('res://img/trees/oak.png')).toBe(texture);
+    await expect(ResourceManager.loadTexture('res://img/trees/oak.png')).resolves.toBe(texture);
   });
 
-  it('decrypts encrypted textures and spritesheet images with caching and blob cleanup', async () => {
-    const decryptedBytes = new Uint8Array([1, 2, 3, 4]).buffer;
-    const decryptArrayBuffer = vi.fn(() => decryptedBytes);
-    const parsedSheets: Array<{ options: unknown; parsed: boolean }> = [];
-    class FakeSpritesheet {
-      textures: Record<string, { id: string }> = {};
-      options: unknown;
-      constructor(options: unknown) {
-        this.options = options;
-      }
-      parse(): Promise<void> {
-        this.textures = { idle: { id: 'idle-frame' } };
-        parsedSheets.push({ options: this.options, parsed: true });
-        return Promise.resolve();
-      }
-    }
-    const createdTexture = { id: 'decrypted-tex' };
-    const assetsLoad = vi.fn(() => Promise.resolve(createdTexture));
-    const createObjectURL = vi.fn(() => 'blob:decrypted-1');
-    const revokeObjectURL = vi.fn();
-    vi.spyOn(URL, 'createObjectURL').mockImplementation(createObjectURL);
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(revokeObjectURL);
-
+  it('builds atlases sharing the image source with MZ and standalone textures', async () => {
+    const { bitmap, image } = setupImageEngine();
     stubRequests({
-      'img/trees/oak.png_': new Uint8Array([9, 9, 9]).buffer,
       'img/atlas/chars.json': JSON.stringify({
         frames: { idle: { frame: { x: 0, y: 0, w: 16, h: 16 } } },
-        meta: { image: '../trees/oak.png' },
+        meta: { image: '../trees/oak.png', scale: '2' },
       }),
     });
-    vi.stubGlobal('Utils', {
-      hasEncryptedImages: () => true,
-      decryptArrayBuffer,
-    });
-    vi.stubGlobal('PIXI', { Assets: { load: assetsLoad }, Spritesheet: FakeSpritesheet });
-
-    const [first, second] = await Promise.all([
-      ResourceManager.loadTexture('res://img/trees/oak.png'),
-      ResourceManager.loadTexture('res://img/trees/oak.png'),
-    ]);
-    expect(first).toBe(createdTexture);
-    expect(second).toBe(createdTexture);
-    expect(decryptArrayBuffer).toHaveBeenCalledOnce();
-    expect(assetsLoad).toHaveBeenCalledExactlyOnceWith({ src: 'blob:decrypted-1', parser: 'texture' });
-    expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:decrypted-1');
-
-    // Atlas referencing ../trees/oak.png reuses the cached decrypted texture.
-    const sheet = await ResourceManager.loadAtlas('res://img/atlas/chars.json');
-    expect(sheet.textures).toEqual({ idle: { id: 'idle-frame' } });
-    expect(decryptArrayBuffer).toHaveBeenCalledOnce();
-    expect(parsedSheets).toHaveLength(1);
-    expect(parsedSheets[0].options).toMatchObject({
-      texture: createdTexture,
-      resolutionFilename: 'img/trees/oak.png',
-    });
-
-    ResourceManager.clear();
-    await ResourceManager.loadTexture('res://img/trees/oak.png');
-    expect(decryptArrayBuffer).toHaveBeenCalledTimes(2);
+    const shared = bitmap('img/trees/oak.png');
+    image(shared).succeed();
+    const texture = await ResourceManager.loadTexture('res://img/trees/oak.png');
+    const first = ResourceManager.loadAtlas('res://img/atlas/chars.json');
+    const second = ResourceManager.loadAtlas('res://img/atlas/chars.json');
+    expect(first).toBe(second);
+    const sheet = await first;
+    expect(sheet.textures.idle.source).toBe(texture.source);
+    expect(sheet.textureSource).toBe(shared.textureSource);
+    expect(shared.textureSource.resolution).toBe(1);
+    expect(texture.width).toBe(32);
+    expect(sheet.textures.idle.width).toBe(16);
+    expect(ResourceManager.getAtlas('res://img/atlas/chars.json')).toBe(sheet);
   });
 
-  it('deduplicates concurrent unencrypted texture and atlas loads and ignores stale results after clear', async () => {
-    let resolveTex!: (value: { id: string }) => void;
-    let resolveAtlas!: (value: { textures: Record<string, { id: string }> }) => void;
-    const assetsLoad = vi.fn((input: unknown) => {
-      if (input === 'img/hero.png') {
-        return new Promise<{ id: string }>((resolve) => {
-          resolveTex = resolve;
-        });
-      }
-      if (input === 'img/hero.json') {
-        return new Promise<{ textures: Record<string, { id: string }> }>((resolve) => {
-          resolveAtlas = resolve;
-        });
-      }
-      return Promise.resolve(null);
+  it('lets MZ decrypt a shared bitmap only once', async () => {
+    const { bitmap, image, requests, decryptArrayBuffer } = setupImageEngine(true);
+    const revoke = vi.spyOn(URL, 'revokeObjectURL');
+    const shared = bitmap('img/trees/oak.png');
+    const task = ResourceManager.loadTexture('res://img/trees/oak.png');
+    expect(requests.map(({ url }) => url)).toEqual(['img/trees/oak.png_']);
+    requests[0].respond();
+    const blobUrl = image(shared).src;
+    image(shared).succeed();
+    const texture = await task;
+    expect(texture.source).toBe(shared.textureSource);
+    expect(decryptArrayBuffer).toHaveBeenCalledOnce();
+    expect(revoke).toHaveBeenCalledExactlyOnceWith(blobUrl);
+    ResourceManager.clear();
+    const reloaded = await ResourceManager.loadTexture('res://img/trees/oak.png');
+    expect(reloaded).not.toBe(texture);
+    expect(reloaded.source).toBe(shared.textureSource);
+    expect(requests).toHaveLength(1);
+    expect(decryptArrayBuffer).toHaveBeenCalledOnce();
+  });
+
+  it('invalidates derived caches on map transfer while retaining system images and scene data', async () => {
+    const { ImageManager, bitmap, image } = setupImageEngine();
+    stubRequests({
+      'img/hero.json': JSON.stringify({
+        frames: { idle: { frame: { x: 0, y: 0, w: 16, h: 16 } } },
+        meta: { image: 'hero.png' },
+      }),
     });
-    vi.stubGlobal('Utils', { hasEncryptedImages: () => false });
-    vi.stubGlobal('PIXI', { Assets: { load: assetsLoad } });
-
-    const texP1 = ResourceManager.loadTexture('res://img/hero.png');
-    const texP2 = ResourceManager.loadTexture('res://img/hero.png');
-    const atlasP1 = ResourceManager.loadAtlas('res://img/hero.json');
-    const atlasP2 = ResourceManager.loadAtlas('res://img/hero.json');
-    expect(assetsLoad).toHaveBeenCalledTimes(2);
-
-    const tex = { id: 'hero-tex' };
-    const atlas = { textures: { idle: { id: 'idle' } } };
-    resolveTex(tex);
-    resolveAtlas(atlas);
-    await expect(Promise.all([texP1, texP2])).resolves.toEqual([tex, tex]);
-    await expect(Promise.all([atlasP1, atlasP2])).resolves.toEqual([atlas, atlas]);
-
-    // Clearing while an in-flight load is pending should not repopulate the cache.
-    ResourceManager.clear();
-    const staleLoad = ResourceManager.loadTexture('res://img/hero.png');
-    ResourceManager.clear();
-    resolveTex({ id: 'stale-tex' });
-    await staleLoad;
+    const shared = bitmap('img/hero.png');
+    const system = bitmap('img/system/Window.png');
+    image(shared).succeed();
+    image(system).succeed();
+    const texture = await ResourceManager.loadTexture('res://img/hero.png');
+    const systemTexture = await ResourceManager.loadTexture('res://img/system/Window.png');
+    const sheet = await ResourceManager.loadAtlas('res://img/hero.json');
+    const frame = sheet.textures.idle;
+    ResourceManager.registerScene('res://scene.json', { type: 'Node', id: 'root', props: {}, children: [] });
+    ImageManager.clear();
+    expect(texture.destroyed).toBe(true);
+    expect(frame.destroyed).toBe(true);
     expect(ResourceManager.getTexture('res://img/hero.png')).toBeUndefined();
+    expect(ResourceManager.getAtlas('res://img/hero.json')).toBeUndefined();
+    expect(ResourceManager.getTexture('res://img/system/Window.png')).toBe(systemTexture);
+    expect(ResourceManager.getScene('res://scene.json')?.id).toBe('root');
+    const reload = ResourceManager.loadTexture('res://img/hero.png');
+    const next = bitmap('img/hero.png');
+    expect(next).not.toBe(shared);
+    image(next).succeed();
+    expect((await reload).source).toBe(next.textureSource);
   });
 
-  it('unloads tracked PIXI.Assets entries via ResourceManager.unload', async () => {
-    const oakTexture = { id: 'oak-tex' };
-    const pineTexture = { id: 'pine-tex' };
-    const assetsLoad = vi.fn((input: unknown) => {
-      if (input === 'img/oak.png') {
-        return Promise.resolve(oakTexture);
-      }
-      if (input === 'img/pine.png') {
-        return Promise.resolve(pineTexture);
-      }
-      return Promise.resolve(null);
+  it('unloads derived objects without destroying shared bitmaps or other atlas users', async () => {
+    const { bitmap, image } = setupImageEngine();
+    stubRequests({
+      'img/hero.json': JSON.stringify({
+        frames: { idle: { frame: { x: 0, y: 0, w: 16, h: 16 } } },
+        meta: { image: 'hero.png' },
+      }),
     });
-    const assetsUnload = vi.fn(() => Promise.resolve());
-    vi.stubGlobal('Utils', { hasEncryptedImages: () => false });
-    vi.stubGlobal('PIXI', { Assets: { load: assetsLoad, unload: assetsUnload } });
+    const shared = bitmap('img/hero.png');
+    image(shared).succeed();
+    const texture = await ResourceManager.loadTexture('res://img/hero.png');
+    const sheet = await ResourceManager.loadAtlas('res://img/hero.json');
+    const frame = sheet.textures.idle;
+    ResourceManager.unload('res://img/hero.png');
+    expect(texture.destroyed).toBe(true);
+    expect(shared.textureSource.destroyed).toBe(false);
+    expect(frame.destroyed).toBe(false);
+    expect(ResourceManager.getAtlas('res://img/hero.json')).toBe(sheet);
+    ResourceManager.unload('res://img/hero.json');
+    expect(frame.destroyed).toBe(true);
+    expect(shared.textureSource.destroyed).toBe(false);
+    const reload = await ResourceManager.loadTexture('res://img/hero.png');
+    expect(reload.source).toBe(shared.textureSource);
+    ResourceManager.clear();
+    expect(reload.destroyed).toBe(true);
+    expect(shared.textureSource.destroyed).toBe(false);
+  });
 
-    await ResourceManager.loadTexture('res://img/oak.png');
-    await ResourceManager.loadTexture('res://img/pine.png');
+  it.each(['unload', 'clear', 'transfer'] as const)(
+    'cancels a pending bitmap on %s without allowing stale results back into the cache',
+    async (action) => {
+      const { ImageManager, bitmap, image } = setupImageEngine();
+      const pending = ResourceManager.loadTexture('res://img/hero.png');
+      const oldBitmap = bitmap('img/hero.png');
+      const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      if (action === 'unload') {
+        ResourceManager.unload('res://img/hero.png');
+      } else if (action === 'clear') {
+        ResourceManager.clear();
+      } else {
+        ImageManager.clear();
+      }
+      await rejected;
+      expect(oldBitmap._loadListeners).toHaveLength(0);
+      image(oldBitmap).succeed();
+      expect(ResourceManager.getTexture('res://img/hero.png')).toBeUndefined();
+      const reload = ResourceManager.loadTexture('res://img/hero.png');
+      const current = bitmap('img/hero.png');
+      image(current).succeed();
+      expect((await reload).source).toBe(current.textureSource);
+    },
+  );
 
-    await ResourceManager.unload('res://img/oak.png');
-    expect(ResourceManager.getTexture('res://img/oak.png')).toBeUndefined();
-    expect(ResourceManager.getTexture('res://img/pine.png')).toBe(pineTexture);
-    expect(assetsUnload).toHaveBeenCalledExactlyOnceWith('img/oak.png');
+  it('cancels an atlas while its JSON is loading', async () => {
+    const { bitmap, image } = setupImageEngine();
+    let respond!: (value: Response) => void;
+    const response = new Promise<Response>((resolve) => {
+      respond = resolve;
+    });
+    vi.stubGlobal('fetch', () => response);
+    const task = ResourceManager.loadAtlas('res://img/hero.json');
+    const rejected = expect(task).rejects.toMatchObject({ name: 'AbortError' });
+    ResourceManager.unload('res://img/hero.json');
+    respond(new Response(JSON.stringify({ frames: {}, meta: { image: 'hero.png' } })));
+    await rejected;
+    expect(ResourceManager.getAtlas('res://img/hero.json')).toBeUndefined();
+    stubRequests({ 'img/hero.json': JSON.stringify({ frames: {}, meta: { image: 'hero.png' } }) });
+    const shared = bitmap('img/hero.png');
+    image(shared).succeed();
+    const sheet = await ResourceManager.loadAtlas('res://img/hero.json');
+    expect(sheet.textureSource).toBe(shared.textureSource);
+  });
 
-    await ResourceManager.unload();
-    expect(ResourceManager.getTexture('res://img/pine.png')).toBeUndefined();
-    expect(assetsUnload).toHaveBeenLastCalledWith(['img/pine.png']);
+  it('disposes parsed frames when their bitmap is destroyed during atlas parsing', async () => {
+    const { ImageManager, bitmap, image } = setupImageEngine();
+    stubRequests({
+      'img/hero.json': JSON.stringify({
+        frames: { idle: { frame: { x: 0, y: 0, w: 16, h: 16 } } },
+        meta: { image: 'hero.png' },
+      }),
+    });
+    image(bitmap('img/hero.png')).succeed();
+    let finishParse!: () => void;
+    const parsed = new Promise<void>((resolve) => {
+      finishParse = resolve;
+    });
+    const originalParse = TestSpritesheet.prototype.parse;
+    const parse = vi.spyOn(TestSpritesheet.prototype, 'parse').mockImplementation(async function (
+      this: TestSpritesheet,
+    ) {
+      const textures = await originalParse.call(this);
+      await parsed;
+      return textures;
+    });
+    const task = ResourceManager.loadAtlas('res://img/hero.json');
+    const rejected = expect(task).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(parse).toHaveBeenCalledOnce());
+    const sheet = parse.mock.contexts[0];
+    assert.instanceOf(sheet, TestSpritesheet);
+    const frame = sheet.textures.idle;
+    ImageManager.clear();
+    finishParse();
+    await rejected;
+    expect(frame.destroyed).toBe(true);
+    expect(ResourceManager.getAtlas('res://img/hero.json')).toBeUndefined();
+  });
+
+  it.each(['before', 'after'])('resumes the same Promise after an image error %s the request', async (timing) => {
+    const { bitmap, image, catchException } = setupImageEngine();
+    const shared = bitmap('img/hero.png');
+    if (timing === 'before') {
+      image(shared).fail();
+    }
+    const task = ResourceManager.loadTexture('res://img/hero.png');
+    if (timing === 'after') {
+      image(shared).fail();
+    }
+    expect(catchException).toHaveBeenCalledOnce();
+    const [kind, url, retry] = catchException.mock.calls[0][0];
+    expect([kind, url]).toEqual(['LoadError', 'img/hero.png']);
+    retry();
+    expect(ResourceManager.loadTexture('res://img/hero.png')).toBe(task);
+    image(shared).succeed();
+    expect((await task).source).toBe(shared.textureSource);
   });
 });

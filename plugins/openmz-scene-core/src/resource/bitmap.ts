@@ -1,0 +1,60 @@
+const waitingBitmaps = new WeakMap<Bitmap, Set<() => void>>();
+
+function reportLoadError(bitmap: Bitmap): void {
+  try {
+    ImageManager.throwLoadError(bitmap);
+  } catch (error) {
+    SceneManager.catchException(error);
+  }
+}
+
+export function installBitmapLoading(): void {
+  // oxlint-disable-next-line typescript/unbound-method -- Preserve the Bitmap receiver and earlier plugins.
+  const { _onError, destroy } = Bitmap.prototype;
+  Bitmap.prototype._onError = function () {
+    _onError.call(this);
+    if (waitingBitmaps.has(this)) {
+      reportLoadError(this);
+    }
+  };
+  Bitmap.prototype.destroy = function () {
+    for (const cancel of waitingBitmaps.get(this) ?? []) {
+      cancel();
+    }
+    destroy.call(this);
+  };
+}
+
+export function loadBitmap(url: string, signal: AbortSignal): Promise<Bitmap> {
+  signal.throwIfAborted();
+  const bitmap = ImageManager.loadBitmapFromUrl(url);
+  if (bitmap.isReady()) {
+    return Promise.resolve(bitmap);
+  }
+  return new Promise((resolve, reject) => {
+    const waiters = waitingBitmaps.get(bitmap) ?? new Set<() => void>();
+    const cleanup = () => {
+      signal.removeEventListener('abort', cancel);
+      waiters.delete(cancel);
+      if (waiters.size === 0) {
+        waitingBitmaps.delete(bitmap);
+      }
+      bitmap._loadListeners = bitmap._loadListeners.filter((listener) => listener !== loaded);
+    };
+    const cancel = () => {
+      cleanup();
+      reject(signal.reason ?? new DOMException(`Bitmap "${url}" was destroyed.`, 'AbortError'));
+    };
+    const loaded = () => {
+      cleanup();
+      resolve(bitmap);
+    };
+    waiters.add(cancel);
+    waitingBitmaps.set(bitmap, waiters);
+    signal.addEventListener('abort', cancel, { once: true });
+    bitmap.addLoadListener(loaded);
+    if (bitmap.isError() && waiters.size === 1) {
+      reportLoadError(bitmap);
+    }
+  });
+}

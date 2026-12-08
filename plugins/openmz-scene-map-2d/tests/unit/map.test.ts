@@ -964,6 +964,23 @@ it('preloads deduplicated texture resources during map activation and mounts syn
   mapScene.destroy();
 });
 
+it('cancels map resource preloading without reporting a loading error', async () => {
+  const { scene } = setup();
+  const { Game_MapScenes } = await import('../../src/runtime/map-scenes.ts');
+  const maps = new Game_MapScenes(scene);
+  vi.spyOn(ResourceManager, 'loadJson').mockResolvedValue({
+    type: 'Sprite2D',
+    id: 'hero',
+    props: { texture: 'res://img/hero.png' },
+    children: [],
+  });
+  vi.spyOn(ResourceManager, 'getTexture').mockReturnValue(undefined);
+  vi.spyOn(ResourceManager, 'loadTexture').mockRejectedValue(new DOMException('Unloaded', 'AbortError'));
+  await expect(maps.activateMap(1, 'res://scene.json')).resolves.toBeUndefined();
+  expect(maps.status).toBe('idle');
+  expect(maps.isReady(1)).toBe(true);
+});
+
 it('renders wrapped sprite copies across looping map seams and hides clones when away from edges', () => {
   const { Oak, scene, MapScene, camera, getGameMap, restoreRoot } = setup();
   const map = getGameMap();

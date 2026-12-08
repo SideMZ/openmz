@@ -309,6 +309,11 @@ it('ignores stale texture/atlas loads after switching sources or unbinding and r
   await Promise.resolve();
   expect(catchException).toHaveBeenCalledExactlyOnceWith(loadError);
 
+  node.texture = 'res://img/trees/Cancelled.png';
+  pendingTextures.get('res://img/trees/Cancelled.png')?.reject(new DOMException('Unloaded', 'AbortError'));
+  await Promise.resolve();
+  expect(catchException).toHaveBeenCalledOnce();
+
   // Unbinding ignores any subsequent resolution or rejection.
   node.atlas = 'res://img/atlas/pending.json';
   unbind();

@@ -62,7 +62,9 @@ $gameScene.detachInstance(oak);
 - `ResourceManager.normalizeDir(dir)` 规范化基准目录。`ResourceManager.resolve(uri)` 按当前基准目录解析路径，拒绝 `..` 路径穿越。传入第二个参数可为本次解析指定目录。
 - `ResourceManager.loadText(uri)` 和 `ResourceManager.loadBinary(uri)` 使用 `fetch()`，分别读取 UTF-8 文本和 `ArrayBuffer`。
 - `ResourceManager.loadJson(uri)` 读取并解析 JSON。资源缺失时抛出 `ResourceNotFoundError`，可用 `ResourceManager.isNotFoundError(error)` 判断。`ResourceManager.loadOptionalJson(uri)` 在资源缺失时返回 `undefined`，其他错误（如 JSON 语法错误）仍会抛出。
-- `ResourceManager.loadTexture(uri)` 和 `ResourceManager.loadAtlas(uri)` 默认通过 `PIXI.Assets.load()` 加载，分别得到 `PIXI.Texture` 和 `PIXI.Spritesheet`。开启 MZ 图片加密后，图片路径仍写 `.png`，插件自动读取并解密 `.png_`。`ResourceManager.clear()` 清空插件缓存的加密纹理和图集。
+- `ResourceManager.loadTexture(uri)` 通过 `ImageManager.loadBitmapFromUrl()` 复用 MZ 的 Bitmap，并使用同一个图片源创建 `PIXI.Texture`。`loadAtlas(uri)` 读取图集 JSON，通过同一路径加载图片，再创建 `PIXI.Spritesheet`。图片解密由 MZ 处理，路径仍写 `.png`；不使用 `PIXI.Assets`。图集按 MZ 像素坐标解析，`meta.scale` 不会改变共享图片源的分辨率。
+- 图片加载失败时显示 MZ 的重试界面，原 Promise 在重试成功后继续完成。换地图清理 Bitmap 后，相关纹理和图集缓存自动失效；系统图片仍遵循 MZ 的常驻规则。
+- `ResourceManager.unload(uri)` 同步释放指定资源的派生缓存；省略 URI 或调用 `clear()` 会清空全部插件缓存。它们不会销毁 `ImageManager` 持有的共享图片源。正在加载的纹理和图集被取消时以 `AbortError` 拒绝 Promise；释放前应先移除使用这些派生对象的视图。
 
 HTTP 404 和本地 `file:` 环境下被拒绝的 `fetch()` 请求都按资源缺失处理。本地宿主限制文件访问时，`loadOptionalJson()` 也会返回 `undefined`。
 

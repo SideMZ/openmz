@@ -136,7 +136,7 @@ class MapSpriteView2D {
       }
       this.updateFrame();
     } catch (error) {
-      if (revision === this.#revision) {
+      if (revision === this.#revision && !(error instanceof DOMException && error.name === 'AbortError')) {
         SceneManager.catchException(error);
       }
     }

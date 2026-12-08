@@ -16,9 +16,10 @@
     "typebox": "catalog:"
   },
   "devDependencies": {
-    "rolldown": "catalog:",
     "@openmz/core": "workspace:*",
     "@openmz/plugin": "workspace:*",
-    "core-js-pure": "catalog:"
+    "core-js-pure": "catalog:",
+    "pixi.js": "catalog:",
+    "rolldown": "catalog:"
   }
 }

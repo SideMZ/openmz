@@ -3,21 +3,51 @@ import { collectSceneRefs, collectScriptRefs, isJsonValue, isScriptUri, readScen
 import type { JsonValue, SceneNodeData } from '../schema/schema.ts';
 import { validateNodeScriptDef } from '../script/script.ts';
 import type { AnyNodeScriptDef } from '../script/script.ts';
+import { loadBitmap } from './bitmap.ts';
 import { normalizeResourceDir, resolveRelativeUrl, resolveResourceUri, ResourceNotFoundError } from './uri.ts';
 
 type Texture = InstanceType<typeof PIXI.Texture>;
 type Spritesheet = InstanceType<typeof PIXI.Spritesheet>;
-type SpritesheetData = ConstructorParameters<typeof PIXI.Spritesheet>[1];
+type SpritesheetData = ConstructorParameters<typeof PIXI.Spritesheet>[1] & { meta: { image: string } };
 
 export interface LoadResourceOptions {
   reload?: boolean;
 }
 
-async function fetchResource(url: string, uri: string): Promise<Response> {
+interface CachedResource<T> {
+  value: T;
+  dispose: () => void;
+}
+
+interface PendingResource<T> {
+  promise: Promise<T>;
+  controller: AbortController;
+}
+
+function cacheResource<T extends Texture | Spritesheet>(
+  cache: Map<string, CachedResource<T>>,
+  url: string,
+  value: T,
+  source: Texture['source'],
+): void {
+  const dispose = () => {
+    if (cache.get(url)?.value !== value) {
+      return;
+    }
+    cache.delete(url);
+    source.off('destroy', dispose);
+    value.destroy(false);
+  };
+  cache.set(url, { value, dispose });
+  source.once('destroy', dispose);
+}
+
+async function fetchResource(url: string, uri: string, signal?: AbortSignal): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(url);
+    response = await fetch(url, signal ? { signal } : undefined);
   } catch (error) {
+    signal?.throwIfAborted();
     // Missing local files reject the request without an HTTP status.
     if (location.protocol === 'file:') {
       throw new ResourceNotFoundError(uri, url);
@@ -38,8 +68,8 @@ async function readBinary(url: string, uri: string): Promise<ArrayBuffer> {
   return response.arrayBuffer();
 }
 
-async function readText(url: string, uri: string): Promise<string> {
-  const response = await fetchResource(url, uri);
+async function readText(url: string, uri: string, signal?: AbortSignal): Promise<string> {
+  const response = await fetchResource(url, uri, signal);
   return response.text();
 }
 
@@ -56,14 +86,13 @@ function isSpritesheetData(value: unknown): value is SpritesheetData {
 export class ResourceManager {
   static #resourceDir = '';
   static #cacheGeneration = 0;
-  static readonly #loadedTextures = new Map<string, Texture>();
-  static readonly #loadedAtlases = new Map<string, Spritesheet>();
+  static readonly #loadedTextures = new Map<string, CachedResource<Texture>>();
+  static readonly #loadedAtlases = new Map<string, CachedResource<Spritesheet>>();
   static readonly #loadedScenes = new Map<string, SceneNodeData>();
   static readonly #loadedScripts = new Map<string, AnyNodeScriptDef>();
-  static readonly #pendingTextures = new Map<string, Promise<Texture>>();
-  static readonly #pendingAtlases = new Map<string, Promise<Spritesheet>>();
+  static readonly #pendingTextures = new Map<string, PendingResource<Texture>>();
+  static readonly #pendingAtlases = new Map<string, PendingResource<Spritesheet>>();
   static readonly #pendingScripts = new Map<string, Promise<AnyNodeScriptDef>>();
-  static readonly #pixiAssetUrls = new Set<string>();
 
   constructor() {
     throw new Error('This is a static class');
@@ -287,170 +316,135 @@ export class ResourceManager {
   }
 
   static getAtlas(uri: string): Spritesheet | undefined {
-    const url = this.resolve(uri);
-    return this.#loadedAtlases.get(url);
+    const entry = this.#loadedAtlases.get(this.resolve(uri));
+    if (entry && (!entry.value.textureSource || entry.value.textureSource.destroyed)) {
+      entry.dispose();
+      return undefined;
+    }
+    return entry?.value;
   }
 
   static loadTexture(uri: string): Promise<Texture> {
     const url = this.resolve(uri);
-    return this.#loadTextureByUrl(url, uri);
-  }
-
-  static loadAtlas(uri: string): Promise<Spritesheet> {
-    const url = this.resolve(uri);
-    const cached = this.#loadedAtlases.get(url);
-    if (cached) {
-      return Promise.resolve(cached);
-    }
-    const pending = this.#pendingAtlases.get(url);
-    if (pending) {
-      return pending;
-    }
-
-    const generation = this.#cacheGeneration;
-    const encrypted = Utils.hasEncryptedImages();
-    const task = (async () => {
-      const sheet = encrypted ? await this.#loadEncryptedAtlas(url, uri) : await PIXI.Assets.load<Spritesheet>(url);
-      if (!sheet?.textures) {
-        throw new TypeError(`Resource "${uri}" (${url}) is not a PixiJS spritesheet.`);
-      }
-      if (generation === this.#cacheGeneration) {
-        this.#loadedAtlases.set(url, sheet);
-        if (!encrypted) {
-          this.#pixiAssetUrls.add(url);
-        }
-      }
-      return sheet;
-    })();
-
-    this.#pendingAtlases.set(url, task);
-    const cleanup = () => {
-      if (this.#pendingAtlases.get(url) === task) {
-        this.#pendingAtlases.delete(url);
-      }
-    };
-    void task.then(cleanup, cleanup);
-    return task;
-  }
-
-  static clear(): void {
-    this.#cacheGeneration++;
-    this.#loadedTextures.clear();
-    this.#loadedAtlases.clear();
-    this.#loadedScenes.clear();
-    this.#loadedScripts.clear();
-    this.#pendingTextures.clear();
-    this.#pendingAtlases.clear();
-    this.#pendingScripts.clear();
-    this.#pixiAssetUrls.clear();
-  }
-
-  /**
-   * Unload a specific resource URI (or all cached resources when omitted) from both
-   * `ResourceManager` and `PIXI.Assets`.
-   */
-  static async unload(uri?: string): Promise<void> {
-    const canUnloadPixi = typeof globalThis.PIXI?.Assets?.unload === 'function';
-    if (uri !== undefined) {
-      const url = this.resolve(uri);
-      this.#loadedTextures.delete(url);
-      this.#loadedAtlases.delete(url);
-      this.#loadedScenes.delete(uri);
-      this.#loadedScripts.delete(uri);
-      this.#pendingTextures.delete(url);
-      this.#pendingAtlases.delete(url);
-      this.#pendingScripts.delete(uri);
-      const tracked = this.#pixiAssetUrls.delete(url);
-      if (tracked && canUnloadPixi) {
-        await PIXI.Assets.unload(url);
-      }
-      return;
-    }
-
-    const urls = [...this.#pixiAssetUrls];
-    this.clear();
-    if (urls.length > 0 && canUnloadPixi) {
-      await PIXI.Assets.unload(urls);
-    }
-  }
-
-  static #getCachedTextureByUrl(url: string): Texture | undefined {
-    const cached = this.#loadedTextures.get(url);
-    if (!cached) {
-      return undefined;
-    }
-    if (cached.destroyed) {
-      this.#loadedTextures.delete(url);
-      return undefined;
-    }
-    return cached;
-  }
-
-  static #loadTextureByUrl(url: string, uri: string): Promise<Texture> {
     const cached = this.#getCachedTextureByUrl(url);
     if (cached) {
       return Promise.resolve(cached);
     }
     const pending = this.#pendingTextures.get(url);
     if (pending) {
-      return pending;
+      return pending.promise;
     }
-
-    const generation = this.#cacheGeneration;
-    const encrypted = Utils.hasEncryptedImages();
-    const task = (async () => {
-      const texture = encrypted ? await this.#loadEncryptedTexture(url, uri) : await PIXI.Assets.load<Texture>(url);
-      if (!texture) {
-        throw new TypeError(`Resource "${uri}" (${url}) did not resolve to a PixiJS texture.`);
+    const controller = new AbortController();
+    const promise = loadBitmap(url, controller.signal).then((bitmap) => {
+      controller.signal.throwIfAborted();
+      const source = bitmap.textureSource;
+      if (!source || source.destroyed) {
+        throw new DOMException(`Bitmap "${url}" was destroyed.`, 'AbortError');
       }
-      if (generation === this.#cacheGeneration) {
-        this.#loadedTextures.set(url, texture);
-        if (!encrypted) {
-          this.#pixiAssetUrls.add(url);
-        }
-      }
+      const texture = new PIXI.Texture({ source });
+      cacheResource(this.#loadedTextures, url, texture, source);
       return texture;
-    })();
-
-    this.#pendingTextures.set(url, task);
+    });
+    this.#pendingTextures.set(url, { promise, controller });
     const cleanup = () => {
-      if (this.#pendingTextures.get(url) === task) {
+      if (this.#pendingTextures.get(url)?.promise === promise) {
         this.#pendingTextures.delete(url);
       }
     };
-    void task.then(cleanup, cleanup);
-    return task;
+    void promise.then(cleanup, cleanup);
+    return promise;
   }
 
-  static async #loadEncryptedTexture(url: string, uri: string): Promise<Texture> {
-    const encryptedUrl = `${url}_`;
-    const encrypted = await readBinary(encryptedUrl, uri);
-    const decrypted = Utils.decryptArrayBuffer(encrypted);
-    const blobUrl = URL.createObjectURL(new Blob([decrypted]));
-    try {
-      const texture = await PIXI.Assets.load<Texture>({ src: blobUrl, parser: 'texture' });
-      if (!texture) {
-        throw new TypeError(`Encrypted resource "${uri}" (${encryptedUrl}) did not resolve to a PixiJS texture.`);
+  static loadAtlas(uri: string): Promise<Spritesheet> {
+    const url = this.resolve(uri);
+    const cached = this.getAtlas(uri);
+    if (cached) {
+      return Promise.resolve(cached);
+    }
+    const pending = this.#pendingAtlases.get(url);
+    if (pending) {
+      return pending.promise;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    const promise = (async () => {
+      const raw: unknown = JSON.parse(await readText(url, uri, signal));
+      signal.throwIfAborted();
+      if (!isSpritesheetData(raw)) {
+        throw new TypeError(`Resource "${uri}" (${url}) is not a PixiJS spritesheet.`);
       }
-      return texture;
-    } finally {
-      URL.revokeObjectURL(blobUrl);
-    }
+      const imageUrl = resolveRelativeUrl(url, raw.meta.image);
+      const bitmap = await loadBitmap(imageUrl, signal);
+      signal.throwIfAborted();
+      const source = bitmap.textureSource;
+      if (!source || source.destroyed) {
+        throw new DOMException(`Bitmap "${imageUrl}" was destroyed.`, 'AbortError');
+      }
+      // Atlas metadata must not change the resolution of ImageManager's shared source.
+      const data = { ...raw, meta: { ...raw.meta, scale: String(source.resolution) } };
+      const sheet = new PIXI.Spritesheet({ texture: source, data });
+      try {
+        await sheet.parse();
+        signal.throwIfAborted();
+        if (source.destroyed) {
+          throw new DOMException(`Bitmap "${imageUrl}" was destroyed.`, 'AbortError');
+        }
+        cacheResource(this.#loadedAtlases, url, sheet, source);
+        return sheet;
+      } catch (error) {
+        sheet.destroy(false);
+        throw error;
+      }
+    })();
+    this.#pendingAtlases.set(url, { promise, controller });
+    const cleanup = () => {
+      if (this.#pendingAtlases.get(url)?.promise === promise) {
+        this.#pendingAtlases.delete(url);
+      }
+    };
+    void promise.then(cleanup, cleanup);
+    return promise;
   }
 
-  static async #loadEncryptedAtlas(url: string, uri: string): Promise<Spritesheet> {
-    const raw = JSON.parse(await readText(url, uri)) as unknown;
-    if (!isSpritesheetData(raw)) {
-      throw new TypeError(`Resource "${uri}" (${url}) is not a PixiJS spritesheet.`);
+  static clear(): void {
+    this.#cacheGeneration++;
+    for (const pending of [...this.#pendingTextures.values(), ...this.#pendingAtlases.values()]) {
+      pending.controller.abort();
     }
-    const imagePath = raw.meta.image;
-    if (!imagePath) {
-      throw new TypeError(`Spritesheet "${uri}" is missing meta.image.`);
+    for (const entry of [...this.#loadedAtlases.values(), ...this.#loadedTextures.values()]) {
+      entry.dispose();
     }
-    const imageUrl = resolveRelativeUrl(url, imagePath);
-    const texture = await this.#loadTextureByUrl(imageUrl, uri);
-    const sheet = new PIXI.Spritesheet({ texture, data: raw, resolutionFilename: imageUrl });
-    await sheet.parse();
-    return sheet;
+    this.#loadedScenes.clear();
+    this.#loadedScripts.clear();
+    this.#pendingTextures.clear();
+    this.#pendingAtlases.clear();
+    this.#pendingScripts.clear();
+  }
+
+  /** Release derived resources; ImageManager retains ownership of shared bitmaps. */
+  static unload(uri?: string): void {
+    if (uri === undefined) {
+      this.clear();
+      return;
+    }
+    const url = this.resolve(uri);
+    this.#pendingTextures.get(url)?.controller.abort();
+    this.#pendingAtlases.get(url)?.controller.abort();
+    this.#loadedAtlases.get(url)?.dispose();
+    this.#loadedTextures.get(url)?.dispose();
+    this.#loadedScenes.delete(uri);
+    this.#loadedScripts.delete(uri);
+    this.#pendingTextures.delete(url);
+    this.#pendingAtlases.delete(url);
+    this.#pendingScripts.delete(uri);
+  }
+
+  static #getCachedTextureByUrl(url: string): Texture | undefined {
+    const entry = this.#loadedTextures.get(url);
+    if (entry && (entry.value.destroyed || entry.value.source.destroyed)) {
+      entry.dispose();
+      return undefined;
+    }
+    return entry?.value;
   }
 }

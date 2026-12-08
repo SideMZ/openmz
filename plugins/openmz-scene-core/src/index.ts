@@ -1,5 +1,6 @@
 import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
 import { Game_SceneCore, ResourceManager } from './api.ts';
+import { installBitmapLoading } from './resource/bitmap.ts';
 
 export * from './api.ts';
 
@@ -54,6 +55,7 @@ const { resourceDir } = defineParameters({
   }),
 });
 
+installBitmapLoading();
 ResourceManager.resourceDir = resourceDir;
 globalThis.ResourceManager = ResourceManager;
 globalThis.$gameScene = new Game_SceneCore();

@@ -27,6 +27,7 @@ it('round-trips scene data with the APIs available in NW.js 0.51.0', async () =>
       TextDecoder,
       structuredClone: undefined,
       PluginManager: { parameters: () => ({}) },
+      Bitmap: { prototype: { _onError() {}, destroy() {} } },
     });
     runInContext('delete Object.hasOwn', context);
     runInContext(await readFile(output, 'utf8'), context);

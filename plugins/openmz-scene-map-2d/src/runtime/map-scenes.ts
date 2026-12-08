@@ -163,6 +163,12 @@ export class Game_MapScenes {
         return onReady();
       },
       (error: unknown) => {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          if (generation === this.#generation) {
+            this.#status = 'idle';
+          }
+          return undefined;
+        }
         if (generation === this.#generation) {
           this.#status = 'error';
         }
