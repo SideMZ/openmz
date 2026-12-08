@@ -5,5 +5,5 @@
     "moduleDetection": "legacy",
     "types": ["node", "nw.js", "@openmz/core"]
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "openmz.config.ts", "vitest.config.ts"]
+  "include": ["src/**/*.ts", "tests/**/*.ts", "rolldown.config.ts", "vitest.config.ts"]
 }

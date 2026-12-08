@@ -57,7 +57,7 @@ pnpm --filter @openmz/core serve:manifest --port 8080 --no-build
 ```text
 plugins/openmz-updater/
 ├── package.json             # 独立版本号、依赖与脚本
-├── openmz.config.ts        # 插件 CLI 构建配置，输出 dist/OpenMzUpdater.js
+├── rolldown.config.ts      # 使用 @openmz/plugin/rolldown，输出 dist/OpenMzUpdater.js
 ├── src/
 │   ├── index.ts             # 插件入口与中英文元数据声明
 │   ├── core.ts              # 更新编排核心

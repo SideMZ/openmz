@@ -16,8 +16,8 @@ RPG Maker MZ 核心引擎：使用 TypeScript class 与 PixiJS 8 维护，构建
 - `packages/plugin/`（`@openmz/plugin`）：插件运行时助手、`@openmz/plugin/macro` 创作 API，以及 `@openmz/plugin/rolldown` 构建插件。`src/rolldown/` 维护宏编译、通用原型转换与 Oxfmt 格式化；运行时入口不导入构建入口。
 - `packages/cli/`（`@openmz/cli`）：Citty 的 `openmz build` 构建插件，c12 读取 `openmz.config.ts` 的 `build` 配置；包根导出 `defineConfig`，`./build` 提供无需配置文件的 Node API，调用 `@openmz/plugin/rolldown`，不注册引擎命令。
 - `packages/release-spec/`（`@openmz-internal/release-spec`）：内部公共包（直接导出 `.ts`），提供发布清单、版本比较、运行时格式与 tar 归档公共协议。
-- `plugins/`：独立插件子包集合，目录统一采用 kebab-case（构建产物输出为 RPG Maker 插件大驼峰命名），每个插件维护自己的 `package.json`、版本、构建脚本、`src/` 与 `tests/unit/`。
-  - `plugins/openmz-updater/`（`@openmz/plugin-updater`）：更新器插件；`src/index.ts` 为 ESM 入口，`src/core.ts` 为安装逻辑，`src/ui.ts` 为标题界面，由 `openmz.config.ts` 配置 CLI 输出 `dist/OpenMzUpdater.js`。游戏只安装构建后的 `OpenMzUpdater.js`。
+- `plugins/`：独立插件子包集合，目录统一采用 kebab-case（构建产物输出为 RPG Maker 插件大驼峰命名），每个插件维护自己的 `package.json`、版本、`rolldown.config.ts`、`src/` 与 `tests/unit/`；直接使用 `@openmz/plugin/rolldown`，测试复用正式构建配置。
+  - `plugins/openmz-updater/`（`@openmz/plugin-updater`）：更新器插件；`src/index.ts` 为 ESM 入口，`src/core.ts` 为安装逻辑，`src/ui.ts` 为标题界面，由 `rolldown.config.ts` 配置 `@openmz/plugin/rolldown`，通过 `rolldown -c` 输出 `dist/OpenMzUpdater.js`。游戏只安装构建后的 `OpenMzUpdater.js`。
 - `vendor/js/`：原版 MZ 参考，勿修改。`vendor/js/libs/` 提供未在 `packages/core/src/libs/` 覆盖的运行库。
 
 ## 命令

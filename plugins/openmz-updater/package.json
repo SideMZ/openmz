@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "openmz build",
+    "build": "rolldown -c",
     "test": "vitest run",
     "test:unit": "vitest run",
     "typecheck": "tsc --noEmit"
@@ -16,8 +16,8 @@
   },
   "devDependencies": {
     "@ast-grep/napi": "catalog:",
-    "@openmz/cli": "workspace:*",
     "@openmz/core": "workspace:*",
-    "@openmz/plugin": "workspace:*"
+    "@openmz/plugin": "workspace:*",
+    "rolldown": "catalog:"
   }
 }

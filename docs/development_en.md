@@ -36,6 +36,8 @@ export default defineConfig({
 2. Run `pnpm exec openmz build`. Citty handles command arguments and c12 loads project configuration. Explicit `--entry` and `--out-file` take precedence. Paths resolve relative to the main config file, or to the working directory without one. Use `--cwd` or `--config` to select another project or config.
 3. Node scripts can import `buildPlugin(options)` and `bundleScript(input, options)` from `@openmz/cli/build` without loading any configuration. Engine builds, archives and manifest serving remain internal scripts in `packages/core/scripts/`.
 
+The official `openmz-updater` and `openmz-pixi-3d` plugins use `rolldown.config.ts`; `pnpm build` runs `rolldown -c`, and tests reuse the same configuration.
+
 To use Rolldown directly, install `pnpm add -D @openmz/core @openmz/plugin rolldown` and run `pnpm exec rolldown -c`:
 
 ```ts

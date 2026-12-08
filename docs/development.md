@@ -36,6 +36,8 @@ export default defineConfig({
 2. 执行 `pnpm exec openmz build`。Citty 解析参数，c12 加载工程配置。显式 `--entry`、`--out-file` 优先；相对路径以主配置文件目录为准，无配置时使用工作目录。可用 `--cwd` 或 `--config` 指定工程或配置。
 3. Node 脚本可从 `@openmz/cli/build` 导入 `buildPlugin(options)` 或 `bundleScript(input, options)`；它们不自动读取配置。引擎的构建、打包和清单服务仍为 `packages/core/scripts/` 内部脚本。
 
+仓库内的 `openmz-updater` 和 `openmz-pixi-3d` 均使用 `rolldown.config.ts`，通过 `pnpm build` 执行 `rolldown -c`；测试复用同一配置。
+
 直接使用 Rolldown 时，安装 `pnpm add -D @openmz/core @openmz/plugin rolldown`，执行 `pnpm exec rolldown -c`：
 
 ```ts
