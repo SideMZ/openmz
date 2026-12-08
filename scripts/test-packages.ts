@@ -14,17 +14,7 @@ try {
   await mkdir(tarballs);
   execFileSync(
     'pnpm',
-    [
-      '--filter',
-      '@openmz/core',
-      '--filter',
-      '@openmz/plugin',
-      '--filter',
-      '@openmz/cli',
-      'pack',
-      '--pack-destination',
-      tarballs,
-    ],
+    ['--filter', '@openmz/core', '--filter', '@openmz/plugin', 'pack', '--pack-destination', tarballs],
     { cwd: repo, stdio: 'inherit' },
   );
   await writeFile(
@@ -41,9 +31,9 @@ try {
       'version' in rolldownPackage &&
       typeof rolldownPackage.version === 'string',
   );
-  assert.equal(archives.length, 3);
+  assert.equal(archives.length, 2);
   const overrides = Object.fromEntries(
-    ['core', 'plugin', 'cli'].map((name) => {
+    ['core', 'plugin'].map((name) => {
       const archive = archives.find((file) => file.startsWith(`openmz-${name}-`));
       assert(archive, `Missing @openmz/${name} tarball`);
       return [`@openmz/${name}`, `file:${join(tarballs, archive)}`];
@@ -66,11 +56,14 @@ try {
   assert.deepEqual(await readdir(join(core, 'dist')), ['types']);
   assert(!existsSync(join(core, 'src')) && !existsSync(join(core, 'scripts')));
 
-  await mkdir(join(cwd, 'config'));
   await writeFile(
-    join(cwd, 'config/openmz.config.ts'),
-    `import { defineConfig } from '@openmz/cli';
-export default defineConfig({ build: { entry: '../plugin.ts', outFile: '../unused.js' } });\n`,
+    join(cwd, 'rolldown.config.ts'),
+    `import { openmzPlugin } from '@openmz/plugin/rolldown';
+export default {
+  input: 'plugin.ts',
+  plugins: [openmzPlugin()],
+  output: { file: 'cli/Sample.js' },
+};\n`,
   );
   await writeFile(
     join(cwd, 'plugin.ts'),
@@ -114,27 +107,20 @@ new RmmzWindow();\n`,
     }),
   );
   execFileSync(process.execPath, [join(repo, 'node_modules/typescript/bin/tsc'), '-p', '.'], { cwd, stdio: 'inherit' });
-  execFileSync(
-    'pnpm',
-    ['exec', 'openmz', 'build', '--config', 'config/openmz.config.ts', '--out-file', '../cli/Sample.js'],
-    { cwd, stdio: 'inherit' },
-  );
-  assert(!existsSync(join(cwd, 'unused.js')));
+  execFileSync('pnpm', ['exec', 'rolldown', '-c'], { cwd, stdio: 'inherit' });
   execFileSync(
     process.execPath,
     [
       '--input-type=module',
       '--eval',
       `import assert from 'node:assert/strict';
-import { buildPlugin, bundleScript } from '@openmz/cli/build';
-import { openmzPlugin } from '@openmz/plugin/rolldown';
 import { rolldown } from 'rolldown';
+import config from './rolldown.config.ts';
 await assert.rejects(import('@openmz/core'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
-assert.equal(typeof bundleScript, 'function');
-await buildPlugin({ entry: 'plugin.ts', outFile: 'api/Sample.js' });
-const bundle = await rolldown({ input: 'plugin.ts', plugins: [openmzPlugin()] });
+const { output, ...input } = config;
+const bundle = await rolldown(input);
 try {
-  await bundle.write({ file: 'rolldown/Sample.js' });
+  await bundle.write({ ...output, file: 'api/Sample.js' });
 } finally {
   await bundle.close();
 }`,
@@ -143,7 +129,6 @@ try {
   );
   const output = await readFile(join(cwd, 'cli/Sample.js'), 'utf8');
   assert.equal(output, await readFile(join(cwd, 'api/Sample.js'), 'utf8'));
-  assert.equal(output, await readFile(join(cwd, 'rolldown/Sample.js'), 'utf8'));
   assert.match(output, /@command pause/);
   assert.doesNotMatch(output, /@openmz-internal|@openmz\/plugin\/macro|typebox/);
 } finally {

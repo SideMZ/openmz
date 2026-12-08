@@ -6,7 +6,6 @@ import type { VersionBumpRelease } from 'bumpp';
 const files = [
   'packages/core/package.json',
   'packages/plugin/package.json',
-  'packages/cli/package.json',
   ...globSync('plugins/*/package.json').sort(),
 ];
 

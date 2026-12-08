@@ -8,7 +8,6 @@ on:
       - 'plugins/**'
       - 'packages/core/**'
       - 'packages/plugin/**'
-      - 'packages/cli/**'
       - 'pnpm-workspace.yaml'
       - 'packages/release-spec/**'
       - 'package.json'

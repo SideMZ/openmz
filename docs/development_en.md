@@ -21,24 +21,9 @@ Target individual packages with `pnpm --filter`:
 
 ## Plugin Development
 
-In this repository, run `pnpm build:sdk` (or `pnpm build`) before using the package entry points. In a separate project, install `pnpm add -D @openmz/core @openmz/plugin @openmz/cli`. Add `@openmz/core` to `compilerOptions.types`; there is no engine JS import. For names shared with the DOM, plugins can locally declare the engine constructor, e.g. `declare const StorageManager: typeof import('@openmz/core').StorageManager`.
+In this repository, run `pnpm build:sdk` (or `pnpm build`) before using the package entry points. In a separate project, install `pnpm add -D @openmz/core @openmz/plugin rolldown`. Add `@openmz/core` to `compilerOptions.types`; there is no engine JS import. For names shared with the DOM, plugins can locally declare the engine constructor, e.g. `declare const StorageManager: typeof import('@openmz/core').StorageManager`.
 
-```ts
-// openmz.config.ts
-import { defineConfig } from '@openmz/cli';
-
-export default defineConfig({
-  build: { entry: './src/index.ts', outFile: './dist/MyPlugin.js' },
-});
-```
-
-1. Import macros from `@openmz/plugin/macro` and runtime helpers from `@openmz/plugin`.
-2. Run `pnpm exec openmz build`. Citty handles command arguments and c12 loads project configuration. Explicit `--entry` and `--out-file` take precedence. Paths resolve relative to the main config file, or to the working directory without one. Use `--cwd` or `--config` to select another project or config.
-3. Node scripts can import `buildPlugin(options)` and `bundleScript(input, options)` from `@openmz/cli/build` without loading any configuration. Engine builds, archives and manifest serving remain internal scripts in `packages/core/scripts/`.
-
-The official `openmz-updater` and `openmz-pixi-3d` plugins use `rolldown.config.ts`; `pnpm build` runs `rolldown -c`, and tests reuse the same configuration.
-
-To use Rolldown directly, install `pnpm add -D @openmz/core @openmz/plugin rolldown` and run `pnpm exec rolldown -c`:
+Import macros from `@openmz/plugin/macro` and runtime helpers from `@openmz/plugin`. Create the following configuration, then run `pnpm exec rolldown -c`:
 
 ```ts
 // rolldown.config.ts
@@ -53,7 +38,9 @@ export default {
 
 `openmzPlugin()` compiles macros, generates plugin annotations, converts classes to prototypes and formats output. Set `output.file` to the game plugin filename; defaults are `format: 'iife'`, `strict: false` and `codeSplitting: false`. Use `openmzPlugin({ transformPrototype: false })` to retain classes. The same entry exports `prototypePlugin()` and `formatPlugin()` for custom build pipelines; `prototypePlugin({ includeAssets: /^js\/rmmz_.*\.js$/ })` also transforms matching emitted global scripts. The Node-only entry stays separate from runtime imports.
 
-`pnpm test:packages` installs all three npm tarballs in a temporary external project, type-checks the public entry points, and compares output from the CLI, Node API and direct Rolldown usage. Run it after type-checking and unit tests, since packing runs the `prepack` scripts.
+The official `openmz-updater` and `openmz-pixi-3d` plugins use `rolldown.config.ts`; `pnpm build` runs `rolldown -c`, and tests reuse the same configuration. Node scripts can use the `rolldown` package API with this configuration. Engine builds, archives and manifest serving remain internal scripts in `packages/core/scripts/`.
+
+`pnpm test:packages` installs both npm tarballs in a temporary external project, type-checks the public entry points, and compares output from the Rolldown CLI and Node API. Run it after type-checking and unit tests, since packing runs the `prepack` scripts.
 
 ## Test Suite
 
@@ -82,11 +69,11 @@ Configured in `oxlint.config.ts` and `.oxfmtrc.json`:
 
 ## npm Packages
 
-`@openmz/core`, `@openmz/plugin` and `@openmz/cli` share one version and use `pnpm pack` to produce npm tarballs. Maintainers with access to the scope publish explicitly, e.g. `pnpm --filter @openmz/core --filter @openmz/plugin --filter @openmz/cli publish --tag beta` for beta releases. This is separate from `pnpm --filter @openmz/core run pack`, which builds the game archive and update manifest.
+`@openmz/core` and `@openmz/plugin` share one version and use `pnpm pack` to produce npm tarballs. Maintainers with access to the scope publish explicitly, e.g. `pnpm --filter @openmz/core --filter @openmz/plugin publish --tag beta` for beta releases. This is separate from `pnpm --filter @openmz/core run pack`, which builds the game archive and update manifest.
 
 ## CI & Release Workflow
 
-Run `pnpm release` from a clean working tree, then select and confirm the version. The command bumps core, plugin, CLI and every package under `plugins/` to the same version in one commit and pushes a single `v<version>` tag to `origin`.
+Run `pnpm release` from a clean working tree, then select and confirm the version. The command bumps core, plugin and every package under `plugins/` to the same version in one commit and pushes a single `v<version>` tag to `origin`.
 
 - **Continuous Integration (CI)**: Pushes and pull requests targeting `main` trigger the [CI workflow](../.github/workflows/ci.yml), running `lint`, `format:check`, `typecheck`, `test:unit`, and `build` in parallel with the Playwright Chromium plugin compatibility suite.
 - **Releases (CD)**. Pushing a `v*` tag or manually starting a release for an existing tag uploads only the core archive and `manifest.json` to GitHub Releases. The plugins workflow publishes game scripts to the `plugins` branch. [Release OpenMZ workflow](../.github/workflows/release.yml)
