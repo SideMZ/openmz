@@ -1,9 +1,9 @@
 import { Guard } from 'typebox/guard';
 import type { Node, NodeConstructor } from '../node/node.ts';
-import { copyJson } from '../schema/schema.ts';
+import { cloneJsonFast, copyJson } from '../schema/schema.ts';
 import type { JsonObject, JsonValue, NodeScriptData } from '../schema/schema.ts';
 import type { NodeSignals, SignalConnectOptions, SignalListener } from '../signal/signal.ts';
-import { cloneExportDefault, validateExportedValue } from './props.ts';
+import { cloneExportDefault, resolvePropValidator, validateExportedValue } from './props.ts';
 import type { ExportedProps, NodeExports } from './props.ts';
 
 export interface NodeScriptContext<
@@ -130,7 +130,13 @@ export class NodeScriptAttachment {
   readonly #ctx: NodeScriptContext<Node, JsonObject, NodeScriptState>;
   #disposed = false;
 
-  constructor(source: string, def: AnyNodeScriptDef, bridge: NodeScriptHostBridge, initialProps?: JsonObject) {
+  constructor(
+    source: string,
+    def: AnyNodeScriptDef,
+    bridge: NodeScriptHostBridge,
+    initialProps?: JsonObject,
+    cloneNonFresh = false,
+  ) {
     this.source = source;
     this.def = def;
     this.#bridge = bridge;
@@ -177,7 +183,7 @@ export class NodeScriptAttachment {
     );
 
     if (initialProps) {
-      this.applyProps(initialProps, `script("${source}").props`);
+      this.applyProps(initialProps, `script("${source}").props`, cloneNonFresh);
     }
 
     const connect = (
@@ -232,24 +238,46 @@ export class NodeScriptAttachment {
     return this.#propsProxy;
   }
 
-  applyProps(props: JsonObject, path: string): void {
+  applyProps(props: JsonObject, path: string, cloneNonFresh = false): void {
     for (const [key, value] of Object.entries(props)) {
       if (!globalThis.Object.hasOwn(this.#propSchemas, key)) {
         throw new TypeError(`${path}.${key}: not declared by script "${this.source}".`);
       }
-      const validated = validateExportedValue(this.#propSchemas[key], value, key, `script(${this.source})`);
-      this.#propValues.set(key, validated);
+      const validator = resolvePropValidator(this.#propSchemas[key]);
+      const validated = validator.validate(value, key, `script(${this.source})`);
+      const stored =
+        cloneNonFresh && !validator.returnsFreshObject && validated !== null && typeof validated === 'object'
+          ? cloneJsonFast(validated)
+          : validated;
+      this.#propValues.set(key, stored);
     }
   }
 
+  /** @internal Shallow snapshot of already-validated props for merging before re-validation. */
+  getValidatedPropsSnapshot(): JsonObject {
+    const result: JsonObject = {};
+    for (const [key, value] of this.#propValues) {
+      if (key === '__proto__') {
+        Object.defineProperty(result, key, { value, enumerable: true, writable: true, configurable: true });
+      } else {
+        result[key] = value;
+      }
+    }
+    return result;
+  }
+
   serializeProps(): JsonObject {
-    const entries: Array<[string, JsonValue]> = [];
+    const result: JsonObject = {};
     for (const [key, schema] of Object.entries(this.#propSchemas)) {
       const raw = copyJson(this.#propValues.get(key), `${this.source}.props.${key}`);
       validateExportedValue(schema, raw, key, `script(${this.source})`);
-      entries.push([key, raw]);
+      if (key === '__proto__') {
+        Object.defineProperty(result, key, { value: raw, enumerable: true, writable: true, configurable: true });
+      } else {
+        result[key] = raw;
+      }
     }
-    return Object.fromEntries(entries);
+    return result;
   }
 
   toData(): NodeScriptData {
@@ -277,27 +305,19 @@ export class NodeScriptAttachment {
   }
 
   onEnterTree(): void {
-    if (!this.#disposed) {
-      this.def.onEnterTree?.(this.#ctx);
-    }
+    this.def.onEnterTree?.(this.#ctx);
   }
 
   onReady(): void {
-    if (!this.#disposed) {
-      this.def.onReady?.(this.#ctx);
-    }
+    this.def.onReady?.(this.#ctx);
   }
 
   onUpdate(dt: number): void {
-    if (!this.#disposed) {
-      this.def.onUpdate?.(this.#ctx, dt);
-    }
+    this.def.onUpdate?.(this.#ctx, dt);
   }
 
   onExitTree(): void {
-    if (!this.#disposed) {
-      this.def.onExitTree?.(this.#ctx);
-    }
+    this.def.onExitTree?.(this.#ctx);
   }
 
   dispose(): void {

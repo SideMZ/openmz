@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Node } from '../../src/node/node.ts';
+import { GET_CHILDREN_INTERNAL, Node } from '../../src/node/node.ts';
 import type { NodeConstructor } from '../../src/node/node.ts';
 import { Node2D } from '../../src/node/node-2d.ts';
+import { Sprite2D } from '../../src/node/sprite-2d.ts';
 import { SceneTree2D, SceneTree2DHost } from '../../src/scene/scene-tree-2d.ts';
 
 class TestNode extends Node {
@@ -68,7 +69,7 @@ describe('scene node tree', () => {
     });
     good.sync(root);
     bad.sync(root);
-    const reads = vi.spyOn(head, 'children', 'get');
+    const reads = vi.spyOn(head, GET_CHILDREN_INTERNAL);
     const tail = root.addChild(new Node2D('tail'));
     good.sync(root);
     root.removeChild(tail);
@@ -78,6 +79,8 @@ describe('scene node tree', () => {
     root.addChild(new Node2D('bad'));
     root.addChild(new Node2D('later'));
     expect(() => bad.sync(root)).toThrow('bad view');
+    // Confirm the spy actively observes full rebuilds when tail fast-path cannot apply.
+    expect(reads).toHaveBeenCalledTimes(1);
     good.sync(root);
     expect(updates.mock.calls.map(([id]) => id)).toEqual(['bad', 'later']);
     good.clear();
@@ -384,5 +387,70 @@ describe('scene node tree', () => {
     expect(latest.has('tail')).toBe(false);
 
     tree.clear();
+  });
+
+  it('filters dirty notifications to bound consumers and handles reentrant dirtying across refreshAll buffer swaps', () => {
+    const root = new Node('root');
+    const sprite = root.addChild(new Sprite2D('sprite'));
+    const collider = root.addChild(new Node2D('collider'));
+
+    const spriteUpdates = vi.fn();
+    const colliderUpdates = vi.fn();
+    let triggerReentrantEdit = false;
+
+    const spriteTree = new SceneTree2D({
+      bind: (node) => (node.type === 'Sprite2D' ? node.id : undefined),
+      release: () => {},
+      update: (id, transform, changed) => {
+        spriteUpdates(id, transform.worldX, changed);
+        if (triggerReentrantEdit) {
+          triggerReentrantEdit = false;
+          sprite.x = 99;
+        }
+      },
+    });
+    const colliderTree = new SceneTree2D({
+      bind: (node) => (node.id === 'collider' ? node.id : undefined),
+      release: () => {},
+      update: (id, transform, changed) => {
+        colliderUpdates(id, transform.worldX, changed);
+      },
+    });
+
+    spriteTree.sync(root);
+    colliderTree.sync(root);
+    spriteUpdates.mockClear();
+    colliderUpdates.mockClear();
+
+    // Moving an unbound Sprite2D must not mark or update the collider consumer.
+    sprite.x = 12;
+    spriteTree.sync(root);
+    colliderTree.sync(root);
+    expect(spriteUpdates).toHaveBeenCalledExactlyOnceWith('sprite', 12, true);
+    expect(colliderUpdates).not.toHaveBeenCalled();
+
+    // refreshAll with dirty entries swaps buffers safely and captures reentrant edits for the next sync.
+    spriteUpdates.mockClear();
+    sprite.x = 24;
+    triggerReentrantEdit = true;
+    spriteTree.sync(root, true);
+    expect(spriteUpdates).toHaveBeenCalledExactlyOnceWith('sprite', 24, true);
+
+    spriteUpdates.mockClear();
+    spriteTree.sync(root);
+    expect(spriteUpdates).toHaveBeenCalledExactlyOnceWith('sprite', 99, true);
+
+    // Next refreshAll with no new dirty edits must report changed=false (old buffer was cleared).
+    spriteUpdates.mockClear();
+    spriteTree.sync(root, true);
+    expect(spriteUpdates).toHaveBeenCalledExactlyOnceWith('sprite', 99, false);
+
+    // Collider still updates cleanly when its own bound node moves.
+    collider.x = 50;
+    colliderTree.sync(root);
+    expect(colliderUpdates).toHaveBeenCalledExactlyOnceWith('collider', 50, true);
+
+    spriteTree.clear();
+    colliderTree.clear();
   });
 });

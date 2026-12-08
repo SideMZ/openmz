@@ -35,7 +35,9 @@ type ViewHook = AnyNodeViewBinder<Node>;
 // Prototype members live on the class prototype and are shared across scene instances.
 const extensionMembers = new WeakMap<object, Set<PropertyKey>>();
 
-function assertChannel(channel: string, context: string): void {
+const EMPTY_HOOKS: ReadonlyArray<ViewHook> = [];
+
+function assertChannel(channel: string | symbol, context: string): asserts channel is string {
   if (!Guard.IsString(channel) || channel.trim().length === 0) {
     throw new TypeError(`${context}: expected a non-empty string view channel.`);
   }
@@ -47,6 +49,7 @@ function isViewHook(value: unknown): value is ViewHook {
 
 export class NodeViewRegistry {
   readonly #hooks = new WeakMap<object, Map<string, Array<ViewHook>>>();
+  #resolvedCache = new WeakMap<object, Map<string, ReadonlyArray<ViewHook>>>();
 
   add(target: NodeConstructor, channel: string, hook: ViewHook): void {
     const proto = target.prototype;
@@ -58,22 +61,35 @@ export class NodeViewRegistry {
     const hooks = channels.get(channel) ?? [];
     hooks.push(hook);
     channels.set(channel, hooks);
+    this.#resolvedCache = new WeakMap();
   }
 
-  #collect(node: Node, channel: string): Array<ViewHook> {
+  #collect(node: Node, channel: string): ReadonlyArray<ViewHook> {
+    const nodeProto: unknown = Object.getPrototypeOf(node);
+    if (Guard.IsObject(nodeProto) && typeof channel === 'string') {
+      const cached = this.#resolvedCache.get(nodeProto)?.get(channel);
+      if (cached !== undefined) {
+        return cached;
+      }
+    }
     assertChannel(channel, 'Cannot bind node view');
     const hooks: Array<ViewHook> = [];
-    for (
-      let proto: unknown = Object.getPrototypeOf(node);
-      Guard.IsObject(proto);
-      proto = Object.getPrototypeOf(proto)
-    ) {
+    for (let proto: unknown = nodeProto; Guard.IsObject(proto); proto = Object.getPrototypeOf(proto)) {
       const own = this.#hooks.get(proto)?.get(channel);
       if (own) {
         hooks.unshift(...own);
       }
     }
-    return hooks;
+    const resolved = hooks.length > 0 ? hooks : EMPTY_HOOKS;
+    if (Guard.IsObject(nodeProto)) {
+      let byChannel = this.#resolvedCache.get(nodeProto);
+      if (!byChannel) {
+        byChannel = new Map();
+        this.#resolvedCache.set(nodeProto, byChannel);
+      }
+      byChannel.set(channel, resolved);
+    }
+    return resolved;
   }
 
   /** Resolve installed hooks before allocating a view. Each binding owns its cleanup functions. */
@@ -173,9 +189,6 @@ export function installNodeExtension<Host extends Node, Views = SceneViewMap>(
     }
     const viewDescriptors: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(views);
     for (const key of Reflect.ownKeys(viewDescriptors)) {
-      if (typeof key !== 'string') {
-        throw new TypeError(`Cannot extend ${target.type}: expected a non-empty string view channel.`);
-      }
       assertChannel(key, `Cannot extend ${target.type}`);
       const descriptor = viewDescriptors[key];
       if (!('value' in descriptor)) {

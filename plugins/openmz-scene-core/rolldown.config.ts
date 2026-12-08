@@ -7,12 +7,13 @@ export default {
   platform: 'browser',
   plugins: [openmz({ transformPrototype: false })],
   transform: {
-    target: 'es2020',
+    // NW.js 0.51.0 (Chromium 88) natively supports #privateField / #privateMethod;
+    // compat.test.ts verifies no Chrome 89+ syntax (#field in, static blocks) enters the bundle.
+    target: 'es2022',
     inject: {
       // The polyfill itself probes Object.hasOwn, so match only the qualified form.
       'globalThis.Object.hasOwn': 'core-js-pure/stable/object/has-own',
-      structuredClone: 'core-js-pure/stable/structured-clone',
-      'URL.canParse': 'core-js-pure/stable/url/can-parse',
+      'URL.canParse': fileURLToPath(new URL('./src/shims/url-can-parse.ts', import.meta.url)),
     },
   },
   output: {

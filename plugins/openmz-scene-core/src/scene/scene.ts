@@ -96,13 +96,15 @@ export class Game_SceneCore {
     const { textures, atlases } = this.nodeRegistry.collectNodeResources(root);
     const tasks: Array<Promise<unknown>> = [];
     for (const uri of textures) {
-      if (!ResourceManager.getTexture(uri)) {
-        tasks.push(ResourceManager.loadTexture(uri));
+      const task = ResourceManager.loadTextureIfUncached(uri);
+      if (task) {
+        tasks.push(task);
       }
     }
     for (const uri of atlases) {
-      if (!ResourceManager.getAtlas(uri)) {
-        tasks.push(ResourceManager.loadAtlas(uri));
+      const task = ResourceManager.loadAtlasIfUncached(uri);
+      if (task) {
+        tasks.push(task);
       }
     }
     if (tasks.length > 0) {

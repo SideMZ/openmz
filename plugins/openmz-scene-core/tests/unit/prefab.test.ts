@@ -4,9 +4,10 @@ import { Node2D } from '../../src/node/node-2d.ts';
 import { ResourceNotFoundError } from '../../src/resource/uri.ts';
 import { ResourceManager } from '../../src/resource/manager.ts';
 import { Game_SceneCore, PackedScene } from '../../src/scene/scene.ts';
-import { isSceneInstanceData } from '../../src/schema/schema.ts';
+import { isSceneInstanceData, material2DSchema } from '../../src/schema/schema.ts';
 import type { InlineSceneNodeData, JsonValue, SceneNodeData } from '../../src/schema/schema.ts';
 import { Prop } from '../../src/script/props.ts';
+import { defineScript } from '../../src/script/script.ts';
 
 class PropSprite extends Node.make({
   type: 'PropSprite',
@@ -63,15 +64,18 @@ describe('reusable scenes / prefabs', () => {
     const scene = createSceneCore();
     const uri = 'res://oak.json';
     scene.registerScene(uri, oakPrefab);
-    const root = scene.instantiate({
-      type: 'Node',
-      id: 'root',
-      props: {},
-      children: [
-        { id: 'edited', scene: uri },
-        { id: 'clean', scene: uri },
-      ],
-    });
+    const root = scene.instantiate(
+      {
+        type: 'Node',
+        id: 'root',
+        props: {},
+        children: [
+          { id: 'edited', scene: uri },
+          { id: 'clean', scene: uri },
+        ],
+      },
+      { trackInstance: true },
+    );
     const edited = root.getChild('edited')!;
     const trunk = edited.getChild('trunk')!;
     edited.removeChild(trunk);
@@ -229,9 +233,9 @@ describe('reusable scenes / prefabs', () => {
     expect([oakTrunk.opacity, oakTrunk.worldX, oakTrunk.worldY]).toEqual([220, 504, 252]);
     expect(oakCollider.disabled).toBe(true);
 
-    // Aliased root prefab preserves the outer prefab URI and baseline.
+    // Aliased root prefab preserves the outer prefab URI and baseline when trackInstance is enabled.
     const dimPacked = await scene.loadScene('res://data/prefabs/dim_oak.json');
-    const dimOak = dimPacked.instantiate('dim_01', { props: { x: 10 } });
+    const dimOak = dimPacked.instantiate('dim_01', { props: { x: 10 }, trackInstance: true });
     expect(scene.getInstanceScene(dimOak)).toBe('res://data/prefabs/dim_oak.json');
     const dimTrunk = dimOak.getNode('trunk');
     assert.instanceOf(dimTrunk, PropSprite);
@@ -269,7 +273,7 @@ describe('reusable scenes / prefabs', () => {
       ],
     };
 
-    const root = scene.instantiate(mapData);
+    const root = scene.instantiate(mapData, { trackInstance: true });
     const expanded = scene.serialize(root);
     expect(expanded.type).toBe('Node');
     expect(expanded.children[0].type).toBe('Node2D');
@@ -451,5 +455,94 @@ describe('reusable scenes / prefabs', () => {
     const cached = await scene.loadOptionalScene('res://data/prefabs/oak.json');
     assert.isDefined(cached);
     expect(loadOptionalSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips diff snapshots by default while keeping getInstanceScene, and isolates mutable object props from cached templates', () => {
+    class LitSurface extends Node.make({
+      type: 'LitSurface',
+      extends: Node2D,
+      exports: {
+        material: Prop.meta(material2DSchema, { default: { textures: {} } }),
+      },
+    }) {}
+
+    const scene = createSceneCore();
+    scene.register(LitSurface);
+    scene.registerScript(
+      'matConfig',
+      defineScript({
+        props: {
+          config: Prop.meta(material2DSchema, { default: { textures: {} } }),
+        },
+      }),
+    );
+
+    const uri = 'res://data/prefabs/lit.json';
+    scene.registerScene(uri, {
+      type: 'LitSurface',
+      id: 'lit',
+      props: {
+        x: 10,
+        material: {
+          model: 'pbr',
+          textures: { baseColor: 'res://img/a.png' },
+          params: { nested: { level: 1 } },
+        },
+      },
+      script: {
+        source: 'matConfig',
+        props: {
+          config: {
+            textures: { mask: 'res://img/mask.png' },
+            params: { intensity: 1 },
+          },
+        },
+      },
+      children: [],
+    });
+
+    const first = scene.instantiate({ id: 'first', scene: uri });
+    const second = scene.instantiate({ id: 'second', scene: uri });
+    assert.instanceOf(first, LitSurface);
+    assert.instanceOf(second, LitSurface);
+
+    // Default trackInstance: false still records the lightweight URI for getInstanceScene / debug inspection,
+    // while preserveInstances falls back to inline expansion.
+    expect(scene.getInstanceScene(first)).toBe(uri);
+    expect(isSceneInstanceData(scene.serialize(first, { preserveInstances: true }))).toBe(false);
+    expect(scene.detachInstance(first)).toBe(true);
+    expect(scene.getInstanceScene(first)).toBeUndefined();
+
+    // Mutating nested objects on first instance must not leak into second instance or cached template.
+    first.material.textures.baseColor = 'res://img/mutated.png';
+    const firstNested = first.material.params?.nested;
+    if (firstNested && typeof firstNested === 'object' && !Array.isArray(firstNested)) {
+      firstNested.level = 99;
+    }
+    const firstScriptConfig = first.scriptProps?.config;
+    if (firstScriptConfig && typeof firstScriptConfig === 'object' && !Array.isArray(firstScriptConfig)) {
+      const textures = firstScriptConfig.textures;
+      if (textures && typeof textures === 'object' && !Array.isArray(textures)) {
+        textures.mask = 'res://img/mutated-mask.png';
+      }
+    }
+
+    expect(second.material.textures.baseColor).toBe('res://img/a.png');
+    expect(second.material.params).toEqual({ nested: { level: 1 } });
+    expect(second.scriptProps?.config).toEqual({
+      textures: { mask: 'res://img/mask.png' },
+      params: { intensity: 1 },
+    });
+
+    const cachedTemplate = scene.getScene(uri);
+    assert.isDefined(cachedTemplate);
+    expect(isSceneInstanceData(cachedTemplate)).toBe(false);
+    if (!isSceneInstanceData(cachedTemplate)) {
+      expect(cachedTemplate.props.material).toEqual({
+        model: 'pbr',
+        textures: { baseColor: 'res://img/a.png' },
+        params: { nested: { level: 1 } },
+      });
+    }
   });
 });

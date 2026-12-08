@@ -25,6 +25,7 @@ export interface SignalHubHost {
   getDeclaredSignalMeta(name: string): SignalDef | undefined;
   getDeclaredSignalDefs(): Array<[string, SignalDef]>;
   onUserSignalCleared(name: string): void;
+  createBuiltinChannel?(name: string): SignalChannel | undefined;
 }
 
 /**
@@ -34,6 +35,7 @@ export class NodeSignalHub {
   readonly #host: SignalHubHost;
   readonly #channels = new Map<string, SignalChannel>();
   readonly #userSignals = new Map<string, SignalDef>();
+  readonly #readonlySignals = new Map<string, ReadonlySignal<Array<unknown>>>();
 
   constructor(host: SignalHubHost) {
     this.#host = host;
@@ -45,6 +47,7 @@ export class NodeSignalHub {
     emit: (...args: Array<unknown>) => void,
   ): ReadonlySignal<Args> {
     const view = toReadonlySignal(signal);
+    this.#readonlySignals.delete(name);
     this.#channels.set(name, {
       connect: view.connect,
       disconnect: view.disconnect,
@@ -76,6 +79,7 @@ export class NodeSignalHub {
     }
     const meta: SignalDef<Args> = Object.freeze({ ...def });
     this.#userSignals.set(name, meta);
+    this.#readonlySignals.delete(name);
 
     const signal = createSignal<Args>(meta);
     const isActive = () => this.#userSignals.get(name) === meta;
@@ -127,6 +131,7 @@ export class NodeSignalHub {
       return false;
     }
     this.#userSignals.delete(name);
+    this.#readonlySignals.delete(name);
     this.#channels.get(name)?.clear();
     this.#channels.delete(name);
     this.#host.onUserSignalCleared(name);
@@ -141,30 +146,43 @@ export class NodeSignalHub {
     return Object.fromEntries(entries);
   }
 
+  #getOrCreateReadonlyView(name: string): ReadonlySignal<Array<unknown>> {
+    let view = this.#readonlySignals.get(name);
+    if (!view) {
+      const meta =
+        this.#channels.get(name)?.meta ?? this.#userSignals.get(name) ?? this.#host.getDeclaredSignalMeta(name);
+      view = Object.freeze({
+        connect: (listener: SignalListener<Array<unknown>>, options?: SignalConnectOptions) =>
+          this.connect(name, listener, options),
+        disconnect: (listener: SignalListener<Array<unknown>>) => this.disconnect(name, listener),
+        waitFor: () => this.waitFor<Array<unknown>>(name),
+        hasConnections: () => (this.hasSignal(name) ? (this.#channels.get(name)?.hasConnections() ?? false) : false),
+        meta,
+      });
+      this.#readonlySignals.set(name, view);
+    }
+    return view;
+  }
+
   getReadonlySignal<Args extends Array<unknown>>(name: string): ReadonlySignal<Args> {
     this.#assertSignal(name);
-    const channel = this.#getOrCreateChannel(name);
-    return Object.freeze({
-      connect: (listener: SignalListener<Args>, options?: SignalConnectOptions) =>
-        this.connect(name, listener, options),
-      disconnect: (listener: SignalListener<Args>) => this.disconnect(name, listener),
-      waitFor: () => this.waitFor<Args>(name),
-      hasConnections: channel.hasConnections,
-      meta: channel.meta,
-    });
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Signal payload tuple is statically bound per name by Node.
+    return this.#getOrCreateReadonlyView(name) as ReadonlySignal<Args>;
   }
 
   getDynamicSignal(name: string): ReadonlySignal<Array<unknown>> {
     this.#assertSignal(name);
-    const channel = this.#getOrCreateChannel(name);
-    return Object.freeze({
-      connect: (listener: SignalListener<Array<unknown>>, options?: SignalConnectOptions) =>
-        this.connect(name, listener, options),
-      disconnect: (listener: SignalListener<Array<unknown>>) => this.disconnect(name, listener),
-      waitFor: () => this.waitFor<Array<unknown>>(name),
-      hasConnections: () => (this.hasSignal(name) ? (this.#channels.get(name)?.hasConnections() ?? false) : false),
-      meta: channel.meta,
-    });
+    return this.#getOrCreateReadonlyView(name);
+  }
+
+  hasChannelListeners(name: string): boolean {
+    return this.#channels.get(name)?.hasConnections() ?? false;
+  }
+
+  invalidateCachedSignals(signalNames: Iterable<string>): void {
+    for (const signalName of signalNames) {
+      this.#readonlySignals.delete(signalName);
+    }
   }
 
   connect(name: string, listener: DynamicSignalListener, options?: SignalConnectOptions): () => void {
@@ -198,6 +216,7 @@ export class NodeSignalHub {
 
   cleanupDetachedScriptSignals(signalNames: Iterable<string>): void {
     for (const signalName of signalNames) {
+      this.#readonlySignals.delete(signalName);
       if (!this.hasSignal(signalName)) {
         this.#channels.get(signalName)?.clear();
         this.#channels.delete(signalName);
@@ -214,16 +233,19 @@ export class NodeSignalHub {
   #getOrCreateChannel(name: string): SignalChannel {
     let channel = this.#channels.get(name);
     if (!channel) {
-      const meta = this.#userSignals.get(name) ?? this.#host.getDeclaredSignalMeta(name);
-      const signal = createSignal<Array<unknown>>(meta);
-      channel = {
-        connect: signal.connect,
-        disconnect: signal.disconnect,
-        hasConnections: signal.hasConnections,
-        meta: signal.meta,
-        emit: signal.emit,
-        clear: signal.clear,
-      };
+      channel = this.#host.createBuiltinChannel?.(name);
+      if (!channel) {
+        const meta = this.#userSignals.get(name) ?? this.#host.getDeclaredSignalMeta(name);
+        const signal = createSignal<Array<unknown>>(meta);
+        channel = {
+          connect: signal.connect,
+          disconnect: signal.disconnect,
+          hasConnections: signal.hasConnections,
+          meta: signal.meta,
+          emit: signal.emit,
+          clear: signal.clear,
+        };
+      }
       this.#channels.set(name, channel);
     }
     return channel;

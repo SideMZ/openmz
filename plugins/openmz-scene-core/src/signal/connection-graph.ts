@@ -1,5 +1,6 @@
+import { getNodeChildrenInternal } from '../node/node.ts';
 import type { Node } from '../node/node.ts';
-import { cloneSignalConnection, signalConnectionEqual } from '../schema/schema.ts';
+import { cloneSignalConnection, copyValidatedConnection, signalConnectionEqual } from '../schema/schema.ts';
 import type { SignalConnectionData } from '../schema/schema.ts';
 
 export type ConnectionChangeKind = 'added' | 'removed' | 'updated' | 'cleared';
@@ -31,6 +32,7 @@ interface ActiveConnectionRecord {
 
 export interface ConnectionGraphHost {
   readonly node: Node;
+  ensureNodeGraph(node: Node): NodeConnectionGraph;
   invokeTargetAction(target: Node, action: string, ...args: Array<unknown>): void;
   onConnectionsChanged(kind: ConnectionChangeKind, connection?: SignalConnectionData): void;
 }
@@ -40,9 +42,10 @@ const graphByNode = new WeakMap<Node, NodeConnectionGraph>();
 function noop(): void {}
 
 function unbindIfBrokenConnection(record: ActiveConnectionRecord): void {
-  const fromBroken = record.owner.getNode(record.data.from) !== record.source;
-  const toBroken = record.owner.getNode(record.data.to) !== record.target;
-  if (fromBroken || toBroken) {
+  if (
+    record.owner.getNode(record.data.from) !== record.source ||
+    record.owner.getNode(record.data.to) !== record.target
+  ) {
     record.unbind();
   }
 }
@@ -55,14 +58,21 @@ export class NodeConnectionGraph {
     const visit = (node: Node): void => {
       const graph = graphByNode.get(node);
       if (graph) {
-        for (const record of Array.from(graph.#boundConnections)) {
-          unbindIfBrokenConnection(record);
+        if (graph.#boundConnections.size > 0) {
+          for (const record of Array.from(graph.#boundConnections)) {
+            unbindIfBrokenConnection(record);
+          }
         }
-        for (const record of graph.#connections.slice()) {
-          unbindIfBrokenConnection(record);
+        if (graph.#connections.length > 0) {
+          for (const record of graph.#connections.slice()) {
+            if (record.source === node || record.target === node) {
+              continue;
+            }
+            unbindIfBrokenConnection(record);
+          }
         }
       }
-      for (const child of node.children) {
+      for (const child of getNodeChildrenInternal(node)) {
         visit(child);
       }
     };
@@ -79,11 +89,24 @@ export class NodeConnectionGraph {
   }
 
   get persistentConnections(): ReadonlyArray<SignalConnectionData> {
-    return this.#connections.filter((record) => record.persistent).map((record) => cloneSignalConnection(record.data));
+    if (this.#connections.length === 0) {
+      return [];
+    }
+    const result: Array<SignalConnectionData> = [];
+    for (const record of this.#connections) {
+      if (record.persistent) {
+        result.push(copyValidatedConnection(record.data));
+      }
+    }
+    return result;
   }
 
   connectAction(connection: SignalConnectionData, options?: ConnectActionOptions): () => void {
-    const data = cloneSignalConnection(connection);
+    return this.connectValidatedAction(cloneSignalConnection(connection), options);
+  }
+
+  /** @internal Connect an already validated and privately owned SignalConnectionData. */
+  connectValidatedAction(data: SignalConnectionData, options?: ConnectActionOptions): () => void {
     const persistent = options?.persistent ?? true;
     const existing = this.#connections.find((record) => signalConnectionEqual(record.data, data));
     if (existing) {
@@ -170,7 +193,7 @@ export class NodeConnectionGraph {
       if (record.target === this.#host.node) {
         result.push({
           owner: record.owner,
-          connection: cloneSignalConnection(record.data),
+          connection: copyValidatedConnection(record.data),
           persistent: record.persistent,
         });
       }
@@ -184,7 +207,7 @@ export class NodeConnectionGraph {
       if (record.source === this.#host.node) {
         result.push({
           owner: record.owner,
-          connection: cloneSignalConnection(record.data),
+          connection: copyValidatedConnection(record.data),
           persistent: record.persistent,
         });
       }
@@ -193,6 +216,9 @@ export class NodeConnectionGraph {
   }
 
   unbindSourceSignal(signalName: string): void {
+    if (this.#boundConnections.size === 0) {
+      return;
+    }
     for (const record of Array.from(this.#boundConnections)) {
       if (record.source === this.#host.node && record.data.signal === signalName) {
         record.unbind();
@@ -201,6 +227,9 @@ export class NodeConnectionGraph {
   }
 
   cleanupInvalidMemberConnections(): void {
+    if (this.#boundConnections.size === 0) {
+      return;
+    }
     const node = this.#host.node;
     for (const record of Array.from(this.#boundConnections)) {
       const invalidSignal = record.source === node && !node.hasSignal(record.data.signal);
@@ -231,8 +260,8 @@ export class NodeConnectionGraph {
   }
 
   #createRecord(data: SignalConnectionData, source: Node, target: Node, persistent: boolean): ActiveConnectionRecord {
-    const sourceGraph = graphByNode.get(source);
-    const targetGraph = graphByNode.get(target);
+    const sourceGraph = this.#host.ensureNodeGraph(source);
+    const targetGraph = this.#host.ensureNodeGraph(target);
     let detached = false;
     let cleanup: () => void = noop;
 
@@ -242,8 +271,8 @@ export class NodeConnectionGraph {
       }
       detached = true;
       cleanup();
-      sourceGraph?.unbindBoundRecord(record);
-      targetGraph?.unbindBoundRecord(record);
+      sourceGraph.unbindBoundRecord(record);
+      targetGraph.unbindBoundRecord(record);
       this.#removeRecord(record);
       return true;
     };
@@ -273,18 +302,18 @@ export class NodeConnectionGraph {
             this.#host.onConnectionsChanged('removed', record.data);
           }
         }
-        const boundArgs = data.args ? data.args : [];
-        this.#host.invokeTargetAction(target, data.action, ...boundArgs, ...emittedArgs);
+        const boundArgs = data.args;
+        if (boundArgs && boundArgs.length > 0) {
+          this.#host.invokeTargetAction(target, data.action, ...boundArgs, ...emittedArgs);
+        } else {
+          this.#host.invokeTargetAction(target, data.action, ...emittedArgs);
+        }
       },
       { oneShot: data.oneShot, deferred: data.deferred },
     );
 
-    if (sourceGraph) {
-      sourceGraph.#boundConnections.add(record);
-    }
-    if (targetGraph) {
-      targetGraph.#boundConnections.add(record);
-    }
+    sourceGraph.#boundConnections.add(record);
+    targetGraph.#boundConnections.add(record);
     return record;
   }
 

@@ -29,7 +29,7 @@ restored.activateTree();
 restored.deactivateTree();
 ```
 
-`instantiate()` takes parsed JSON data without reading files, loading textures, or activating the root node. By default, `serialize()` returns a fully expanded standalone data object (ideal for save files) containing only `type`, `id`, exported `props`, and ordered `children`; passing `{ preserveInstances: true }` preserves Prefab references and property overrides (ideal for editor round-trips). Omitted properties use constructor defaults and are included with their current values on export.
+`instantiate()` takes parsed JSON data without reading files, loading textures, or activating the root node. By default, `serialize()` returns a fully expanded standalone data object (ideal for save files) containing only `type`, `id`, exported `props`, and ordered `children`. Pass `{ trackInstance: true }` during instantiation to record descendant diff baselines so `serialize(node, { preserveInstances: true })` preserves Prefab references and property overrides (ideal for editor round-trips); by default (`trackInstance: false`), diff snapshots are skipped while the lightweight scene URI is still kept for `getInstanceScene()`. Omitted properties use constructor defaults and are included with their current values on export.
 
 ## Reusable Scenes (Prefabs)
 
@@ -39,13 +39,15 @@ Any valid `SceneNodeData` JSON can be referenced as a Prefab by another scene vi
 // Asynchronously load and preload all nested Prefab references (with cycle detection)
 const oakPrefab = await $gameScene.loadScene('res://data/prefabs/oak.json');
 
-// Synchronously instantiate with optional root props, child overrides, or extra children
+// Synchronously instantiate with optional root props, child overrides, or extra children;
+// pass trackInstance: true if you plan to call serialize(..., { preserveInstances: true })
 const oak = oakPrefab.instantiate('oak_01', {
   props: { x: 144, y: 96 },
   overrides: { collider: { disabled: true } },
+  trackInstance: true,
 });
 
-// serialize() outputs an expanded tree by default (for saves); preserveInstances keeps refs & diffs
+// serialize() outputs an expanded tree by default (for saves); preserveInstances keeps refs & diffs (requires trackInstance: true)
 const expanded = $gameScene.serialize(oak);
 const preserved = $gameScene.serialize(oak, { preserveInstances: true });
 

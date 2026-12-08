@@ -1,5 +1,5 @@
 import { Guard } from 'typebox/guard';
-import { cloneSignalConnection } from '../schema/schema.ts';
+import { cloneSignalConnection, copyValidatedConnection } from '../schema/schema.ts';
 import type { JsonObject, NodeScriptData, SignalConnectionData } from '../schema/schema.ts';
 import { defineNode, writeExportedValue } from '../script/define-node.ts';
 import type { NodeExports } from '../script/props.ts';
@@ -23,6 +23,7 @@ import type {
   SignalMapOf,
 } from '../signal/signal.ts';
 import { NodeSignalHub } from '../signal/signal-hub.ts';
+import type { SignalChannel } from '../signal/signal-hub.ts';
 
 export type { BoundSignalConnection, ConnectActionOptions, ConnectionChangeKind };
 
@@ -48,12 +49,47 @@ export interface NodeConstructor<
 }
 
 const EMIT_PROPERTY_CHANGED = Symbol('emitPropertyChanged');
+/** @internal */
+export const GET_CHILDREN_INTERNAL = Symbol('getChildrenInternal');
+const CONNECT_VALIDATED_ACTION = Symbol('connectValidatedAction');
+const ATTACH_SCRIPT_INTERNAL = Symbol('attachScriptInternal');
+const GET_VALIDATED_SCRIPT_PROPS = Symbol('getValidatedScriptProps');
 const updateTreeStack: Array<Node> = [];
 let nextUpdateTick = 0;
 let activeUpdateTick = 0;
 
 export function emitNodePropertyChanged(node: Node, property: string): void {
   node[EMIT_PROPERTY_CHANGED](property);
+}
+
+/** @internal Direct read-only view of a node's child array without crossing the public Proxy. */
+export function getNodeChildrenInternal(node: Node): ReadonlyArray<Node> {
+  return node[GET_CHILDREN_INTERNAL]();
+}
+
+/** @internal Connect an already-validated SignalConnectionData without re-running schema checks. */
+export function connectValidatedNodeAction(
+  node: Node,
+  connection: SignalConnectionData,
+  options?: ConnectActionOptions,
+): () => void {
+  return node[CONNECT_VALIDATED_ACTION](connection, options);
+}
+
+/** @internal Attach a script with optional write-time cloning of non-fresh object props. */
+export function attachNodeScriptInternal(
+  node: Node,
+  source: string,
+  def: AnyNodeScriptDef,
+  initialProps?: JsonObject,
+  cloneNonFresh = false,
+): void {
+  node[ATTACH_SCRIPT_INTERNAL](source, def, initialProps, cloneNonFresh);
+}
+
+/** @internal Shallow snapshot of already-validated script props for same-source merges. */
+export function getValidatedNodeScriptProps(node: Node): JsonObject | undefined {
+  return node[GET_VALIDATED_SCRIPT_PROPS]();
 }
 
 function validateNodeId(id: string): string {
@@ -197,16 +233,14 @@ export class Node {
   #children: Array<Node> = [];
   #childrenById?: Map<string, Node>;
   #lastUpdateTick = 0;
-  #childrenView = new Proxy(this.#children, readonlyChildren);
-  readonly #signalHub: NodeSignalHub;
-  readonly #connectionGraph: NodeConnectionGraph;
-  readonly #childAddedSignal = createSignal<[child: Node]>(Node.signals.childAdded);
-  readonly #childRemovedSignal = createSignal<[child: Node]>(Node.signals.childRemoved);
-  readonly #propertyChangedSignal = createSignal<[property: string]>(Node.signals.propertyChanged);
-  readonly #childAddedView: ReadonlySignal<[child: Node]>;
-  readonly #childRemovedView: ReadonlySignal<[child: Node]>;
-  readonly #propertyChangedView: ReadonlySignal<[property: string]>;
+  #childrenView?: ReadonlyArray<Node>;
+  #signalHub?: NodeSignalHub;
+  #connectionGraph?: NodeConnectionGraph;
+  #childAddedSignal?: Signal<[child: Node]>;
+  #childRemovedSignal?: Signal<[child: Node]>;
+  #propertyChangedSignal?: Signal<[property: string]>;
   #script?: NodeScriptAttachment;
+  #exitingScript?: NodeScriptAttachment;
   #activeRoot = false;
   #inTree = false;
   #ready = false;
@@ -216,60 +250,125 @@ export class Node {
     this.#ctor = new.target;
     this.type = new.target.type;
     Object.defineProperty(this, 'id', { value: validateNodeId(id), enumerable: true });
-
-    this.#connectionGraph = new NodeConnectionGraph({
-      node: this,
-      invokeTargetAction: (target, action, ...args) => {
-        target.#invokeActionDynamic(action, ...args);
-      },
-      onConnectionsChanged: (kind, connection) => {
-        this.#signalHub.emitIfPresent(
-          'connectionsChanged',
-          kind,
-          connection ? cloneSignalConnection(connection) : undefined,
-        );
-      },
-    });
-
-    this.#signalHub = new NodeSignalHub({
-      type: this.type,
-      id: this.id,
-      hasDeclaredSignal: (name) =>
-        Boolean(this.#script?.hasSignal(name)) || globalThis.Object.hasOwn(this.#ctor.signals, name),
-      getDeclaredSignalMeta: (name) => this.#script?.def.signals?.[name] ?? this.#ctor.signals[name],
-      getDeclaredSignalDefs: () => {
-        const entries: Array<[string, SignalDef]> = Object.entries(this.#ctor.signals);
-        if (this.#script?.def.signals) {
-          entries.push(...Object.entries(this.#script.def.signals));
-        }
-        return entries;
-      },
-      onUserSignalCleared: (name) => {
-        this.#connectionGraph.unbindSourceSignal(name);
-      },
-    });
-
-    this.#childAddedView = this.registerSignalChannel('childAdded', this.#childAddedSignal, (child) => {
-      // oxlint-disable-next-line @nkzw/no-instanceof -- Validate runtime Node payload for childAdded.
-      if (child instanceof Node) {
-        this.#childAddedSignal.emit(child);
-      }
-    });
-    this.#childRemovedView = this.registerSignalChannel('childRemoved', this.#childRemovedSignal, (child) => {
-      // oxlint-disable-next-line @nkzw/no-instanceof -- Validate runtime Node payload for childRemoved.
-      if (child instanceof Node) {
-        this.#childRemovedSignal.emit(child);
-      }
-    });
-    this.#propertyChangedView = this.registerSignalChannel('propertyChanged', this.#propertyChangedSignal, (prop) => {
-      if (typeof prop === 'string') {
-        this.#propertyChangedSignal.emit(prop);
-      }
-    });
   }
 
   [EMIT_PROPERTY_CHANGED](property: string): void {
-    this.#propertyChangedSignal.emit(property);
+    this.#propertyChangedSignal?.emit(property);
+  }
+
+  [GET_CHILDREN_INTERNAL](): ReadonlyArray<Node> {
+    return this.#children;
+  }
+
+  [CONNECT_VALIDATED_ACTION](connection: SignalConnectionData, options?: ConnectActionOptions): () => void {
+    return this.#ensureConnectionGraph().connectValidatedAction(connection, options);
+  }
+
+  [ATTACH_SCRIPT_INTERNAL](
+    source: string,
+    def: AnyNodeScriptDef,
+    initialProps?: JsonObject,
+    cloneNonFresh = false,
+  ): void {
+    this.#attachScriptImpl(source, def, initialProps, cloneNonFresh);
+  }
+
+  [GET_VALIDATED_SCRIPT_PROPS](): JsonObject | undefined {
+    return this.#script?.getValidatedPropsSnapshot();
+  }
+
+  #ensureConnectionGraph(): NodeConnectionGraph {
+    if (!this.#connectionGraph) {
+      this.#connectionGraph = new NodeConnectionGraph({
+        node: this,
+        ensureNodeGraph: (node) => node.#ensureConnectionGraph(),
+        invokeTargetAction: (target, action, ...args) => {
+          target.#invokeActionDynamic(action, ...args);
+        },
+        onConnectionsChanged: (kind, connection) => {
+          const hub = this.#signalHub;
+          if (hub?.hasChannelListeners('connectionsChanged')) {
+            hub.emitIfPresent('connectionsChanged', kind, connection ? copyValidatedConnection(connection) : undefined);
+          }
+        },
+      });
+    }
+    return this.#connectionGraph;
+  }
+
+  #createBuiltinSignalChannel(name: string): SignalChannel | undefined {
+    if (name === 'childAdded') {
+      const signal = (this.#childAddedSignal ??= createSignal<[child: Node]>(Node.signals.childAdded));
+      return {
+        connect: signal.connect,
+        disconnect: signal.disconnect,
+        hasConnections: signal.hasConnections,
+        meta: signal.meta,
+        emit: (child) => {
+          // oxlint-disable-next-line @nkzw/no-instanceof -- Validate runtime Node payload for childAdded.
+          if (child instanceof Node) {
+            signal.emit(child);
+          }
+        },
+        clear: signal.clear,
+      };
+    }
+    if (name === 'childRemoved') {
+      const signal = (this.#childRemovedSignal ??= createSignal<[child: Node]>(Node.signals.childRemoved));
+      return {
+        connect: signal.connect,
+        disconnect: signal.disconnect,
+        hasConnections: signal.hasConnections,
+        meta: signal.meta,
+        emit: (child) => {
+          // oxlint-disable-next-line @nkzw/no-instanceof -- Validate runtime Node payload for childRemoved.
+          if (child instanceof Node) {
+            signal.emit(child);
+          }
+        },
+        clear: signal.clear,
+      };
+    }
+    if (name === 'propertyChanged') {
+      const signal = (this.#propertyChangedSignal ??= createSignal<[property: string]>(Node.signals.propertyChanged));
+      return {
+        connect: signal.connect,
+        disconnect: signal.disconnect,
+        hasConnections: signal.hasConnections,
+        meta: signal.meta,
+        emit: (prop) => {
+          if (typeof prop === 'string') {
+            signal.emit(prop);
+          }
+        },
+        clear: signal.clear,
+      };
+    }
+    return undefined;
+  }
+
+  #ensureSignalHub(): NodeSignalHub {
+    if (!this.#signalHub) {
+      this.#signalHub = new NodeSignalHub({
+        type: this.type,
+        id: this.id,
+        hasDeclaredSignal: (name) =>
+          Boolean(this.#script?.hasSignal(name)) || globalThis.Object.hasOwn(this.#ctor.signals, name),
+        getDeclaredSignalMeta: (name) => this.#script?.def.signals?.[name] ?? this.#ctor.signals[name],
+        getDeclaredSignalDefs: () => {
+          const entries: Array<[string, SignalDef]> = Object.entries(this.#ctor.signals);
+          if (this.#script?.def.signals) {
+            entries.push(...Object.entries(this.#script.def.signals));
+          }
+          return entries;
+        },
+        onUserSignalCleared: (name) => {
+          this.#connectionGraph?.unbindSourceSignal(name);
+        },
+        createBuiltinChannel: (name) => this.#createBuiltinSignalChannel(name),
+      });
+    }
+    return this.#signalHub;
   }
 
   /** @internal */
@@ -282,7 +381,7 @@ export class Node {
     signal: Signal<Args>,
     emit: (...args: Array<unknown>) => void,
   ): ReadonlySignal<Args> {
-    return this.#signalHub.registerChannel(name, signal, emit);
+    return this.#ensureSignalHub().registerChannel(name, signal, emit);
   }
 
   get parent(): Node | undefined {
@@ -290,19 +389,19 @@ export class Node {
   }
 
   get children(): ReadonlyArray<Node> {
-    return this.#childrenView;
+    return (this.#childrenView ??= new Proxy(this.#children, readonlyChildren));
   }
 
   get childAdded(): ReadonlySignal<[child: Node]> {
-    return this.#childAddedView;
+    return this.#ensureSignalHub().getReadonlySignal<[child: Node]>('childAdded');
   }
 
   get childRemoved(): ReadonlySignal<[child: Node]> {
-    return this.#childRemovedView;
+    return this.#ensureSignalHub().getReadonlySignal<[child: Node]>('childRemoved');
   }
 
   get propertyChanged(): ReadonlySignal<[property: string]> {
-    return this.#propertyChangedView;
+    return this.#ensureSignalHub().getReadonlySignal<[property: string]>('propertyChanged');
   }
 
   get connectionsChanged(): ReadonlySignal<[kind: ConnectionChangeKind, connection?: SignalConnectionData]> {
@@ -316,7 +415,7 @@ export class Node {
   }
 
   get connections(): ReadonlyArray<SignalConnectionData> {
-    return this.#connectionGraph.persistentConnections;
+    return this.#connectionGraph ? this.#connectionGraph.persistentConnections : [];
   }
 
   get scriptSource(): string | undefined {
@@ -332,6 +431,15 @@ export class Node {
   }
 
   attachScript(source: string, def: AnyNodeScriptDef, initialProps?: JsonObject): void {
+    this.#attachScriptImpl(source, def, initialProps, false);
+  }
+
+  #attachScriptImpl(
+    source: string,
+    def: AnyNodeScriptDef,
+    initialProps: JsonObject | undefined,
+    cloneNonFresh: boolean,
+  ): void {
     if (typeof source !== 'string' || source.trim().length === 0) {
       throw new TypeError(`${this.type} "${this.id}": script source must be a non-empty string.`);
     }
@@ -344,16 +452,25 @@ export class Node {
     }
     const previous = this.#script;
     if (previous) {
-      if (this.#inTree) {
-        previous.onExitTree();
+      if (this.#inTree && this.#exitingScript !== previous) {
+        this.#exitingScript = previous;
+        try {
+          previous.onExitTree();
+        } finally {
+          if (this.#exitingScript === previous) {
+            this.#exitingScript = undefined;
+          }
+        }
       }
       previous.dispose();
-      this.#script = undefined;
+      if (this.#script === previous) {
+        this.#script = undefined;
+      }
     }
 
-    let attached = false;
+    let attachment: NodeScriptAttachment | undefined;
     try {
-      const attachment = new NodeScriptAttachment(
+      attachment = new NodeScriptAttachment(
         source,
         def,
         {
@@ -365,30 +482,35 @@ export class Node {
             targetNode.connectDynamic(signalName, listener, options),
         },
         initialProps,
+        cloneNonFresh,
       );
       this.#script = attachment;
       this.#scriptReady = false;
-      attached = true;
+      if (attachment.def.signals) {
+        this.#signalHub?.invalidateCachedSignals(Object.keys(attachment.def.signals));
+      }
     } finally {
       if (previous) {
         if (previous.def.signals) {
-          this.#signalHub.cleanupDetachedScriptSignals(Object.keys(previous.def.signals));
+          this.#signalHub?.cleanupDetachedScriptSignals(Object.keys(previous.def.signals));
         }
-        this.#connectionGraph.cleanupInvalidMemberConnections();
+        this.#connectionGraph?.cleanupInvalidMemberConnections();
       }
-      if (!attached && previous) {
-        this.#signalHub.emitIfPresent('scriptChanged', undefined);
+      if (!attachment && previous && this.#script === undefined) {
+        this.#signalHub?.emitIfPresent('scriptChanged', undefined);
       }
     }
 
-    if (this.#inTree && this.#script) {
-      this.#script.onEnterTree();
-      if (this.#ready && !this.#scriptReady) {
+    if (this.#inTree && this.#script === attachment) {
+      attachment.onEnterTree();
+      if (this.#inTree && this.#ready && this.#script === attachment && !this.#scriptReady) {
         this.#scriptReady = true;
-        this.#script.onReady();
+        attachment.onReady();
       }
     }
-    this.#signalHub.emitIfPresent('scriptChanged', source);
+    if (this.#script === attachment) {
+      this.#signalHub?.emitIfPresent('scriptChanged', source);
+    }
   }
 
   detachScript(): boolean {
@@ -396,41 +518,64 @@ export class Node {
     if (!current) {
       return false;
     }
-    if (this.#inTree) {
-      current.onExitTree();
+    if (this.#inTree && this.#exitingScript !== current) {
+      this.#exitingScript = current;
+      try {
+        current.onExitTree();
+      } finally {
+        if (this.#exitingScript === current) {
+          this.#exitingScript = undefined;
+        }
+      }
     }
     current.dispose();
+    if (this.#script !== current) {
+      return true;
+    }
     this.#script = undefined;
     this.#scriptReady = false;
     if (current.def.signals) {
-      this.#signalHub.cleanupDetachedScriptSignals(Object.keys(current.def.signals));
+      this.#signalHub?.cleanupDetachedScriptSignals(Object.keys(current.def.signals));
     }
-    this.#connectionGraph.cleanupInvalidMemberConnections();
-    this.#signalHub.emitIfPresent('scriptChanged', undefined);
+    this.#connectionGraph?.cleanupInvalidMemberConnections();
+    this.#signalHub?.emitIfPresent('scriptChanged', undefined);
     return true;
   }
 
   hasSignal(name: string): boolean {
-    return this.#signalHub.hasSignal(name);
+    if (this.#signalHub) {
+      return this.#signalHub.hasSignal(name);
+    }
+    return (
+      typeof name === 'string' &&
+      (Boolean(this.#script?.hasSignal(name)) || globalThis.Object.hasOwn(this.#ctor.signals, name))
+    );
   }
 
   hasUserSignal(name: string): boolean {
-    return this.#signalHub.hasUserSignal(name);
+    return this.#signalHub ? this.#signalHub.hasUserSignal(name) : false;
   }
 
   addUserSignal<Args extends Array<unknown> = Array<unknown>>(
     name: string,
     def: Omit<SignalDef<Args>, '_args'> = {},
   ): Signal<Args> {
-    return this.#signalHub.addUserSignal(name, def);
+    return this.#ensureSignalHub().addUserSignal(name, def);
   }
 
   removeUserSignal(name: string): boolean {
-    return this.#signalHub.removeUserSignal(name);
+    return this.#signalHub ? this.#signalHub.removeUserSignal(name) : false;
   }
 
   getSignalDefs(): NodeSignals {
-    return this.#signalHub.getSignalDefs();
+    if (this.#signalHub) {
+      return this.#signalHub.getSignalDefs();
+    }
+    const entries: Array<[string, SignalDef]> = Object.entries(this.#ctor.signals);
+    if (this.#script?.def.signals) {
+      entries.push(...Object.entries(this.#script.def.signals));
+    }
+    return Object.fromEntries(entries);
   }
 
   getActionDefs(): NodeActionMetaMap {
@@ -447,11 +592,11 @@ export class Node {
   }
 
   getSignal<K extends keyof this[typeof NODE_SIGNALS] & string>(name: K): ReadonlySignal<NodeSignalArgs<this, K>> {
-    return this.#signalHub.getReadonlySignal<NodeSignalArgs<this, K>>(name);
+    return this.#ensureSignalHub().getReadonlySignal<NodeSignalArgs<this, K>>(name);
   }
 
   getDynamicSignal(name: string): ReadonlySignal<Array<unknown>> {
-    return this.#signalHub.getDynamicSignal(name);
+    return this.#ensureSignalHub().getDynamicSignal(name);
   }
 
   connect<K extends keyof this[typeof NODE_SIGNALS] & string>(
@@ -459,7 +604,7 @@ export class Node {
     listener: SignalListener<NodeSignalArgs<this, K>>,
     options?: SignalConnectOptions,
   ): () => void {
-    return this.#signalHub.connect(signalName, listener, options);
+    return this.#ensureSignalHub().connect(signalName, listener, options);
   }
 
   connectDynamic(
@@ -467,17 +612,29 @@ export class Node {
     listener: SignalListener<Array<unknown>>,
     options?: SignalConnectOptions,
   ): () => void {
-    return this.#signalHub.connect(signalName, listener, options);
+    return this.#ensureSignalHub().connect(signalName, listener, options);
   }
 
   disconnect<K extends keyof this[typeof NODE_SIGNALS] & string>(
     signalName: K,
     listener: SignalListener<NodeSignalArgs<this, K>>,
   ): boolean {
+    if (!this.#signalHub) {
+      if (!this.hasSignal(signalName)) {
+        throw new TypeError(`${this.type} "${this.id}": unknown signal "${signalName}".`);
+      }
+      return false;
+    }
     return this.#signalHub.disconnect(signalName, listener);
   }
 
   disconnectDynamic(signalName: string, listener: SignalListener<Array<unknown>>): boolean {
+    if (!this.#signalHub) {
+      if (!this.hasSignal(signalName)) {
+        throw new TypeError(`${this.type} "${this.id}": unknown signal "${signalName}".`);
+      }
+      return false;
+    }
     return this.#signalHub.disconnect(signalName, listener);
   }
 
@@ -485,19 +642,31 @@ export class Node {
     signalName: K,
     ...args: NodeSignalArgs<this, K>
   ): void {
+    if (!this.#signalHub) {
+      if (!this.hasSignal(signalName)) {
+        throw new TypeError(`${this.type} "${this.id}": unknown signal "${signalName}".`);
+      }
+      return;
+    }
     this.#signalHub.emit(signalName, ...args);
   }
 
   emitDynamic(signalName: string, ...args: Array<unknown>): void {
+    if (!this.#signalHub) {
+      if (!this.hasSignal(signalName)) {
+        throw new TypeError(`${this.type} "${this.id}": unknown signal "${signalName}".`);
+      }
+      return;
+    }
     this.#signalHub.emit(signalName, ...args);
   }
 
   waitFor<K extends keyof this[typeof NODE_SIGNALS] & string>(signalName: K): Promise<NodeSignalArgs<this, K>> {
-    return this.#signalHub.waitFor<NodeSignalArgs<this, K>>(signalName);
+    return this.#ensureSignalHub().waitFor<NodeSignalArgs<this, K>>(signalName);
   }
 
   waitForDynamic(signalName: string): Promise<Array<unknown>> {
-    return this.#signalHub.waitFor<Array<unknown>>(signalName);
+    return this.#ensureSignalHub().waitFor<Array<unknown>>(signalName);
   }
 
   hasAction(name: string): boolean {
@@ -512,7 +681,7 @@ export class Node {
   }
 
   connectAction(connection: SignalConnectionData, options?: ConnectActionOptions): () => void {
-    return this.#connectionGraph.connectAction(connection, options);
+    return this.#ensureConnectionGraph().connectAction(connection, options);
   }
 
   replaceConnection(
@@ -520,23 +689,32 @@ export class Node {
     next: SignalConnectionData,
     options?: ConnectActionOptions,
   ): () => void {
+    if (!this.#connectionGraph) {
+      cloneSignalConnection(previous);
+      cloneSignalConnection(next);
+      throw new TypeError(`${this.type} "${this.id}": connection to replace was not found.`);
+    }
     return this.#connectionGraph.replaceConnection(previous, next, options);
   }
 
   disconnectAction(connection: SignalConnectionData): boolean {
+    if (!this.#connectionGraph) {
+      cloneSignalConnection(connection);
+      return false;
+    }
     return this.#connectionGraph.disconnectAction(connection);
   }
 
   clearConnections(): void {
-    this.#connectionGraph.clearConnections();
+    this.#connectionGraph?.clearConnections();
   }
 
   getIncomingConnections(): ReadonlyArray<BoundSignalConnection> {
-    return this.#connectionGraph.getIncomingConnections();
+    return this.#connectionGraph ? this.#connectionGraph.getIncomingConnections() : [];
   }
 
   getOutgoingConnections(): ReadonlyArray<BoundSignalConnection> {
-    return this.#connectionGraph.getOutgoingConnections();
+    return this.#connectionGraph ? this.#connectionGraph.getOutgoingConnections() : [];
   }
 
   #invokeActionDynamic(name: string, ...args: Array<unknown>): void {
@@ -659,7 +837,7 @@ export class Node {
     this.#children.splice(index, 0, child);
     child.#parent = this;
     publishChange({
-      notify: () => this.#childAddedSignal.emit(child),
+      notify: () => this.#childAddedSignal?.emit(child),
       sync: () => child.#syncTree(),
     });
   }
@@ -673,7 +851,7 @@ export class Node {
     child.#parent = undefined;
     NodeConnectionGraph.cleanupBrokenInSubtree(child);
     publishChange({
-      notify: () => this.#childRemovedSignal.emit(child),
+      notify: () => this.#childRemovedSignal?.emit(child),
       sync: () => child.#syncTree(),
     });
   }
@@ -707,28 +885,43 @@ export class Node {
     this.#inTree = active;
     if (active) {
       this.onEnterTree?.();
-      this.#script?.onEnterTree();
+      if (this.#inTree === active) {
+        this.#script?.onEnterTree();
+      }
     }
     // A hook may remove itself or a sibling. Visit the other original children exactly once.
-    for (const child of this.#children.slice()) {
-      child.#syncTree();
+    if (this.#children.length > 0) {
+      for (const child of this.#children.slice()) {
+        child.#syncTree();
+      }
     }
     if (this.#inTree !== active) {
       return;
     }
     if (!active) {
       this.onExitTree?.();
-      this.#script?.onExitTree();
-    } else if (!this.#ready) {
-      this.#ready = true;
-      this.onReady?.();
-      if (this.#script && !this.#scriptReady) {
+      if (this.#inTree === active) {
+        const current = this.#script;
+        if (current && this.#exitingScript !== current) {
+          this.#exitingScript = current;
+          try {
+            current.onExitTree();
+          } finally {
+            if (this.#exitingScript === current) {
+              this.#exitingScript = undefined;
+            }
+          }
+        }
+      }
+    } else {
+      if (!this.#ready) {
+        this.#ready = true;
+        this.onReady?.();
+      }
+      if (this.#inTree === active && this.#script && !this.#scriptReady) {
         this.#scriptReady = true;
         this.#script.onReady();
       }
-    } else if (this.#script && !this.#scriptReady) {
-      this.#scriptReady = true;
-      this.#script.onReady();
     }
   }
 

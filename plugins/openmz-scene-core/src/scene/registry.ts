@@ -2,7 +2,7 @@ import { Type } from 'typebox';
 import type { TObject } from 'typebox';
 import { Guard } from 'typebox/guard';
 import { Control } from '../node/control.ts';
-import { Node } from '../node/node.ts';
+import { getNodeChildrenInternal, Node } from '../node/node.ts';
 import type { NodeConstructor } from '../node/node.ts';
 import { Node2D } from '../node/node-2d.ts';
 import { Sprite2D } from '../node/sprite-2d.ts';
@@ -90,7 +90,7 @@ export class NodeRegistry {
           }
         }
       }
-      for (const child of node.children) {
+      for (const child of getNodeChildrenInternal(node)) {
         visit(child);
       }
     };

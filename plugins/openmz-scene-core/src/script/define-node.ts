@@ -2,7 +2,7 @@ import type { TSchema } from 'typebox';
 import { Guard } from 'typebox/guard';
 import { emitNodePropertyChanged, Node } from '../node/node.ts';
 import type { NodeConstructor } from '../node/node.ts';
-import { jsonEqual } from '../schema/schema.ts';
+import { cloneJsonFast, jsonEqual } from '../schema/schema.ts';
 import type { JsonValue } from '../schema/schema.ts';
 import type {
   ActionMapOf,
@@ -12,27 +12,122 @@ import type {
   NodeSignals,
   SignalMapOf,
 } from '../signal/signal.ts';
-import { cloneExportDefault, validateExportedValue } from './props.ts';
+import { cloneExportDefault, resolvePropValidator } from './props.ts';
 import type { ExportedProps, NodeExports } from './props.ts';
 
-const generatedSetters = new WeakMap<object, TSchema>();
+interface GeneratedPropMeta {
+  readonly schema: TSchema;
+  readonly primitive: boolean;
+  readonly returnsFreshObject: boolean;
+}
 
-export function writeExportedValue(node: Node, key: string, schema: TSchema, value: unknown): boolean {
-  // A handwritten export can shadow an inherited generated setter.
-  for (let proto: unknown = node; Guard.IsObject(proto); proto = Object.getPrototypeOf(proto)) {
-    const descriptor: { set?: (this: Node, value: unknown) => void } | undefined = Object.getOwnPropertyDescriptor(
-      proto,
-      key,
-    );
+interface CachedAccessor {
+  readonly getter?: (this: Node) => JsonValue | undefined;
+  readonly getterMeta?: GeneratedPropMeta;
+  readonly setter?: (this: Node, value: unknown) => void;
+  readonly setterMeta?: GeneratedPropMeta;
+}
+
+export interface GeneratedReadResult {
+  readonly value: JsonValue;
+  readonly primitive: boolean;
+}
+
+const generatedSetters = new WeakMap<object, GeneratedPropMeta>();
+const generatedGetters = new WeakMap<object, GeneratedPropMeta>();
+const accessorCache = new WeakMap<object, Map<string, CachedAccessor | null>>();
+
+function resolveCachedAccessor(node: Node, key: string): CachedAccessor | null {
+  const proto: unknown = Object.getPrototypeOf(node);
+  if (!Guard.IsObject(proto)) {
+    return null;
+  }
+  let byKey = accessorCache.get(proto);
+  if (byKey) {
+    const cached = byKey.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+  }
+  let found: CachedAccessor | null = null;
+  for (let current: unknown = proto; Guard.IsObject(current); current = Object.getPrototypeOf(current)) {
+    const descriptor: { get?: () => JsonValue | undefined; set?: (this: Node, value: unknown) => void } | undefined =
+      Object.getOwnPropertyDescriptor(current, key);
     if (descriptor) {
-      if (descriptor.set && generatedSetters.get(descriptor.set) === schema) {
-        descriptor.set.call(node, value);
-        return true;
-      }
+      const getterMeta = descriptor.get ? generatedGetters.get(descriptor.get) : undefined;
+      const setterMeta = descriptor.set ? generatedSetters.get(descriptor.set) : undefined;
+      found = {
+        getter: getterMeta ? descriptor.get : undefined,
+        getterMeta,
+        setter: descriptor.set,
+        setterMeta,
+      };
       break;
     }
   }
-  return Reflect.set(node, key, validateExportedValue(schema, value, key, node.type));
+  if (!byKey) {
+    byKey = new Map();
+    accessorCache.set(proto, byKey);
+  }
+  byKey.set(key, found);
+  return found;
+}
+
+/** @internal Read a validated generated slot directly when `node[key]` matches `schema`. */
+export function readGeneratedExportValue(node: Node, key: string, schema: TSchema): GeneratedReadResult | undefined {
+  if (globalThis.Object.hasOwn(node, key)) {
+    return undefined;
+  }
+  const accessor = resolveCachedAccessor(node, key);
+  if (!accessor?.getter || !accessor.getterMeta || accessor.getterMeta.schema !== schema) {
+    return undefined;
+  }
+  const value = accessor.getter.call(node);
+  if (value === undefined) {
+    return undefined;
+  }
+  return { value, primitive: accessor.getterMeta.primitive };
+}
+
+export function writeExportedValue(node: Node, key: string, schema: TSchema, value: unknown): boolean {
+  // A handwritten export can shadow an inherited generated setter.
+  if (!globalThis.Object.hasOwn(node, key)) {
+    const accessor = resolveCachedAccessor(node, key);
+    if (accessor?.setter && accessor.setterMeta && accessor.setterMeta.schema === schema) {
+      accessor.setter.call(node, value);
+      return true;
+    }
+  }
+  const validator = resolvePropValidator(schema);
+  return Reflect.set(node, key, validator.validate(value, key, node.type));
+}
+
+/** @internal Write an already-parsed JsonValue, cloning mutable objects when reading from a shared template. */
+export function writeValidatedExportedValue(
+  node: Node,
+  key: string,
+  schema: TSchema,
+  value: JsonValue,
+  cloneNonFresh: boolean,
+): boolean {
+  if (!globalThis.Object.hasOwn(node, key)) {
+    const accessor = resolveCachedAccessor(node, key);
+    if (accessor?.setter && accessor.setterMeta && accessor.setterMeta.schema === schema) {
+      const nextInput =
+        cloneNonFresh && !accessor.setterMeta.returnsFreshObject && value !== null && typeof value === 'object'
+          ? cloneJsonFast(value)
+          : value;
+      accessor.setter.call(node, nextInput);
+      return true;
+    }
+  }
+  const validator = resolvePropValidator(schema);
+  const validated = validator.validate(value, key, node.type);
+  const finalValue =
+    cloneNonFresh && !validator.returnsFreshObject && validated !== null && typeof validated === 'object'
+      ? cloneJsonFast(validated)
+      : validated;
+  return Reflect.set(node, key, finalValue);
 }
 
 export const RESERVED_NODE_KEYS = new Set<string>([
@@ -209,50 +304,63 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
   const ownDefaults = ownEntries.map(([key, schema]) => {
     const value = cloneExportDefault(schema, key, options.type);
     const isPrimitive = value === null || typeof value !== 'object';
-    return [key, value, isPrimitive] as const;
+    return [value, isPrimitive] as const;
   });
-
-  const slots = new WeakMap<Node, Map<string, JsonValue>>();
+  const slotCount = ownDefaults.length;
 
   class DefinedNode extends BaseClass {
     static override readonly type: string = options.type;
     static override readonly exports: NodeExports = mergedExports;
     static override readonly signals: NodeSignals = mergedSignals;
     static override readonly actions: NodeActions<Node> = mergedActions;
+    readonly #slots: Array<JsonValue> | undefined;
 
     constructor(id: string) {
       super(id);
-      const values = new Map<string, JsonValue>();
-      for (const [key, defaultValue, isPrimitive] of ownDefaults) {
-        values.set(key, isPrimitive ? defaultValue : structuredClone(defaultValue));
+      if (slotCount > 0) {
+        const values = new Array<JsonValue>(slotCount);
+        for (let i = 0; i < slotCount; i++) {
+          const [defaultValue, isPrimitive] = ownDefaults[i];
+          values[i] = isPrimitive ? defaultValue : cloneJsonFast(defaultValue);
+        }
+        this.#slots = values;
       }
-      slots.set(this, values);
+    }
+
+    static installAccessors(): void {
+      for (let index = 0; index < ownEntries.length; index++) {
+        const [key, schema] = ownEntries[index];
+        const { validate, primitive, returnsFreshObject } = resolvePropValidator(schema);
+        const meta: GeneratedPropMeta = { schema, primitive, returnsFreshObject };
+        function get(this: DefinedNode): JsonValue | undefined {
+          return this.#slots?.[index];
+        }
+        function set(this: DefinedNode, rawValue: unknown): void {
+          const values = this.#slots;
+          if (!values) {
+            throw new TypeError(`Cannot set exported property "${key}" on uninitialized ${options.type}.`);
+          }
+          const nextValue = validate(rawValue, key, this.type);
+          const currentValue = values[index];
+          if (primitive ? !Object.is(currentValue, nextValue) : !jsonEqual(currentValue, nextValue)) {
+            values[index] = nextValue;
+            emitNodePropertyChanged(this, key);
+          }
+        }
+        generatedGetters.set(get, meta);
+        generatedSetters.set(set, meta);
+        Object.defineProperty(DefinedNode.prototype, key, {
+          configurable: true,
+          get,
+          set,
+        });
+      }
     }
   }
 
   Object.defineProperty(DefinedNode, 'name', { value: options.type });
-
-  for (const [key, schema] of ownEntries) {
-    function set(this: Node, rawValue: unknown): void {
-      const values = slots.get(this);
-      if (!values) {
-        throw new TypeError(`Cannot set exported property "${key}" on uninitialized ${options.type}.`);
-      }
-      const nextValue = validateExportedValue(schema, rawValue, key, this.type);
-      const currentValue = values.get(key);
-      if (!jsonEqual(currentValue, nextValue)) {
-        values.set(key, nextValue);
-        emitNodePropertyChanged(this, key);
-      }
-    }
-    generatedSetters.set(set, schema);
-    Object.defineProperty(DefinedNode.prototype, key, {
-      configurable: true,
-      get(this: Node) {
-        return slots.get(this)?.get(key);
-      },
-      set,
-    });
+  if (slotCount > 0) {
+    DefinedNode.installAccessors();
   }
 
   return DefinedNode;

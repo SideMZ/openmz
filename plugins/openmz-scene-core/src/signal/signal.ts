@@ -64,25 +64,21 @@ interface ListenerEntry<Args extends Array<unknown>> {
   cancelled: boolean;
 }
 
-interface DeferredDelivery {
-  readonly run: () => void;
-}
-
-const deferredQueue: Array<DeferredDelivery> = [];
+const deferredQueue: Array<() => void> = [];
 let deferredScheduled = false;
 
 export function flushDeferredSignals(): void {
   deferredScheduled = false;
   while (deferredQueue.length > 0) {
     const batch = deferredQueue.splice(0, deferredQueue.length);
-    for (const item of batch) {
-      item.run();
+    for (const run of batch) {
+      run();
     }
   }
 }
 
 function enqueueDeferred(run: () => void): void {
-  deferredQueue.push({ run });
+  deferredQueue.push(run);
   if (!deferredScheduled) {
     deferredScheduled = true;
     queueMicrotask(flushDeferredSignals);
@@ -91,34 +87,66 @@ function enqueueDeferred(run: () => void): void {
 
 export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(meta?: Meta): Signal<Args, Meta> {
   const entries = new Map<SignalListener<Args>, ListenerEntry<Args>>();
+  let pendingOneShots: Map<SignalListener<Args>, Set<ListenerEntry<Args>>> | undefined;
 
   let clearGeneration = 0;
 
-  function disconnect(listener: SignalListener<Args>): boolean {
-    const entry = entries.get(listener);
-    if (!entry) {
-      return false;
+  function removePendingOneShot(entry: ListenerEntry<Args>): void {
+    const set = pendingOneShots?.get(entry.listener);
+    if (set) {
+      set.delete(entry);
+      if (set.size === 0) {
+        pendingOneShots?.delete(entry.listener);
+      }
     }
+  }
+
+  function unbindEntry(entry: ListenerEntry<Args>): void {
     entry.cancelled = true;
-    entries.delete(listener);
-    return true;
+    if (entries.get(entry.listener) === entry) {
+      entries.delete(entry.listener);
+    }
+    if (pendingOneShots) {
+      removePendingOneShot(entry);
+    }
+  }
+
+  function disconnect(listener: SignalListener<Args>): boolean {
+    let removed = false;
+    const entry = entries.get(listener);
+    if (entry) {
+      entry.cancelled = true;
+      entries.delete(listener);
+      removed = true;
+    }
+    const pending = pendingOneShots?.get(listener);
+    if (pending) {
+      for (const pendingEntry of pending) {
+        pendingEntry.cancelled = true;
+      }
+      pendingOneShots?.delete(listener);
+      removed = true;
+    }
+    return removed;
   }
 
   function connect(listener: SignalListener<Args>, options?: SignalConnectOptions): () => void {
-    const existing = entries.get(listener);
-    if (existing) {
-      existing.oneShot = Boolean(options?.oneShot);
-      existing.deferred = Boolean(options?.deferred);
+    let entry = entries.get(listener);
+    if (entry) {
+      entry.oneShot = Boolean(options?.oneShot);
+      entry.deferred = Boolean(options?.deferred);
     } else {
-      entries.set(listener, {
+      entry = {
         listener,
         oneShot: Boolean(options?.oneShot),
         deferred: Boolean(options?.deferred),
         cancelled: false,
-      });
+      };
+      entries.set(listener, entry);
     }
+    const boundEntry = entry;
     return () => {
-      disconnect(listener);
+      unbindEntry(boundEntry);
     };
   }
 
@@ -161,7 +189,19 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
     }
     if (entry.deferred) {
       const generation = clearGeneration;
+      if (entry.oneShot) {
+        const map = (pendingOneShots ??= new Map<SignalListener<Args>, Set<ListenerEntry<Args>>>());
+        let set = map.get(entry.listener);
+        if (!set) {
+          set = new Set<ListenerEntry<Args>>();
+          map.set(entry.listener, set);
+        }
+        set.add(entry);
+      }
       enqueueDeferred(() => {
+        if (entry.oneShot && pendingOneShots) {
+          removePendingOneShot(entry);
+        }
         if (!entry.cancelled && generation === clearGeneration) {
           entry.listener(...args);
         }
@@ -177,6 +217,14 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
       entry.cancelled = true;
     }
     entries.clear();
+    if (pendingOneShots) {
+      for (const set of pendingOneShots.values()) {
+        for (const entry of set) {
+          entry.cancelled = true;
+        }
+      }
+      pendingOneShots.clear();
+    }
   }
 
   return Object.freeze({

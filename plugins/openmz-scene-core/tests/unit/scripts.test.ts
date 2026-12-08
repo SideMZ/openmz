@@ -3,7 +3,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { defineScript, defineSignal, Game_SceneCore, Node, Node2D, Prop, ResourceManager } from '../../src/api.ts';
+import {
+  cloneNodeScript,
+  defineScript,
+  defineSignal,
+  Game_SceneCore,
+  Node,
+  Node2D,
+  Prop,
+  ResourceManager,
+} from '../../src/api.ts';
 import type { SceneNodeData } from '../../src/api.ts';
 
 class SwitchNode extends Node.make({
@@ -199,15 +208,18 @@ describe('node scripts (script: { source, props? })', () => {
       children: [{ type: 'SwitchNode', id: 'btn', props: {}, children: [] }],
     });
 
-    const root = scene.instantiate({
-      type: 'Node2D',
-      id: 'map',
-      props: {},
-      children: [
-        { id: 'p1', scene: 'res://prefabs/panel.json', script: { source: 'listener', props: { tag: 'custom' } } },
-        { id: 'p2', scene: 'res://prefabs/panel.json' },
-      ],
-    });
+    const root = scene.instantiate(
+      {
+        type: 'Node2D',
+        id: 'map',
+        props: {},
+        children: [
+          { id: 'p1', scene: 'res://prefabs/panel.json', script: { source: 'listener', props: { tag: 'custom' } } },
+          { id: 'p2', scene: 'res://prefabs/panel.json' },
+        ],
+      },
+      { trackInstance: true },
+    );
 
     const p1 = root.getNode('p1');
     const btn1 = root.getNode('p1/btn');
@@ -414,5 +426,105 @@ describe('node scripts (script: { source, props? })', () => {
 
     root.addChild(child);
     expect(events).toEqual(['enter', 'ready']);
+  });
+
+  it('handles lifecycle reentrancy in attachScript, detachScript, and #syncTree without crashes or stale events', () => {
+    const root = new Node2D('root');
+    root.activateTree();
+
+    // 1. onEnterTree detaching itself must not throw or call onReady or emit stale scriptChanged.
+    const nodeA = root.addChild(new Node2D('a'));
+    const readyA = vi.fn();
+    const changesA: Array<string | undefined> = [];
+    nodeA.scriptChanged.connect((src) => changesA.push(src));
+    nodeA.attachScript(
+      'selfDetach',
+      defineScript({
+        onEnterTree(ctx) {
+          ctx.node.detachScript();
+        },
+        onReady: readyA,
+      }),
+    );
+    expect(readyA).not.toHaveBeenCalled();
+    expect(nodeA.scriptSource).toBeUndefined();
+    expect(changesA).toEqual([undefined]);
+
+    // 2. onEnterTree removing node from tree must not call onReady on detached node.
+    const nodeB = root.addChild(new Node2D('b'));
+    const readyB = vi.fn();
+    nodeB.attachScript(
+      'selfRemove',
+      defineScript({
+        onEnterTree(ctx) {
+          ctx.node.parent?.removeChild(ctx.node);
+        },
+        onReady: readyB,
+      }),
+    );
+    expect(readyB).not.toHaveBeenCalled();
+    expect(nodeB.parent).toBeUndefined();
+
+    // 3. onEnterTree replacing itself with another script must not emit stale outer scriptChanged.
+    const nodeC = root.addChild(new Node2D('c'));
+    const readyOld = vi.fn();
+    const readyNew = vi.fn();
+    const changesC: Array<string | undefined> = [];
+    nodeC.scriptChanged.connect((src) => changesC.push(src));
+    const replacement = defineScript({ onReady: readyNew });
+    nodeC.attachScript(
+      'first',
+      defineScript({
+        onEnterTree(ctx) {
+          ctx.node.attachScript('second', replacement);
+        },
+        onReady: readyOld,
+      }),
+    );
+    expect(readyOld).not.toHaveBeenCalled();
+    expect(readyNew).toHaveBeenCalledOnce();
+    expect(nodeC.scriptSource).toBe('second');
+    expect(changesC).toEqual(['second']);
+
+    // 4. onExitTree reentering detachScript must not recurse infinitely or double-emit.
+    const nodeD = root.addChild(new Node2D('d'));
+    const exitCalls = vi.fn();
+    const changesD: Array<string | undefined> = [];
+    nodeD.scriptChanged.connect((src) => changesD.push(src));
+    nodeD.attachScript(
+      'reentrantExit',
+      defineScript({
+        onExitTree(ctx) {
+          exitCalls();
+          ctx.node.detachScript();
+        },
+      }),
+    );
+    expect(nodeD.detachScript()).toBe(true);
+    expect(exitCalls).toHaveBeenCalledOnce();
+    expect(changesD).toEqual(['reentrantExit', undefined]);
+
+    // 5. #syncTree: node hooks changing tree membership guard subsequent script hooks.
+    const nodeE = new Node2D('e');
+    const scriptEnterE = vi.fn();
+    const scriptReadyE = vi.fn();
+    nodeE.onEnterTree = () => root.removeChild(nodeE);
+    nodeE.attachScript('guarded', defineScript({ onEnterTree: scriptEnterE, onReady: scriptReadyE }));
+    root.addChild(nodeE);
+    expect(scriptEnterE).not.toHaveBeenCalled();
+    expect(scriptReadyE).not.toHaveBeenCalled();
+
+    const nodeF = new Node2D('f');
+    const scriptReadyF = vi.fn();
+    nodeF.onReady = () => root.removeChild(nodeF);
+    nodeF.attachScript('guardedReady', defineScript({ onReady: scriptReadyF }));
+    root.addChild(nodeF);
+    expect(scriptReadyF).not.toHaveBeenCalled();
+  });
+
+  it('reports script-specific error messages when cloneNodeScript receives invalid props', () => {
+    expect(() => cloneNodeScript({ source: 'valid', props: 123 })).toThrow(/script object/i);
+    expect(() => cloneNodeScript({ source: 'valid', props: 123 })).not.toThrow(/scene node/i);
+    expect(() => cloneNodeScript({ source: 'valid', props: { bad: Number.NaN } })).toThrow(/script object/i);
   });
 });

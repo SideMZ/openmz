@@ -18,8 +18,8 @@ import { Format } from 'typebox/format';
 import { Guard } from 'typebox/guard';
 import { Check, Create, Errors } from 'typebox/value';
 import { resolveResourceUri } from '../resource/uri.ts';
-import { checkContainers, isJsonValue } from '../schema/schema.ts';
-import type { JsonValue } from '../schema/schema.ts';
+import { checkContainers, cloneJsonFast, isJsonValue } from '../schema/schema.ts';
+import type { JsonObject, JsonValue } from '../schema/schema.ts';
 
 export type NodeExports = Readonly<Record<string, TSchema>>;
 
@@ -103,9 +103,17 @@ type SchemaMetaPatch = {
   'x-editor'?: EditorFieldMeta;
 };
 
-interface PropRuntime {
+export interface PropRuntime {
   readonly fastCheck?: (value: unknown, propertyName: string, nodeType: string) => JsonValue;
   readonly normalize?: (value: JsonValue) => JsonValue;
+  readonly primitive?: boolean;
+  readonly returnsFreshObject?: boolean;
+}
+
+export interface ResolvedPropValidator {
+  readonly validate: (value: unknown, propertyName: string, nodeType: string) => JsonValue;
+  readonly primitive: boolean;
+  readonly returnsFreshObject: boolean;
 }
 
 const propRuntimes = new WeakMap<TSchema, PropRuntime>();
@@ -191,13 +199,13 @@ function buildStringSchemaOptions(options?: PropStringOptions): StringSchemaOpti
 
 function checkSchemaValue(schema: TSchema, value: unknown, propertyName: string, nodeType: string): JsonValue {
   const label = `${nodeType}.${propertyName}`;
-  checkContainers(value, label);
+  const validJson = checkContainers(value, label);
   if (!Check(schema, value)) {
     const [first] = Errors(schema, value);
     const detail = first?.message ? ` (${first.message})` : '';
     throw new TypeError(`${label}: invalid value${detail}.`);
   }
-  if (!isJsonValue(value)) {
+  if (!validJson) {
     throw new TypeError(`${label}: expected a JSON value.`);
   }
   return value;
@@ -206,74 +214,107 @@ function checkSchemaValue(schema: TSchema, value: unknown, propertyName: string,
 function checkNumberRange(
   value: number,
   schema: TNumber | TInteger,
-  options: PropNumberOptions | undefined,
+  min: number | undefined,
+  max: number | undefined,
+  multipleOf: number | undefined,
   label: string,
 ): void {
-  if (options?.min !== undefined && options?.max !== undefined && (value < options.min || value > options.max)) {
-    throw new RangeError(`${label} must be between ${options.min} and ${options.max}.`);
+  if (min !== undefined && max !== undefined && (value < min || value > max)) {
+    throw new RangeError(`${label} must be between ${min} and ${max}.`);
   }
-  if (options?.min !== undefined && value < options.min) {
-    throw new RangeError(`${label} must be at least ${options.min}.`);
+  if (min !== undefined && value < min) {
+    throw new RangeError(`${label} must be at least ${min}.`);
   }
-  if (options?.max !== undefined && value > options.max) {
-    throw new RangeError(`${label} must be at most ${options.max}.`);
+  if (max !== undefined && value > max) {
+    throw new RangeError(`${label} must be at most ${max}.`);
   }
-  if (options?.multipleOf !== undefined && !Check(schema, value)) {
-    throw new RangeError(`${label} must be a multiple of ${options.multipleOf}.`);
+  if (multipleOf !== undefined && !Check(schema, value)) {
+    throw new RangeError(`${label} must be a multiple of ${multipleOf}.`);
   }
 }
 
-function applyMeta<T extends TSchema>(schema: T, options?: PropMetaOptions<Static<T>>): T;
-function applyMeta(schema: TSchema, options?: PropMetaOptions<unknown>): TSchema {
+function finishProp<T extends TSchema>(
+  schema: T,
+  baseRuntime: PropRuntime | undefined,
+  options: PropMetaOptions<Static<T>> | undefined,
+  cloneSchema: boolean,
+): T;
+function finishProp(
+  schema: TSchema,
+  baseRuntime: PropRuntime | undefined,
+  options: PropMetaOptions<unknown> | undefined,
+  cloneSchema: boolean,
+): TSchema {
   const patch: SchemaMetaPatch = {};
+  let hasPatch = false;
   if (options?.title !== undefined) {
     patch.title = options.title;
+    hasPatch = true;
   }
   if (options?.description !== undefined) {
     patch.description = options.description;
+    hasPatch = true;
   }
   if (options && 'default' in options && options.default !== undefined) {
     patch.default = options.default;
+    hasPatch = true;
   }
   const nextEditor = buildEditorMeta(options);
   if (nextEditor) {
     const existing = getEditorMeta(schema);
     patch['x-editor'] = existing ? { ...existing, ...nextEditor } : nextEditor;
+    hasPatch = true;
   }
 
-  const cloned: TSchema = Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(schema)), patch);
-  const prevRuntime = propRuntimes.get(schema);
+  const target: TSchema = cloneSchema
+    ? Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(schema)), patch)
+    : hasPatch
+      ? Object.assign(schema, patch)
+      : schema;
+
   const customValidate = options?.validate;
   const customNormalize = options?.normalize;
-  if (prevRuntime || customValidate || customNormalize) {
-    propRuntimes.set(cloned, {
-      fastCheck:
-        prevRuntime?.fastCheck || customValidate
-          ? (value, propertyName, nodeType) => {
-              const checked = prevRuntime?.fastCheck
-                ? prevRuntime.fastCheck(value, propertyName, nodeType)
-                : checkSchemaValue(schema, value, propertyName, nodeType);
-              customValidate?.(checked, propertyName, nodeType);
-              return checked;
-            }
-          : undefined,
-      normalize:
-        prevRuntime?.normalize || customNormalize
-          ? (value) => {
-              const base = prevRuntime?.normalize ? prevRuntime.normalize(value) : value;
-              if (!customNormalize) {
-                return base;
-              }
-              const normalized = customNormalize(base);
-              if (!isJsonValue(normalized)) {
-                throw new TypeError('Normalized exported property must be a JSON value.');
-              }
-              return normalized;
-            }
-          : undefined,
+  if (baseRuntime || customValidate || customNormalize) {
+    const prevFastCheck = baseRuntime?.fastCheck;
+    const prevNormalize = baseRuntime?.normalize;
+    const fastCheck = customValidate
+      ? (value: unknown, propertyName: string, nodeType: string): JsonValue => {
+          const checked = prevFastCheck
+            ? prevFastCheck(value, propertyName, nodeType)
+            : checkSchemaValue(schema, value, propertyName, nodeType);
+          customValidate(checked, propertyName, nodeType);
+          return checked;
+        }
+      : prevFastCheck;
+    const normalize = customNormalize
+      ? (value: JsonValue): JsonValue => {
+          const base = prevNormalize ? prevNormalize(value) : value;
+          const normalized = customNormalize(base);
+          if (!isJsonValue(normalized)) {
+            throw new TypeError('Normalized exported property must be a JSON value.');
+          }
+          return normalized;
+        }
+      : prevNormalize;
+    propRuntimes.set(target, {
+      fastCheck,
+      normalize,
+      primitive: customNormalize ? false : baseRuntime?.primitive,
+      returnsFreshObject: customNormalize ? false : baseRuntime?.returnsFreshObject,
     });
   }
-  return cloned;
+  return target;
+}
+
+/** @internal Attach a trusted runtime to a newly constructed schema without cloning twice. */
+export function defineInternalProp<T extends TSchema>(
+  schema: T,
+  runtime?: PropRuntime,
+  options?: PropMetaOptions<Static<T>>,
+): T {
+  const existing = propRuntimes.get(schema);
+  const merged = existing && runtime ? { ...existing, ...runtime } : (runtime ?? existing);
+  return finishProp(schema, merged, options, false);
 }
 
 export function getEditorMeta(schema: TSchema): EditorFieldMeta | undefined {
@@ -282,6 +323,27 @@ export function getEditorMeta(schema: TSchema): EditorFieldMeta | undefined {
   }
   const meta = schema['x-editor'];
   return isEditorFieldMeta(meta) ? meta : undefined;
+}
+
+export function resolvePropValidator(schema: TSchema): ResolvedPropValidator {
+  const runtime = propRuntimes.get(schema);
+  const fastCheck = runtime?.fastCheck;
+  const normalize = runtime?.normalize;
+  const validate = fastCheck
+    ? normalize
+      ? (value: unknown, propertyName: string, nodeType: string): JsonValue =>
+          normalize(fastCheck(value, propertyName, nodeType))
+      : fastCheck
+    : normalize
+      ? (value: unknown, propertyName: string, nodeType: string): JsonValue =>
+          normalize(checkSchemaValue(schema, value, propertyName, nodeType))
+      : (value: unknown, propertyName: string, nodeType: string): JsonValue =>
+          checkSchemaValue(schema, value, propertyName, nodeType);
+  return {
+    validate,
+    primitive: Boolean(runtime?.primitive),
+    returnsFreshObject: Boolean(runtime?.returnsFreshObject),
+  };
 }
 
 export function validateExportedValue(
@@ -298,91 +360,137 @@ export function validateExportedValue(
 }
 
 export function cloneExportDefault(schema: TSchema, propertyName: string, nodeType: string): JsonValue {
-  const raw: unknown = Guard.HasPropertyKey(schema, 'default') ? structuredClone(schema.default) : Create(schema);
+  const raw: unknown = Guard.HasPropertyKey(schema, 'default')
+    ? isJsonValue(schema.default)
+      ? cloneJsonFast(schema.default)
+      : schema.default
+    : Create(schema);
   return validateExportedValue(schema, raw, propertyName, nodeType);
 }
 
 export const Prop = {
   int(options?: PropNumberOptions): TInteger {
     const schema = Type.Integer(buildNumberSchemaOptions(options));
-    propRuntimes.set(schema, {
-      fastCheck(value, propertyName, nodeType) {
-        const label = `${nodeType}.${propertyName}`;
-        if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
-          throw new TypeError(`${label} must be an integer.`);
-        }
-        checkNumberRange(value, schema, options, label);
-        return value;
+    const min = options?.min;
+    const max = options?.max;
+    const multipleOf = options?.multipleOf;
+    const hasRange = min !== undefined || max !== undefined || multipleOf !== undefined;
+    return finishProp(
+      schema,
+      {
+        primitive: true,
+        fastCheck: hasRange
+          ? (value, propertyName, nodeType) => {
+              const label = `${nodeType}.${propertyName}`;
+              if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+                throw new TypeError(`${label} must be an integer.`);
+              }
+              checkNumberRange(value, schema, min, max, multipleOf, label);
+              return value;
+            }
+          : (value, propertyName, nodeType) => {
+              if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+                throw new TypeError(`${nodeType}.${propertyName} must be an integer.`);
+              }
+              return value;
+            },
       },
-    });
-    return applyMeta(schema, options);
+      options,
+      false,
+    );
   },
 
   number(options?: PropNumberOptions): TNumber {
     const schema = Type.Number(buildNumberSchemaOptions(options));
-    propRuntimes.set(schema, {
-      fastCheck(value, propertyName, nodeType) {
-        const label = `${nodeType}.${propertyName}`;
-        if (typeof value !== 'number' || !Number.isFinite(value)) {
-          throw new TypeError(`${label} must be a finite number.`);
-        }
-        checkNumberRange(value, schema, options, label);
-        return value;
+    const min = options?.min;
+    const max = options?.max;
+    const multipleOf = options?.multipleOf;
+    const hasRange = min !== undefined || max !== undefined || multipleOf !== undefined;
+    return finishProp(
+      schema,
+      {
+        primitive: true,
+        fastCheck: hasRange
+          ? (value, propertyName, nodeType) => {
+              const label = `${nodeType}.${propertyName}`;
+              if (typeof value !== 'number' || !Number.isFinite(value)) {
+                throw new TypeError(`${label} must be a finite number.`);
+              }
+              checkNumberRange(value, schema, min, max, multipleOf, label);
+              return value;
+            }
+          : (value, propertyName, nodeType) => {
+              if (typeof value !== 'number' || !Number.isFinite(value)) {
+                throw new TypeError(`${nodeType}.${propertyName} must be a finite number.`);
+              }
+              return value;
+            },
       },
-    });
-    return applyMeta(schema, options);
+      options,
+      false,
+    );
   },
 
   bool(options?: PropMetaOptions<boolean>): TBoolean {
     const schema = Type.Boolean();
-    propRuntimes.set(schema, {
-      fastCheck(value, propertyName, nodeType) {
-        if (typeof value !== 'boolean') {
-          throw new TypeError(`${nodeType}.${propertyName} must be a boolean.`);
-        }
-        return value;
+    return finishProp(
+      schema,
+      {
+        primitive: true,
+        fastCheck(value, propertyName, nodeType) {
+          if (typeof value !== 'boolean') {
+            throw new TypeError(`${nodeType}.${propertyName} must be a boolean.`);
+          }
+          return value;
+        },
       },
-    });
-    return applyMeta(schema, options);
+      options,
+      false,
+    );
   },
 
   string(options?: PropStringOptions): TString {
     const schema = Type.String(buildStringSchemaOptions(options));
-    const regex = options?.pattern !== undefined ? new RegExp(options.pattern, 'u') : undefined;
-    propRuntimes.set(schema, {
-      fastCheck(value, propertyName, nodeType) {
-        const label = `${nodeType}.${propertyName}`;
-        if (typeof value !== 'string') {
-          throw new TypeError(`${label} must be a string.`);
-        }
-        if (options?.minLength !== undefined && value.length < options.minLength) {
-          throw new RangeError(`${label} must be at least ${options.minLength} characters.`);
-        }
-        if (options?.maxLength !== undefined && value.length > options.maxLength) {
-          throw new RangeError(`${label} must be at most ${options.maxLength} characters.`);
-        }
-        if (regex && !regex.test(value)) {
-          throw new TypeError(`${label} does not match pattern ${options?.pattern}.`);
-        }
-        return value;
+    const minLength = options?.minLength;
+    const maxLength = options?.maxLength;
+    const pattern = options?.pattern;
+    const regex = pattern !== undefined ? new RegExp(pattern, 'u') : undefined;
+    const hasConstraints = minLength !== undefined || maxLength !== undefined || regex !== undefined;
+    return finishProp(
+      schema,
+      {
+        primitive: true,
+        fastCheck: hasConstraints
+          ? (value, propertyName, nodeType) => {
+              const label = `${nodeType}.${propertyName}`;
+              if (typeof value !== 'string') {
+                throw new TypeError(`${label} must be a string.`);
+              }
+              if (minLength !== undefined && value.length < minLength) {
+                throw new RangeError(`${label} must be at least ${minLength} characters.`);
+              }
+              if (maxLength !== undefined && value.length > maxLength) {
+                throw new RangeError(`${label} must be at most ${maxLength} characters.`);
+              }
+              if (regex && !regex.test(value)) {
+                throw new TypeError(`${label} does not match pattern ${pattern}.`);
+              }
+              return value;
+            }
+          : (value, propertyName, nodeType) => {
+              if (typeof value !== 'string') {
+                throw new TypeError(`${nodeType}.${propertyName} must be a string.`);
+              }
+              return value;
+            },
       },
-    });
-    return applyMeta(schema, options);
+      options,
+      false,
+    );
   },
 
   resource(options?: PropResourceOptions): TString {
     const schema = Type.String({ format: RESOURCE_URI_FORMAT });
-    propRuntimes.set(schema, {
-      fastCheck(value, propertyName, nodeType) {
-        if (typeof value !== 'string') {
-          throw new TypeError(`${nodeType}.${propertyName} must be a string.`);
-        }
-        if (value !== '') {
-          resolveResourceUri(value, '');
-        }
-        return value;
-      },
-    });
     const resource: MutableEditorResourceMeta = {};
     if (options?.kind !== undefined) {
       resource.kind = options.kind;
@@ -391,11 +499,27 @@ export const Prop = {
       resource.accept = options.accept;
     }
     const resourceMeta = Object.keys(resource).length ? resource : undefined;
-    return applyMeta(schema, {
-      ...options,
-      widget: 'resource',
-      resource: resourceMeta,
-    });
+    return finishProp(
+      schema,
+      {
+        primitive: true,
+        fastCheck(value, propertyName, nodeType) {
+          if (typeof value !== 'string') {
+            throw new TypeError(`${nodeType}.${propertyName} must be a string.`);
+          }
+          if (value !== '') {
+            resolveResourceUri(value, '');
+          }
+          return value;
+        },
+      },
+      {
+        ...options,
+        widget: 'resource',
+        resource: resourceMeta,
+      },
+      false,
+    );
   },
 
   angle(options?: PropNumberOptions): TNumber {
@@ -419,84 +543,115 @@ export const Prop = {
   ): TEnum<Values> {
     const allowed = new Set<TEnumValue>(values);
     const schema = Type.Enum(values);
-    propRuntimes.set(schema, {
-      fastCheck(value, propertyName, nodeType) {
-        if ((typeof value !== 'string' && typeof value !== 'number') || !allowed.has(value)) {
-          throw new TypeError(`${nodeType}.${propertyName} must be one of: ${values.join(', ')}.`);
-        }
-        return value;
+    return finishProp(
+      schema,
+      {
+        primitive: true,
+        fastCheck(value, propertyName, nodeType) {
+          if ((typeof value !== 'string' && typeof value !== 'number') || !allowed.has(value)) {
+            throw new TypeError(`${nodeType}.${propertyName} must be one of: ${values.join(', ')}.`);
+          }
+          return value;
+        },
       },
-    });
-    return applyMeta(schema, options);
+      options,
+      false,
+    );
   },
 
   nullable<T extends TSchema>(inner: T, options?: PropMetaOptions<Static<T> | null>): TUnion<[T, TNull]> {
     const innerRuntime = propRuntimes.get(inner);
     const schema = Type.Union([inner, Type.Null()]);
-    propRuntimes.set(schema, {
-      fastCheck(value, propertyName, nodeType) {
-        if (value === null) {
-          return null;
-        }
-        return innerRuntime?.fastCheck
-          ? innerRuntime.fastCheck(value, propertyName, nodeType)
-          : checkSchemaValue(inner, value, propertyName, nodeType);
+    return finishProp(
+      schema,
+      {
+        primitive: innerRuntime?.primitive,
+        returnsFreshObject: innerRuntime?.returnsFreshObject,
+        fastCheck(value, propertyName, nodeType) {
+          if (value === null) {
+            return null;
+          }
+          return innerRuntime?.fastCheck
+            ? innerRuntime.fastCheck(value, propertyName, nodeType)
+            : checkSchemaValue(inner, value, propertyName, nodeType);
+        },
+        normalize: innerRuntime?.normalize
+          ? (value) => (value === null ? null : (innerRuntime.normalize?.(value) ?? value))
+          : undefined,
       },
-      normalize: innerRuntime?.normalize
-        ? (value) => (value === null ? null : (innerRuntime.normalize?.(value) ?? value))
-        : undefined,
-    });
-    return applyMeta(schema, options);
+      options,
+      false,
+    );
   },
 
   array<T extends TSchema>(item: T, options?: PropMetaOptions<Array<Static<T>>>): TArray<T> {
     const schema = Type.Array(item);
-    propRuntimes.set(schema, {
-      fastCheck(value, propertyName, nodeType) {
-        const label = `${nodeType}.${propertyName}`;
-        if (!Array.isArray(value)) {
-          throw new TypeError(`${label}: invalid value (Expected array).`);
-        }
-        const validated = new Array<JsonValue>(value.length);
-        for (let i = 0; i < value.length; i++) {
-          validated[i] = validateExportedValue(item, value[i], `${propertyName}[${i}]`, nodeType);
-        }
-        return validated;
+    const itemValidator = resolvePropValidator(item);
+    return finishProp(
+      schema,
+      {
+        returnsFreshObject: itemValidator.primitive || itemValidator.returnsFreshObject,
+        fastCheck(value, propertyName, nodeType) {
+          if (!Array.isArray(value)) {
+            throw new TypeError(`${nodeType}.${propertyName}: invalid value (Expected array).`);
+          }
+          const length = value.length;
+          const validated = new Array<JsonValue>(length);
+          for (let i = 0; i < length; i++) {
+            validated[i] = itemValidator.validate(value[i], `${propertyName}[${i}]`, nodeType);
+          }
+          return validated;
+        },
       },
-    });
-    return applyMeta(schema, options);
+      options,
+      false,
+    );
   },
 
   object<T extends TProperties>(properties: T, options?: PropMetaOptions<Static<TObject<T>>>): TObject<T> {
     const schema = Type.Object(properties, { additionalProperties: false });
     const propEntries = Object.entries(properties);
     const allRequired = propEntries.every(([, propSchema]) => !Guard.HasPropertyKey(propSchema, '~optional'));
+    let baseRuntime: PropRuntime | undefined;
     if (allRequired) {
-      propRuntimes.set(schema, {
+      const compiledEntries = propEntries.map(([key, propSchema]) => [key, resolvePropValidator(propSchema)] as const);
+      const hasProtoKey = propEntries.some(([key]) => key === '__proto__');
+      const returnsFreshObject = compiledEntries.every(([, v]) => v.primitive || v.returnsFreshObject);
+      baseRuntime = {
+        returnsFreshObject,
         fastCheck(value, propertyName, nodeType) {
-          const label = `${nodeType}.${propertyName}`;
           if (!Guard.IsObject(value) || Guard.IsArray(value) || Guard.IsClassInstance(value)) {
-            throw new TypeError(`${label}: invalid value (Expected object).`);
+            throw new TypeError(`${nodeType}.${propertyName}: invalid value (Expected object).`);
           }
-          const keys = Object.keys(value);
-          if (keys.length !== propEntries.length) {
+          if (Object.keys(value).length !== compiledEntries.length) {
             return checkSchemaValue(schema, value, propertyName, nodeType);
           }
-          const validated: Array<[string, JsonValue]> = [];
-          for (const [key, propSchema] of propEntries) {
+          const validated: JsonObject = {};
+          for (let i = 0; i < compiledEntries.length; i++) {
+            const [key, propValidator] = compiledEntries[i];
             if (!globalThis.Object.hasOwn(value, key)) {
               return checkSchemaValue(schema, value, propertyName, nodeType);
             }
-            validated.push([key, validateExportedValue(propSchema, value[key], `${propertyName}.${key}`, nodeType)]);
+            const next = propValidator.validate(value[key], `${propertyName}.${key}`, nodeType);
+            if (hasProtoKey && key === '__proto__') {
+              Object.defineProperty(validated, key, {
+                value: next,
+                enumerable: true,
+                writable: true,
+                configurable: true,
+              });
+            } else {
+              validated[key] = next;
+            }
           }
-          return Object.fromEntries(validated);
+          return validated;
         },
-      });
+      };
     }
-    return applyMeta(schema, options);
+    return finishProp(schema, baseRuntime, options, false);
   },
 
   meta<T extends TSchema>(schema: T, options?: PropMetaOptions<Static<T>>): T {
-    return applyMeta(schema, options);
+    return finishProp(schema, propRuntimes.get(schema), options, true);
   },
 };

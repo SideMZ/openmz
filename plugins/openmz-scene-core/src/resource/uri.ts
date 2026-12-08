@@ -2,9 +2,15 @@ import { Guard } from 'typebox/guard';
 
 const RESOURCE_ORIGIN = 'https://openmz.invalid';
 const RESOURCE_ROOT = new URL('/__openmz_root__/', RESOURCE_ORIGIN);
+const notFoundErrors = new WeakSet<object>();
+
+export interface ResourceBase {
+  readonly baseDir: string;
+  readonly leadingSlash: boolean;
+  readonly baseUrl: URL;
+}
 
 export class ResourceNotFoundError extends Error {
-  readonly #resourceNotFound = true;
   readonly uri: string;
   readonly url: string;
 
@@ -13,10 +19,11 @@ export class ResourceNotFoundError extends Error {
     this.name = 'ResourceNotFoundError';
     this.uri = uri;
     this.url = url;
+    notFoundErrors.add(this);
   }
 
   static is(value: unknown): value is ResourceNotFoundError {
-    return Guard.IsObject(value) && #resourceNotFound in value && value.#resourceNotFound;
+    return Guard.IsObject(value) && notFoundErrors.has(value);
   }
 }
 
@@ -57,7 +64,17 @@ function fromVirtualUrl(url: URL, leadingSlash: boolean): string {
   return leadingSlash ? `/${relative}` : relative;
 }
 
-export function resolveResourceUri(uri: string, resourceDir = ''): string {
+export function createResourceBase(resourceDir: string): ResourceBase {
+  const baseDir = normalizeResourceDir(resourceDir);
+  const leadingSlash = baseDir.startsWith('/');
+  const baseUrl =
+    !baseDir || baseDir === '/'
+      ? RESOURCE_ROOT
+      : new URL(`./${leadingSlash ? baseDir.slice(1) : baseDir}/`, RESOURCE_ROOT);
+  return { baseDir, leadingSlash, baseUrl };
+}
+
+export function resolveResourceUriWithBase(uri: string, base: ResourceBase): string {
   if (!Guard.IsString(uri) || !uri.startsWith('res://')) {
     throw new TypeError(`Resource URI "${String(uri)}" must start with "res://".`);
   }
@@ -71,20 +88,22 @@ export function resolveResourceUri(uri: string, resourceDir = ''): string {
     }
   }
 
-  const base = normalizeResourceDir(resourceDir);
-  const leadingSlash = base.startsWith('/');
-  const baseUrl =
-    !base || base === '/' ? RESOURCE_ROOT : new URL(`./${leadingSlash ? base.slice(1) : base}/`, RESOURCE_ROOT);
-  const resolved = new URL(`./${rawPath}`, baseUrl);
-  if (
-    resolved.origin !== RESOURCE_ORIGIN ||
-    resolved.search !== '' ||
-    resolved.hash !== '' ||
-    !resolved.pathname.startsWith(baseUrl.pathname)
-  ) {
+  const resolved = new URL(`./${rawPath}`, base.baseUrl);
+  if (!resolved.pathname.startsWith(base.baseUrl.pathname)) {
     throw new TypeError(`Invalid resource URI "${uri}".`);
   }
-  return fromVirtualUrl(resolved, leadingSlash);
+  return fromVirtualUrl(resolved, base.leadingSlash);
+}
+
+const DEFAULT_RESOURCE_BASE: ResourceBase = {
+  baseDir: '',
+  leadingSlash: false,
+  baseUrl: RESOURCE_ROOT,
+};
+
+export function resolveResourceUri(uri: string, resourceDir = ''): string {
+  const base = resourceDir === '' ? DEFAULT_RESOURCE_BASE : createResourceBase(resourceDir);
+  return resolveResourceUriWithBase(uri, base);
 }
 
 export function resolveRelativeUrl(baseUrl: string, relativePath: string): string {
@@ -98,7 +117,7 @@ export function resolveRelativeUrl(baseUrl: string, relativePath: string): strin
   const leadingSlash = baseUrl.startsWith('/');
   const anchor = toVirtualUrl(baseUrl);
   const resolved = new URL(cleaned, anchor);
-  if (resolved.origin !== RESOURCE_ORIGIN || resolved.search !== '' || resolved.hash !== '') {
+  if (resolved.origin !== RESOURCE_ORIGIN) {
     throw new TypeError(`Invalid relative resource path "${relativePath}".`);
   }
   if (!resolved.pathname.startsWith(RESOURCE_ROOT.pathname)) {

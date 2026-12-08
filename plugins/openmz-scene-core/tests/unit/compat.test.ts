@@ -21,6 +21,15 @@ it('round-trips scene data with the APIs available in NW.js 0.51.0', async () =>
     } finally {
       await bundle.close();
     }
+    const bundleCode = await readFile(output, 'utf8');
+    // Guard against Chrome 89+ syntax regressions (#field in, class static blocks) and #private WeakMap lowering.
+    expect(bundleCode).not.toMatch(/#[A-Za-z0-9_]+\s+in\b/);
+    expect(bundleCode).not.toMatch(/\bstatic\s*\{/);
+    expect(bundleCode).not.toContain('_classPrivateFieldGet2');
+    expect(bundleCode).not.toContain('_assertClassBrand');
+    expect(bundleCode).not.toContain('web.structured-clone');
+    expect(bundleCode).not.toContain('web.url.constructor');
+
     const context = createContext({
       URL: LegacyUrl,
       TextEncoder,
@@ -30,10 +39,16 @@ it('round-trips scene data with the APIs available in NW.js 0.51.0', async () =>
       Bitmap: { prototype: { _onError() {}, destroy() {} } },
     });
     runInContext('delete Object.hasOwn', context);
-    runInContext(await readFile(output, 'utf8'), context);
+    runInContext(bundleCode, context);
     const x: unknown = runInContext(
       `
       const node = $gameScene.instantiate({ type: 'Node2D', id: 'root', props: { x: -0 }, children: [] });
+      const sprite = new OpenMz.SceneCore.Sprite2D('sp');
+      sprite.frame = 3;
+      const err = new OpenMz.SceneCore.ResourceNotFoundError('res://a.json', 'a.json');
+      if (sprite.frame !== 3 || !OpenMz.SceneCore.ResourceNotFoundError.is(err) || OpenMz.SceneCore.ResourceNotFoundError.is({})) {
+        throw new Error('Unexpected NW.js 0.51.0 runtime behavior.');
+      }
       $gameScene.serialize(node).props.x;
     `,
       context,

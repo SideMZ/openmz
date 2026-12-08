@@ -1,8 +1,8 @@
 import { Guard } from 'typebox/guard';
 import {
+  cloneSceneDataFast,
   collectSceneDependencies,
   collectScriptRefs,
-  isJsonValue,
   isScriptUri,
   readSceneData,
 } from '../schema/schema.ts';
@@ -10,7 +10,14 @@ import type { JsonValue, SceneNodeData } from '../schema/schema.ts';
 import { validateNodeScriptDef } from '../script/script.ts';
 import type { AnyNodeScriptDef } from '../script/script.ts';
 import { loadBitmap } from './bitmap.ts';
-import { normalizeResourceDir, resolveRelativeUrl, resolveResourceUri, ResourceNotFoundError } from './uri.ts';
+import {
+  createResourceBase,
+  normalizeResourceDir,
+  resolveRelativeUrl,
+  resolveResourceUri,
+  resolveResourceUriWithBase,
+  ResourceNotFoundError,
+} from './uri.ts';
 
 type Texture = InstanceType<typeof PIXI.Texture>;
 type Spritesheet = InstanceType<typeof PIXI.Spritesheet>;
@@ -89,16 +96,25 @@ function isSpritesheetData(value: unknown): value is SpritesheetData {
   return 'image' in value.meta && Guard.IsString(value.meta.image) && value.meta.image.length > 0;
 }
 
+const loadedScenes = new Map<string, SceneNodeData>();
+const registeredScenes = new Map<string, SceneNodeData>();
+
+/** @internal Read-only access to a cached scene template without cloning. */
+export function peekSceneTemplate(uri: string): SceneNodeData | undefined {
+  return loadedScenes.get(uri) ?? registeredScenes.get(uri);
+}
+
 export class ResourceManager {
-  static #resourceDir = '';
+  static #resourceBase = createResourceBase('');
   static #cacheGeneration = 0;
+  static #reloadSeq = 0;
   static readonly #loadedTextures = new Map<string, CachedResource<Texture>>();
   static readonly #loadedAtlases = new Map<string, CachedResource<Spritesheet>>();
-  static readonly #loadedScenes = new Map<string, SceneNodeData>();
+  static readonly #loadedScenes = loadedScenes;
   static readonly #loadedScripts = new Map<string, AnyNodeScriptDef>();
   static readonly #pendingTextures = new Map<string, PendingResource<Texture>>();
   static readonly #pendingAtlases = new Map<string, PendingResource<Spritesheet>>();
-  static readonly #registeredScenes = new Map<string, SceneNodeData>();
+  static readonly #registeredScenes = registeredScenes;
   static readonly #registeredScripts = new Map<string, AnyNodeScriptDef>();
   static readonly #pendingScenes = new Map<string, Promise<SceneNodeData>>();
   static readonly #pendingScripts = new Map<string, Promise<AnyNodeScriptDef>>();
@@ -108,13 +124,13 @@ export class ResourceManager {
   }
 
   static get resourceDir(): string {
-    return this.#resourceDir;
+    return this.#resourceBase.baseDir;
   }
 
   static set resourceDir(value: string) {
-    const dir = normalizeResourceDir(value);
-    if (dir !== this.#resourceDir) {
-      this.#resourceDir = dir;
+    const nextBase = createResourceBase(value);
+    if (nextBase.baseDir !== this.#resourceBase.baseDir) {
+      this.#resourceBase = nextBase;
       this.#cacheGeneration++;
       this.#loadedScenes.clear();
       this.#loadedScripts.clear();
@@ -127,7 +143,10 @@ export class ResourceManager {
     return normalizeResourceDir(resourceDir);
   }
 
-  static resolve(uri: string, resourceDir = this.#resourceDir): string {
+  static resolve(uri: string, resourceDir?: string): string {
+    if (resourceDir === undefined || resourceDir === this.#resourceBase.baseDir) {
+      return resolveResourceUriWithBase(uri, this.#resourceBase);
+    }
     return resolveResourceUri(uri, resourceDir);
   }
 
@@ -147,11 +166,8 @@ export class ResourceManager {
 
   static async loadJson(uri: string): Promise<JsonValue> {
     const text = await this.loadText(uri);
-    const parsed: unknown = JSON.parse(text);
-    if (!isJsonValue(parsed)) {
-      throw new TypeError(`${uri}: expected a JSON value.`);
-    }
-    return parsed;
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- JSON.parse returns JSON values directly; downstream schemas validate finite numbers.
+    return JSON.parse(text) as JsonValue;
   }
 
   static async loadOptionalJson(uri: string): Promise<JsonValue | undefined> {
@@ -206,7 +222,7 @@ export class ResourceManager {
       typeof location !== 'undefined' && typeof location.href === 'string'
         ? new URL(resolved, location.href).href
         : resolved;
-    const targetUrl = options?.reload ? `${href}${href.includes('?') ? '&' : '?'}t=${Date.now()}` : href;
+    const targetUrl = options?.reload ? `${href}?t=${++this.#reloadSeq}` : href;
 
     const task = (async () => {
       const mod: unknown = await import(/* @vite-ignore */ targetUrl);
@@ -242,12 +258,12 @@ export class ResourceManager {
     this.#pendingScenes.delete(uri);
     this.#loadedScenes.delete(uri);
     this.#registeredScenes.set(uri, parsed);
-    return structuredClone(parsed);
+    return cloneSceneDataFast(parsed);
   }
 
   static getScene(uri: string): SceneNodeData | undefined {
     const data = this.#loadedScenes.get(uri) ?? this.#registeredScenes.get(uri);
-    return data ? structuredClone(data) : undefined;
+    return data ? cloneSceneDataFast(data) : undefined;
   }
 
   static clearScenes(): void {
@@ -381,12 +397,7 @@ export class ResourceManager {
   }
 
   static getAtlas(uri: string): Spritesheet | undefined {
-    const entry = this.#loadedAtlases.get(this.resolve(uri));
-    if (entry && (!entry.value.textureSource || entry.value.textureSource.destroyed)) {
-      entry.dispose();
-      return undefined;
-    }
-    return entry?.value;
+    return this.#getCachedAtlasByUrl(this.resolve(uri));
   }
 
   static loadTexture(uri: string): Promise<Texture> {
@@ -395,6 +406,19 @@ export class ResourceManager {
     if (cached) {
       return Promise.resolve(cached);
     }
+    return this.#loadTextureByUrl(url);
+  }
+
+  /** @internal Resolves the URI once and returns undefined when already cached. */
+  static loadTextureIfUncached(uri: string): Promise<Texture> | undefined {
+    const url = this.resolve(uri);
+    if (this.#getCachedTextureByUrl(url)) {
+      return undefined;
+    }
+    return this.#loadTextureByUrl(url);
+  }
+
+  static #loadTextureByUrl(url: string): Promise<Texture> {
     const pending = this.#pendingTextures.get(url);
     if (pending) {
       return pending.promise;
@@ -422,10 +446,23 @@ export class ResourceManager {
 
   static loadAtlas(uri: string): Promise<Spritesheet> {
     const url = this.resolve(uri);
-    const cached = this.getAtlas(uri);
+    const cached = this.#getCachedAtlasByUrl(url);
     if (cached) {
       return Promise.resolve(cached);
     }
+    return this.#loadAtlasByUrl(uri, url);
+  }
+
+  /** @internal Resolves the URI once and returns undefined when already cached. */
+  static loadAtlasIfUncached(uri: string): Promise<Spritesheet> | undefined {
+    const url = this.resolve(uri);
+    if (this.#getCachedAtlasByUrl(url)) {
+      return undefined;
+    }
+    return this.#loadAtlasByUrl(uri, url);
+  }
+
+  static #loadAtlasByUrl(uri: string, url: string): Promise<Spritesheet> {
     const pending = this.#pendingAtlases.get(url);
     if (pending) {
       return pending.promise;
@@ -508,6 +545,15 @@ export class ResourceManager {
   static #getCachedTextureByUrl(url: string): Texture | undefined {
     const entry = this.#loadedTextures.get(url);
     if (entry && (entry.value.destroyed || entry.value.source.destroyed)) {
+      entry.dispose();
+      return undefined;
+    }
+    return entry?.value;
+  }
+
+  static #getCachedAtlasByUrl(url: string): Spritesheet | undefined {
+    const entry = this.#loadedAtlases.get(url);
+    if (entry && (!entry.value.textureSource || entry.value.textureSource.destroyed)) {
       entry.dispose();
       return undefined;
     }

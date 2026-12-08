@@ -3,6 +3,7 @@ import { Check } from 'typebox/value';
 import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { Node } from '../../src/node/node.ts';
 import { Node2D } from '../../src/node/node-2d.ts';
+import { Sprite2D } from '../../src/node/sprite-2d.ts';
 import { Game_SceneCore } from '../../src/scene/scene.ts';
 import { material2DSchema } from '../../src/schema/schema.ts';
 import type { Material2D } from '../../src/schema/schema.ts';
@@ -295,5 +296,33 @@ describe('offline scene data', () => {
     expect(() => {
       a.icon = 'not-res.png';
     }).toThrow(/res:\/\//);
+  });
+
+  it('validates Sprite2D.frame with TypeError for invalid types/floats and RangeError for out-of-range integers', () => {
+    const sprite = new Sprite2D('hero');
+    sprite.frame = 0;
+    sprite.frame = 12;
+    sprite.frame = 'walk_0';
+    expect(sprite.frame).toBe('walk_0');
+
+    expect(() => {
+      // @ts-expect-error -- Verify runtime TypeError for non-number/non-string frame.
+      sprite.frame = null;
+    }).toThrow(TypeError);
+    expect(() => {
+      sprite.frame = 1.5;
+    }).toThrow(TypeError);
+    expect(() => {
+      sprite.frame = Number.NaN;
+    }).toThrow(TypeError);
+    expect(() => {
+      sprite.frame = Number.POSITIVE_INFINITY;
+    }).toThrow(TypeError);
+    expect(() => {
+      sprite.frame = -1;
+    }).toThrow(RangeError);
+    expect(() => {
+      sprite.frame = Number.MAX_SAFE_INTEGER + 1;
+    }).toThrow(RangeError);
   });
 });

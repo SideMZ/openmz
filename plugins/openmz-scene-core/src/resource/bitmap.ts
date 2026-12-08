@@ -18,8 +18,11 @@ export function installBitmapLoading(): void {
     }
   };
   Bitmap.prototype.destroy = function () {
-    for (const cancel of waitingBitmaps.get(this) ?? []) {
-      cancel();
+    const waiters = waitingBitmaps.get(this);
+    if (waiters) {
+      for (const cancel of waiters) {
+        cancel();
+      }
     }
     destroy.call(this);
   };
@@ -39,10 +42,10 @@ export function loadBitmap(url: string, signal: AbortSignal): Promise<Bitmap> {
       if (waiters.size === 0) {
         waitingBitmaps.delete(bitmap);
       }
-      bitmap._loadListeners = bitmap._loadListeners.filter((listener) => listener !== loaded);
     };
     const cancel = () => {
       cleanup();
+      bitmap._loadListeners = bitmap._loadListeners.filter((listener) => listener !== loaded);
       reject(signal.reason ?? new DOMException(`Bitmap "${url}" was destroyed.`, 'AbortError'));
     };
     const loaded = () => {

@@ -225,22 +225,25 @@ describe('Godot-style signal system', () => {
       connections: [{ from: 'btn', signal: 'pressed', to: 'lamp', action: 'toggleProp', args: ['lit'] }],
     });
 
-    const mapRoot = scene.instantiate({
-      type: 'Node2D',
-      id: 'map',
-      props: {},
-      children: [
-        {
-          id: 'unitA',
-          scene: 'res://prefabs/switch-lamp.json',
-          connections: [{ from: 'btn', signal: 'pressed', to: 'lamp', action: 'setProp', args: ['label', 'extra'] }],
-        },
-        {
-          id: 'unitB',
-          scene: 'res://prefabs/switch-lamp.json',
-        },
-      ],
-    });
+    const mapRoot = scene.instantiate(
+      {
+        type: 'Node2D',
+        id: 'map',
+        props: {},
+        children: [
+          {
+            id: 'unitA',
+            scene: 'res://prefabs/switch-lamp.json',
+            connections: [{ from: 'btn', signal: 'pressed', to: 'lamp', action: 'setProp', args: ['label', 'extra'] }],
+          },
+          {
+            id: 'unitB',
+            scene: 'res://prefabs/switch-lamp.json',
+          },
+        ],
+      },
+      { trackInstance: true },
+    );
 
     const btnA = mapRoot.getNode('unitA/btn');
     const lampA = mapRoot.getNode('unitA/lamp');
@@ -590,5 +593,36 @@ describe('Godot-style signal system', () => {
     expect(lamp.lit).toBe(false);
     btn.emitSignal('pressed', 'player');
     expect(lamp.lit).toBe(true);
+  });
+
+  it('cancels pending oneShot + deferred listeners before flush via both unbind() and disconnect()', () => {
+    const sig = createSignal<[value: number]>();
+    const hits: Array<number> = [];
+    const listener = (value: number) => hits.push(value);
+
+    // 1. Cancel via unbind() before flush, and allow reconnecting the same listener before flush.
+    const unbindFirst = sig.connect(listener, { oneShot: true, deferred: true });
+    sig.emit(1);
+    expect(sig.hasConnections()).toBe(false);
+    const unbindSecond = sig.connect(listener, { oneShot: true, deferred: true });
+    expect(sig.hasConnections()).toBe(true);
+    // Cancelling the first handle must cancel the pending delivery of `1` without breaking the new connection.
+    unbindFirst();
+    expect(sig.hasConnections()).toBe(true);
+    sig.emit(2);
+    expect(sig.hasConnections()).toBe(false);
+    flushDeferredSignals();
+    expect(hits).toEqual([2]);
+    unbindSecond();
+
+    // 2. Cancel via disconnect(listener) before flush.
+    hits.length = 0;
+    sig.connect(listener, { oneShot: true, deferred: true });
+    sig.emit(3);
+    expect(sig.hasConnections()).toBe(false);
+    expect(sig.disconnect(listener)).toBe(true);
+    expect(sig.disconnect(listener)).toBe(false);
+    flushDeferredSignals();
+    expect(hits).toEqual([]);
   });
 });

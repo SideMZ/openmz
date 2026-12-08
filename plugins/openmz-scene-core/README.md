@@ -29,7 +29,7 @@ restored.activateTree();
 restored.deactivateTree();
 ```
 
-`instantiate()` 接受解析后的 JSON 数据，不读取文件、不加载贴图、不激活根节点。`serialize()` 默认返回完全展开的独立数据对象（适合存档），仅保存 `type`、`id`、导出属性 `props` 和有序 `children`；传入 `{ preserveInstances: true }` 可保留 Prefab 引用与差异覆盖（适合编辑器回写）。缺省属性使用构造器默认值，导出时会包含其当前值。
+`instantiate()` 接受解析后的 JSON 数据，不读取文件、不加载贴图、不激活根节点。`serialize()` 默认返回完全展开的独立数据对象（适合存档），仅保存 `type`、`id`、导出属性 `props` 和有序 `children`；在实例化时传入 `{ trackInstance: true }` 后，调用 `serialize(node, { preserveInstances: true })` 可保留 Prefab 引用与差异覆盖（适合编辑器回写；默认 `trackInstance: false` 跳过 diff 快照构建，仅轻量保留来源 URI 供 `getInstanceScene()` 查询）。缺省属性使用构造器默认值，导出时会包含其当前值。
 
 ## 可复用场景（Prefab）
 
@@ -39,13 +39,15 @@ restored.deactivateTree();
 // 异步加载并预加载所有嵌套引用的 Prefab（带循环引用检测）
 const oakPrefab = await $gameScene.loadScene('res://data/prefabs/oak.json');
 
-// 同步实例化，可直接覆盖根节点属性、子节点属性或附加额外子节点
+// 同步实例化，可直接覆盖根节点属性、子节点属性或附加额外子节点；
+// 如需后续使用 serialize(..., { preserveInstances: true }) 输出差量，传入 trackInstance: true
 const oak = oakPrefab.instantiate('oak_01', {
   props: { x: 144, y: 96 },
   overrides: { collider: { disabled: true } },
+  trackInstance: true,
 });
 
-// 默认 serialize() 输出全展开树（用于游戏存档）；preserveInstances 保留引用与 diff
+// 默认 serialize() 输出全展开树（用于游戏存档）；preserveInstances 保留引用与 diff（需 trackInstance: true）
 const expanded = $gameScene.serialize(oak);
 const preserved = $gameScene.serialize(oak, { preserveInstances: true });
 
