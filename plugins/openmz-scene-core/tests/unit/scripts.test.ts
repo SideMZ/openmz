@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   cloneNodeScript,
@@ -13,7 +14,7 @@ import {
   Prop,
   ResourceManager,
 } from '../../src/api.ts';
-import type { SceneNodeData } from '../../src/api.ts';
+import type { JsonObject, SceneNodeData } from '../../src/api.ts';
 
 class SwitchNode extends Node.make({
   type: 'SwitchNode',
@@ -526,5 +527,114 @@ describe('node scripts (script: { source, props? })', () => {
     expect(() => cloneNodeScript({ source: 'valid', props: 123 })).toThrow(/script object/i);
     expect(() => cloneNodeScript({ source: 'valid', props: 123 })).not.toThrow(/scene node/i);
     expect(() => cloneNodeScript({ source: 'valid', props: { bad: Number.NaN } })).toThrow(/script object/i);
+  });
+
+  it('preserves Object.keys, in, getOwnPropertyDescriptor, undeclared write TypeError, and no-double-normalize on script props', () => {
+    const normalizeTag = vi.fn((value: string) => value.trim());
+    const scene = new Game_SceneCore();
+
+    let emptyPropsRef: Readonly<JsonObject> | undefined;
+    scene.registerScript(
+      'noProps',
+      defineScript({
+        setup(ctx) {
+          emptyPropsRef = ctx.props;
+          return undefined;
+        },
+      }),
+    );
+
+    const setupCalls = vi.fn();
+    scene.registerScript(
+      'withProps',
+      defineScript({
+        props: {
+          tag: Prop.string({ default: 'init', normalize: normalizeTag }),
+          nested: Prop.object({ count: Prop.int({ default: 1 }) }, { default: { count: 1 } }),
+        },
+        setup(ctx) {
+          setupCalls(ctx.props.tag, ctx.props.nested);
+          return undefined;
+        },
+      }),
+    );
+
+    const emptyNode = scene.instantiate({
+      type: 'Node2D',
+      id: 'empty',
+      props: {},
+      script: { source: 'noProps' },
+      children: [],
+    });
+    if (!emptyPropsRef) {
+      throw new Error('Expected emptyPropsRef to be captured.');
+    }
+    const capturedEmptyProps: JsonObject = emptyPropsRef;
+    expect(Object.keys(capturedEmptyProps)).toEqual([]);
+    expect('foo' in capturedEmptyProps).toBe(false);
+    expect('constructor' in capturedEmptyProps).toBe(false);
+    expect('toString' in capturedEmptyProps).toBe(false);
+    expect(Object.getOwnPropertyDescriptor(capturedEmptyProps, 'foo')).toBeUndefined();
+    expect(() => {
+      capturedEmptyProps.foo = 1;
+    }).toThrow(TypeError);
+    expect(() => {
+      runInNewContext('p.undeclared = 1', { p: capturedEmptyProps });
+    }).toThrow(TypeError);
+    expect(emptyNode.getScriptData()).toEqual({ source: 'noProps' });
+
+    // Warm up compiled script prop defaults once before counting per-instance normalize calls.
+    scene.instantiate({ type: 'Node2D', id: 'warmup', props: {}, script: { source: 'withProps' }, children: [] });
+    setupCalls.mockClear();
+    normalizeTag.mockClear();
+    scene.registerScene('res://prefabs/scripted.json', {
+      type: 'Node2D',
+      id: 'base',
+      props: {},
+      script: { source: 'withProps', props: { tag: '  base  ', nested: { count: 5 } } },
+      children: [],
+    });
+
+    const inst = scene.instantiate({
+      id: 'inst',
+      scene: 'res://prefabs/scripted.json',
+      script: { source: 'withProps', props: { tag: '  custom  ' } },
+    });
+    // Non-tracked SceneInstance overriding script.props for the same script runs setup once and merges props.
+    expect(setupCalls).toHaveBeenCalledTimes(1);
+    expect(setupCalls).toHaveBeenCalledWith('custom', { count: 5 });
+    expect(normalizeTag).toHaveBeenCalledTimes(1);
+
+    const props = inst.scriptProps;
+    if (!props) {
+      throw new Error('Expected inst.scriptProps to be defined.');
+    }
+    expect(Object.keys(props)).toEqual(['tag', 'nested']);
+    expect('tag' in props).toBe(true);
+    expect('missing' in props).toBe(false);
+    expect('constructor' in props).toBe(false);
+    expect('toString' in props).toBe(false);
+    expect(Object.getOwnPropertyDescriptor(props, 'tag')).toBeDefined();
+    expect(Object.getOwnPropertyDescriptor(props, 'missing')).toBeUndefined();
+    const mutableProps: JsonObject = props;
+    expect(() => {
+      mutableProps.undeclared = 123;
+    }).toThrow(TypeError);
+    expect(() => {
+      runInNewContext('p.undeclared = 123', { p: mutableProps });
+    }).toThrow(TypeError);
+
+    // serializeProps() / serialize() must not re-run normalize or leak mutable references.
+    const serialized = scene.serialize(inst);
+    expect(serialized.script).toEqual({
+      source: 'withProps',
+      props: { tag: 'custom', nested: { count: 5 } },
+    });
+    expect(normalizeTag).toHaveBeenCalledTimes(1);
+    const serializedNested = serialized.script?.props?.nested;
+    if (serializedNested && typeof serializedNested === 'object' && !Array.isArray(serializedNested)) {
+      serializedNested.count = 99;
+    }
+    expect(inst.scriptProps?.nested).toEqual({ count: 5 });
   });
 });

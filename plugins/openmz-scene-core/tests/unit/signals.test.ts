@@ -10,6 +10,8 @@ import {
   Prop,
 } from '../../src/api.ts';
 import type { ConnectionChangeKind, SignalConnectionData } from '../../src/api.ts';
+import { GET_CHILDREN_INTERNAL } from '../../src/node/node.ts';
+import { NodeConnectionGraph } from '../../src/signal/connection-graph.ts';
 
 class ButtonNode extends Node.make({
   type: 'ButtonNode',
@@ -654,5 +656,115 @@ describe('Godot-style signal system', () => {
     // Remaining queued callbacks (second:10 and reentrant second:2) must be preserved and run on next flush.
     await Promise.resolve();
     expect(log).toEqual(['first:1', 'second:10', 'second:2']);
+  });
+
+  it('demotes createSignal from multiple listeners back to single and zero while preserving emission semantics', () => {
+    const sig = createSignal<[value: number]>();
+    const log: Array<string> = [];
+    const listenerA = (v: number) => log.push(`A:${v}`);
+    const listenerB = (v: number) => log.push(`B:${v}`);
+    const listenerC = (v: number) => log.push(`C:${v}`);
+
+    const unbindA = sig.connect(listenerA);
+    const unbindB = sig.connect(listenerB);
+    sig.connect(listenerC);
+    sig.emit(1);
+    expect(log).toEqual(['A:1', 'B:1', 'C:1']);
+
+    // Shrink 3 -> 2 -> 1 (demote to single) via unbind and disconnect.
+    log.length = 0;
+    unbindA();
+    expect(sig.disconnect(listenerB)).toBe(true);
+    expect(sig.hasConnections()).toBe(true);
+    sig.emit(2);
+    expect(log).toEqual(['C:2']);
+
+    // Re-promote 1 -> 2, then demote via oneShot during emit() and ensure second listener still fires.
+    log.length = 0;
+    sig.disconnect(listenerC);
+    sig.connect(listenerA, { oneShot: true });
+    const unbindB2 = sig.connect(listenerB);
+    sig.emit(3);
+    expect(log).toEqual(['A:3', 'B:3']);
+    expect(sig.hasConnections()).toBe(true);
+
+    // Next emit runs only listenerB (single mode), then unbindB2 drops to 0.
+    log.length = 0;
+    sig.emit(4);
+    expect(log).toEqual(['B:4']);
+    unbindB();
+    expect(sig.hasConnections()).toBe(true);
+    unbindB2();
+    expect(sig.hasConnections()).toBe(false);
+    log.length = 0;
+    sig.emit(5);
+    expect(log).toEqual([]);
+  });
+
+  it('skips subtree connection cleanup on unrelated 0-connection subtrees and clears connections in bulk', () => {
+    const root = new Node2D('root');
+    const button = root.addChild(new ButtonNode('button'));
+    const lamp = root.addChild(new LampNode('lamp'));
+
+    // Build an unrelated subtree with zero connections.
+    const emptyBranch = root.addChild(new Node2D('emptyBranch'));
+    const emptyLeaf = emptyBranch.addChild(new Node2D('emptyLeaf'));
+
+    root.connectAction({ from: 'button', signal: 'pressed', to: 'lamp', action: 'setProp', args: ['label', 'a'] });
+    root.connectAction({ from: 'button', signal: 'pressed', to: 'lamp', action: 'toggleProp', args: ['lit'] });
+
+    const cleanupSpy = vi.spyOn(NodeConnectionGraph, 'cleanupBrokenInSubtree');
+    const childrenSpy = vi.spyOn(emptyLeaf, GET_CHILDREN_INTERNAL);
+
+    // Removing a 0-connection subtree skips cleanupBrokenInSubtree entirely even while global connections exist.
+    root.removeChild(emptyBranch);
+    expect(cleanupSpy).not.toHaveBeenCalled();
+    expect(childrenSpy).not.toHaveBeenCalled();
+    expect(root.connections).toHaveLength(2);
+
+    // Re-attach, add an internal connection inside emptyBranch, then detach and re-attach to verify count tracking.
+    root.addChild(emptyBranch);
+    const branchBtn = emptyLeaf.addChild(new ButtonNode('branchBtn'));
+    const branchLamp = emptyLeaf.addChild(new LampNode('branchLamp'));
+    emptyBranch.connectAction({
+      from: 'emptyLeaf/branchBtn',
+      signal: 'pressed',
+      to: 'emptyLeaf/branchLamp',
+      action: 'toggleProp',
+      args: ['lit'],
+    });
+
+    root.removeChild(emptyBranch);
+    expect(cleanupSpy).toHaveBeenCalledWith(emptyBranch);
+    expect(emptyBranch.connections).toHaveLength(1);
+    branchBtn.emitSignal('pressed', 'hero');
+    expect(branchLamp.lit).toBe(true);
+
+    // Clearing all connections on root removes both owned and bound records cleanly.
+    const clearedEvents: Array<ConnectionChangeKind> = [];
+    root.connectionsChanged.connect((kind) => clearedEvents.push(kind));
+    root.clearConnections();
+    expect(root.connections).toHaveLength(0);
+    expect(lamp.getIncomingConnections()).toHaveLength(0);
+    expect(button.getOutgoingConnections()).toHaveLength(0);
+    expect(clearedEvents).toEqual(['cleared']);
+    button.emitSignal('pressed', 'after-clear');
+    expect(lamp.label).toBe('off');
+    expect(lamp.lit).toBe(false);
+
+    // Validation on nodes without a connection graph still enforces schema rules without mutating/cloning errors.
+    const isolated = new Node2D('isolated');
+    expect(() =>
+      isolated.disconnectAction({ from: 'a', signal: 's', to: 'b', action: 'act', args: [Number.NaN] }),
+    ).toThrow(/expected a JSON value/i);
+    expect(isolated.disconnectAction({ from: 'a', signal: 's', to: 'b', action: 'act', args: [1, { ok: true }] })).toBe(
+      false,
+    );
+    expect(() =>
+      isolated.replaceConnection(
+        { from: 'a', signal: 's', to: 'b', action: 'act', args: [1] },
+        { from: 'a', signal: 's', to: 'b', action: 'act2', args: [2] },
+      ),
+    ).toThrow(/connection to replace was not found/);
   });
 });

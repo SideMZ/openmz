@@ -93,4 +93,70 @@ describe('Control base node', () => {
     child.emitSignal('resized');
     expect(onResized).toHaveBeenCalledOnce();
   });
+
+  it('preserves exact worldOpacity without floating-point drift under opaque ancestors and returns 0 on zero opacity', () => {
+    const root = new Control('root');
+    const panel = root.addChild(new Control('panel'));
+    const label = panel.addChild(new Control('label'));
+
+    // 29 / 255 * 255 in IEEE-754 produces 28.999999999999996 if divided/re-multiplied unnecessarily.
+    label.opacity = 29;
+    expect(label.worldOpacity).toBe(29);
+
+    root.opacity = 255;
+    panel.opacity = 255;
+    expect(label.worldOpacity).toBe(29);
+
+    panel.opacity = 0;
+    expect(label.worldOpacity).toBe(0);
+
+    panel.opacity = 255;
+    label.opacity = 0;
+    expect(label.worldOpacity).toBe(0);
+  });
+
+  it('tracks class-field onUpdate initializers, reassignments, and static non-leaf skipping in updateTree', () => {
+    const rootHits: Array<number> = [];
+    const childHits: Array<number> = [];
+
+    class FieldRoot extends Control {
+      onUpdate = (dt: number): void => {
+        rootHits.push(dt);
+      };
+    }
+
+    class FieldChild extends Control {
+      onUpdate: ((dt: number) => void) | undefined = (dt: number): void => {
+        childHits.push(dt);
+      };
+    }
+
+    const root = new FieldRoot('root');
+    const container = root.addChild(new Control('container'));
+    const staticGrandchild = container.addChild(new Control('static'));
+    const fieldChild = container.addChild(new FieldChild('fieldChild'));
+    const updateTreeSpy = vi.spyOn(staticGrandchild, 'updateTree');
+
+    root.activateTree();
+    root.updateTree(0.25);
+    expect(rootHits).toEqual([0.25]);
+    expect(childHits).toEqual([0.25]);
+    expect(updateTreeSpy).not.toHaveBeenCalled();
+
+    // Clearing a class-field onUpdate removes it from the active updater count; reassigning restores it.
+    fieldChild.onUpdate = undefined;
+    root.updateTree(0.5);
+    expect(rootHits).toEqual([0.25, 0.5]);
+    expect(childHits).toEqual([0.25]);
+
+    const containerSpy = vi.spyOn(container, 'updateTree');
+    root.updateTree(0.75);
+    expect(containerSpy).not.toHaveBeenCalled();
+
+    fieldChild.onUpdate = (dt) => {
+      childHits.push(dt * 2);
+    };
+    root.updateTree(1);
+    expect(childHits).toEqual([0.25, 2]);
+  });
 });

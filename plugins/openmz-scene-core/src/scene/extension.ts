@@ -48,6 +48,14 @@ function isViewHook(value: unknown): value is ViewHook {
   return typeof value === 'function';
 }
 
+function getPrototypeObject(target: unknown): object | null {
+  if (target === null || target === undefined) {
+    return null;
+  }
+  const proto: unknown = Object.getPrototypeOf(target);
+  return typeof proto === 'object' ? proto : typeof proto === 'function' ? proto : null;
+}
+
 export class NodeViewRegistry {
   readonly #hooks = new WeakMap<object, Map<string, Array<ViewHook>>>();
   #resolvedCache = new WeakMap<object, Map<string, ReadonlyArray<ViewHook>>>();
@@ -66,9 +74,8 @@ export class NodeViewRegistry {
   }
 
   #collect(node: Node, channel: string): ReadonlyArray<ViewHook> {
-    const nodeProto: unknown = Object.getPrototypeOf(node);
-    const isProtoObject = Guard.IsObject(nodeProto);
-    if (isProtoObject && typeof channel === 'string') {
+    const nodeProto = getPrototypeObject(node);
+    if (nodeProto !== null && typeof channel === 'string') {
       const cached = this.#resolvedCache.get(nodeProto)?.get(channel);
       if (cached !== undefined) {
         return cached;
@@ -76,14 +83,14 @@ export class NodeViewRegistry {
     }
     assertChannel(channel, 'Cannot bind node view');
     const hooks: Array<ViewHook> = [];
-    for (let proto: unknown = nodeProto; Guard.IsObject(proto); proto = Object.getPrototypeOf(proto)) {
+    for (let proto: object | null = nodeProto; proto !== null; proto = getPrototypeObject(proto)) {
       const own = this.#hooks.get(proto)?.get(channel);
       if (own) {
         hooks.unshift(...own);
       }
     }
     const resolved = hooks.length > 0 ? hooks : EMPTY_HOOKS;
-    if (isProtoObject) {
+    if (nodeProto !== null) {
       let byChannel = this.#resolvedCache.get(nodeProto);
       if (!byChannel) {
         byChannel = new Map();
@@ -107,17 +114,11 @@ export class NodeViewRegistry {
 
 export function validateNodeRegistration(node: NodeConstructor): void {
   const chain: Array<object> = [];
-  for (let proto: unknown = node.prototype; Guard.IsObject(proto); proto = Object.getPrototypeOf(proto)) {
+  let hasExtensions = false;
+  for (let proto: object | null = node.prototype; proto !== null; proto = getPrototypeObject(proto)) {
     chain.push(proto);
-  }
-
-  const installedOnChain = new Set<PropertyKey>();
-  for (const proto of chain) {
-    const installed = extensionMembers.get(proto);
-    if (installed) {
-      for (const key of installed) {
-        installedOnChain.add(key);
-      }
+    if (!hasExtensions && extensionMembers.has(proto)) {
+      hasExtensions = true;
     }
   }
 
@@ -125,15 +126,32 @@ export function validateNodeRegistration(node: NodeConstructor): void {
     throw new TypeError(`Cannot register ${node.type}: expected static exports to be a schema record.`);
   }
 
+  let installedOnChain: Set<PropertyKey> | undefined;
+  if (hasExtensions) {
+    installedOnChain = new Set<PropertyKey>();
+    for (const proto of chain) {
+      const installed = extensionMembers.get(proto);
+      if (installed) {
+        for (const key of installed) {
+          installedOnChain.add(key);
+        }
+      }
+    }
+  }
+
   for (const key of Object.keys(node.exports)) {
     if (RESERVED_NODE_KEYS.has(key)) {
       throw new TypeError(`Cannot register ${node.type}: exported field "${key}" conflicts with reserved Node member.`);
     }
-    if (installedOnChain.has(key)) {
+    if (installedOnChain?.has(key)) {
       throw new TypeError(
         `Cannot register ${node.type}: exported field "${key}" conflicts with an installed extension.`,
       );
     }
+  }
+
+  if (!hasExtensions) {
+    return;
   }
 
   const ancestorExtensions = new Set<PropertyKey>();

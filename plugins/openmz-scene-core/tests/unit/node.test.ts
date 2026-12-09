@@ -497,4 +497,171 @@ describe('scene node tree', () => {
     expect(rootCoords.get('leaf')).toBe(24);
     rootTree.clear();
   });
+
+  it('skips treeOrder-only sibling updates when trackOrder is false and avoids binding rebuilds on unbound tail edits', () => {
+    const root = new Node('root');
+    const first = root.addChild(new Node2D('first'));
+    const second = root.addChild(new Node2D('second'));
+    const third = root.addChild(new Node2D('third'));
+
+    const orderUpdates = vi.fn<(id: string, treeOrder: number, worldX: number) => void>();
+    const spatialUpdates = vi.fn<(id: string, worldX: number) => void>();
+
+    const orderTree = new SceneTree2D({
+      bind: (node) => (node.id === 'second' || node.id === 'third' ? node.id : undefined),
+      release: () => {},
+      update: (id, transform) => {
+        orderUpdates(id, transform.treeOrder, transform.worldX);
+      },
+    });
+    const spatialTree = new SceneTree2D({
+      trackOrder: false,
+      bind: (node) => (node.id === 'second' || node.id === 'third' ? node.id : undefined),
+      release: () => {},
+      update: (id, transform) => {
+        spatialUpdates(id, transform.worldX);
+      },
+    });
+
+    orderTree.sync(root);
+    spatialTree.sync(root);
+    orderUpdates.mockClear();
+    spatialUpdates.mockClear();
+
+    // Removing an earlier sibling shifts second/third indices without changing their spatial transforms.
+    root.removeChild(first);
+    orderTree.sync(root);
+    spatialTree.sync(root);
+    expect(orderUpdates.mock.calls).toEqual([
+      ['second', 0, 0],
+      ['third', 1, 0],
+    ]);
+    expect(spatialUpdates).not.toHaveBeenCalled();
+
+    orderUpdates.mockClear();
+    spatialUpdates.mockClear();
+
+    // Inserting an earlier sibling before second shifts indices without waking trackOrder:false consumers.
+    const anchor = new Node2D('anchor');
+    root.removeChild(second);
+    root.removeChild(third);
+    root.addChild(anchor);
+    root.addChild(second);
+    root.addChild(third);
+    orderTree.sync(root);
+    spatialTree.sync(root);
+    orderUpdates.mockClear();
+    spatialUpdates.mockClear();
+
+    anchor.addSibling(new Node2D('inserted'));
+    orderTree.sync(root);
+    spatialTree.sync(root);
+    expect(orderUpdates.mock.calls).toEqual([
+      ['second', 2, 0],
+      ['third', 3, 0],
+    ]);
+    expect(spatialUpdates).not.toHaveBeenCalled();
+
+    // Actual spatial edits still reach trackOrder:false consumers even during a sibling shift.
+    orderUpdates.mockClear();
+    spatialUpdates.mockClear();
+    second.x = 42;
+    root.removeChild(anchor);
+    orderTree.sync(root);
+    spatialTree.sync(root);
+    expect(spatialUpdates.mock.calls).toEqual([['second', 42]]);
+    expect(orderUpdates.mock.calls).toEqual([
+      ['second', 1, 42],
+      ['third', 2, 0],
+    ]);
+
+    orderTree.clear();
+    spatialTree.clear();
+
+    // Tail append/remove of an unbound node must not force #syncOrderedBindings rebuilds on unrelated consumers.
+    const tailRoot = new Node('tailRoot');
+    tailRoot.addChild(new Sprite2D('head'));
+    const visited: Array<string> = [];
+    const spriteTree = new SceneTree2D({
+      bind: (node) => (node.type === 'Sprite2D' ? node.id : undefined),
+      release: () => {},
+      update: () => {},
+    });
+    spriteTree.sync(tailRoot);
+    const host = SceneTree2DHost.forRoot(tailRoot);
+    const transformsSpy = vi.spyOn(host, 'transforms', 'get');
+
+    const unboundTail = tailRoot.addChild(new Node2D('unboundTail'));
+    spriteTree.sync(tailRoot, true);
+    spriteTree.forEach((id) => visited.push(id));
+    expect(transformsSpy).not.toHaveBeenCalled();
+    expect(visited).toEqual(['head']);
+
+    tailRoot.removeChild(unboundTail);
+    visited.length = 0;
+    spriteTree.sync(tailRoot, true);
+    spriteTree.forEach((id) => visited.push(id));
+    expect(transformsSpy).not.toHaveBeenCalled();
+    expect(visited).toEqual(['head']);
+
+    // Appending and removing a bound tail node updates only that consumer's ordered bindings.
+    const boundTail = tailRoot.addChild(new Sprite2D('boundTail'));
+    visited.length = 0;
+    spriteTree.sync(tailRoot);
+    spriteTree.forEach((id) => visited.push(id));
+    expect(transformsSpy).toHaveBeenCalledTimes(1);
+    expect(visited).toEqual(['head', 'boundTail']);
+
+    transformsSpy.mockClear();
+    tailRoot.removeChild(boundTail);
+    visited.length = 0;
+    spriteTree.sync(tailRoot);
+    spriteTree.forEach((id) => visited.push(id));
+    expect(transformsSpy).toHaveBeenCalledTimes(1);
+    expect(visited).toEqual(['head']);
+
+    spriteTree.clear();
+  });
+
+  it('sorts multi-node dirty batches via reusable buffers and stays reentrancy-safe', () => {
+    const root = new Node2D('root');
+    const a = root.addChild(new Node2D('a'));
+    const b = root.addChild(new Node2D('b'));
+    const c = root.addChild(new Node2D('c'));
+
+    const updates: Array<[string, number, number]> = [];
+    let triggerReentrant = false;
+    const tree = new SceneTree2D({
+      bind: (node) => node.id,
+      release: () => {},
+      update: (id, transform) => {
+        updates.push([id, transform.worldX, transform.worldY]);
+        if (triggerReentrant && id === 'a') {
+          triggerReentrant = false;
+          c.y = 77;
+          tree.sync(root);
+        }
+      },
+    });
+
+    tree.sync(root);
+    updates.length = 0;
+
+    // Dirty multiple nodes out of preorder and trigger a nested sync inside update('a').
+    c.x = 30;
+    a.x = 10;
+    b.x = 20;
+    triggerReentrant = true;
+    tree.sync(root);
+
+    // Outer batch runs in preorder [a, b, c]; inner reentrant sync observes c.y = 77 immediately.
+    expect(updates).toEqual([
+      ['a', 10, 0],
+      ['c', 30, 77],
+      ['b', 20, 0],
+      ['c', 30, 77],
+    ]);
+
+    tree.clear();
+  });
 });

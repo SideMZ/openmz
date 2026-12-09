@@ -349,4 +349,29 @@ describe('third-party node extensions', () => {
       canopy: 2,
     });
   });
+
+  it('collects string resource fields while ignoring non-resource nodes and non-string inherited members', () => {
+    class TextureNode extends Node2D {
+      static override readonly type = 'TextureNode';
+      static override readonly exports = {
+        ...super.exports,
+        icon: Prop.resource({ default: '', kind: 'texture' }),
+        sheet: Prop.resource({ default: '', kind: 'atlas' }),
+      };
+      icon = '';
+      sheet(): void {}
+    }
+
+    const scene = new Game_SceneCore();
+    scene.register(TextureNode);
+    const root = new Node('root');
+    const plain = root.addChild(new Node2D('plain'));
+    const child = plain.addChild(new TextureNode('textured'));
+    child.icon = 'res://img/icon.png';
+
+    expect(scene.collectNodeResources(root)).toEqual({
+      textures: ['res://img/icon.png'],
+      atlases: [],
+    });
+  });
 });

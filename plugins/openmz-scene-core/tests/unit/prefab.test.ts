@@ -545,4 +545,23 @@ describe('reusable scenes / prefabs', () => {
       });
     }
   });
+
+  it('rejects falsy invalid options in PackedScene.instantiate instead of silently ignoring them', () => {
+    const scene = createSceneCore();
+    const registered = scene.registerScene('res://data/prefabs/oak.json', oakPrefab);
+    const packed = new PackedScene(scene.serializer, 'res://data/prefabs/oak.json', registered);
+
+    // @ts-expect-error -- Verify runtime rejection for null id.
+    expect(() => packed.instantiate(null)).toThrow(TypeError);
+    // @ts-expect-error -- Verify runtime rejection for falsy invalid props.
+    expect(() => packed.instantiate('oak_1', { props: null })).toThrow(TypeError);
+    // @ts-expect-error -- Verify runtime rejection for falsy invalid overrides.
+    expect(() => packed.instantiate('oak_1', { overrides: false })).toThrow(TypeError);
+    // @ts-expect-error -- Verify runtime rejection for falsy invalid children.
+    expect(() => packed.instantiate('oak_1', { children: '' })).toThrow(TypeError);
+    // @ts-expect-error -- Verify runtime rejection for falsy invalid script.
+    expect(() => packed.instantiate('oak_1', { script: 0 })).toThrow(TypeError);
+    // @ts-expect-error -- Verify runtime rejection for falsy invalid connections.
+    expect(() => packed.instantiate('oak_1', { connections: '' })).toThrow(TypeError);
+  });
 });

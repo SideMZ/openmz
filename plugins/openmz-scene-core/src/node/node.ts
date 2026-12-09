@@ -1,11 +1,11 @@
 import { Guard } from 'typebox/guard';
-import { cloneSignalConnection, copyValidatedConnection } from '../schema/schema.ts';
+import { copyValidatedConnection } from '../schema/schema.ts';
 import type { JsonObject, NodeScriptData, SignalConnectionData } from '../schema/schema.ts';
 import { defineNode, writeExportedValue } from '../script/define-node.ts';
 import type { NodeExports } from '../script/props.ts';
 import { NodeScriptAttachment } from '../script/script.ts';
 import type { AnyNodeScriptDef } from '../script/script.ts';
-import { NodeConnectionGraph } from '../signal/connection-graph.ts';
+import { NodeConnectionGraph, validateSignalConnection } from '../signal/connection-graph.ts';
 import type { BoundSignalConnection, ConnectActionOptions, ConnectionChangeKind } from '../signal/connection-graph.ts';
 import { createSignal, defineSignal } from '../signal/signal.ts';
 import type {
@@ -58,6 +58,10 @@ const ADD_INTERNAL_OBSERVER = Symbol('addInternalObserver');
 const REMOVE_INTERNAL_OBSERVER = Symbol('removeInternalObserver');
 const MATCH_PERSISTENT_CONNECTIONS = Symbol('matchPersistentConnections');
 const GET_EXTRA_PERSISTENT_CONNECTIONS = Symbol('getExtraPersistentConnections');
+const ADJUST_SUBTREE_CONNECTION_COUNT = Symbol('adjustSubtreeConnectionCount');
+const GET_SUBTREE_CONNECTION_COUNT = Symbol('getSubtreeConnectionCount');
+const GET_ON_UPDATE = Symbol('getOnUpdate');
+const SET_ON_UPDATE = Symbol('setOnUpdate');
 const updateTreeStack: Array<Node> = [];
 let nextUpdateTick = 0;
 let activeUpdateTick = 0;
@@ -98,6 +102,16 @@ export function getExtraNodePersistentConnections(
   base: ReadonlyArray<SignalConnectionData>,
 ): Array<SignalConnectionData> | undefined {
   return node[GET_EXTRA_PERSISTENT_CONNECTIONS](base);
+}
+
+/** @internal Adjust subtree connection count along the ancestor chain from `node` to its root. */
+export function adjustNodeSubtreeConnectionCount(node: Node, delta: number): void {
+  node[ADJUST_SUBTREE_CONNECTION_COUNT](delta);
+}
+
+/** @internal Return the number of active connection endpoints/owners in `node`'s subtree. */
+export function getNodeSubtreeConnectionCount(node: Node): number {
+  return node[GET_SUBTREE_CONNECTION_COUNT]();
 }
 
 /** @internal Connect an already-validated SignalConnectionData without re-running schema checks. */
@@ -259,13 +273,18 @@ export class Node {
   declare readonly [NODE_ACTIONS]: ActionMapOf<typeof BASE_NODE_ACTIONS>;
 
   readonly type: string;
-  declare readonly id: string;
 
   readonly #ctor: NodeConstructor;
+  readonly #id: string;
   #parent?: Node;
   #children: Array<Node> = [];
   #childrenById?: Map<string, Node>;
   #lastUpdateTick = 0;
+  #subtreeConnectionCount = 0;
+  #subtreeUpdateCount = 0;
+  #hasSelfUpdate = false;
+  #hasProtoUpdate = false;
+  #onUpdate?: (dt: number) => void;
   #childrenView?: ReadonlyArray<Node>;
   #signalHub?: NodeSignalHub;
   #connectionGraph?: NodeConnectionGraph;
@@ -284,7 +303,12 @@ export class Node {
   constructor(id: string) {
     this.#ctor = new.target;
     this.type = new.target.type;
-    Object.defineProperty(this, 'id', { value: validateNodeId(id), enumerable: true });
+    this.#id = validateNodeId(id);
+    if (typeof this.onUpdate === 'function' || this.updateTree !== updateNodeTree) {
+      this.#hasProtoUpdate = true;
+      this.#hasSelfUpdate = true;
+      this.#subtreeUpdateCount = 1;
+    }
   }
 
   [EMIT_PROPERTY_CHANGED](property: string): void {
@@ -320,7 +344,27 @@ export class Node {
       this.#observer = undefined;
     } else if (this.#observers) {
       this.#observers.delete(observer);
+      if (this.#observers.size === 0) {
+        this.#observers = undefined;
+      }
     }
+  }
+
+  [ADJUST_SUBTREE_CONNECTION_COUNT](delta: number): void {
+    this.#adjustSubtreeConnectionCount(delta);
+  }
+
+  [GET_SUBTREE_CONNECTION_COUNT](): number {
+    return this.#subtreeConnectionCount;
+  }
+
+  [GET_ON_UPDATE](): ((dt: number) => void) | undefined {
+    return this.#onUpdate;
+  }
+
+  [SET_ON_UPDATE](value: ((dt: number) => void) | undefined): void {
+    this.#onUpdate = value;
+    this.#syncSelfUpdateState();
   }
 
   [MATCH_PERSISTENT_CONNECTIONS](expected: ReadonlyArray<SignalConnectionData>): boolean {
@@ -377,51 +421,13 @@ export class Node {
 
   #createBuiltinSignalChannel(name: string): SignalChannel | undefined {
     if (name === 'childAdded') {
-      const signal = (this.#childAddedSignal ??= createSignal<[child: Node]>(Node.signals.childAdded));
-      return {
-        connect: signal.connect,
-        disconnect: signal.disconnect,
-        hasConnections: signal.hasConnections,
-        meta: signal.meta,
-        emit: (child) => {
-          // oxlint-disable-next-line @nkzw/no-instanceof -- Validate runtime Node payload for childAdded.
-          if (child instanceof Node) {
-            signal.emit(child);
-          }
-        },
-        clear: signal.clear,
-      };
+      return (this.#childAddedSignal ??= createSignal<[child: Node]>(Node.signals.childAdded));
     }
     if (name === 'childRemoved') {
-      const signal = (this.#childRemovedSignal ??= createSignal<[child: Node]>(Node.signals.childRemoved));
-      return {
-        connect: signal.connect,
-        disconnect: signal.disconnect,
-        hasConnections: signal.hasConnections,
-        meta: signal.meta,
-        emit: (child) => {
-          // oxlint-disable-next-line @nkzw/no-instanceof -- Validate runtime Node payload for childRemoved.
-          if (child instanceof Node) {
-            signal.emit(child);
-          }
-        },
-        clear: signal.clear,
-      };
+      return (this.#childRemovedSignal ??= createSignal<[child: Node]>(Node.signals.childRemoved));
     }
     if (name === 'propertyChanged') {
-      const signal = (this.#propertyChangedSignal ??= createSignal<[property: string]>(Node.signals.propertyChanged));
-      return {
-        connect: signal.connect,
-        disconnect: signal.disconnect,
-        hasConnections: signal.hasConnections,
-        meta: signal.meta,
-        emit: (prop) => {
-          if (typeof prop === 'string') {
-            signal.emit(prop);
-          }
-        },
-        clear: signal.clear,
-      };
+      return (this.#propertyChangedSignal ??= createSignal<[property: string]>(Node.signals.propertyChanged));
     }
     return undefined;
   }
@@ -453,6 +459,10 @@ export class Node {
   /** @internal */
   getNodeConstructor(): NodeConstructor {
     return this.#ctor;
+  }
+
+  get id(): string {
+    return this.#id;
   }
 
   get parent(): Node | undefined {
@@ -529,6 +539,7 @@ export class Node {
       previous.dispose();
       if (this.#script === previous) {
         this.#script = undefined;
+        this.#syncSelfUpdateState();
       }
     }
 
@@ -560,6 +571,7 @@ export class Node {
         }
         this.#connectionGraph?.cleanupInvalidMemberConnections();
       }
+      this.#syncSelfUpdateState();
       if (!attachment && previous && this.#script === undefined) {
         this.#signalHub?.emitIfPresent('scriptChanged', undefined);
       }
@@ -591,6 +603,7 @@ export class Node {
     }
     this.#script = undefined;
     this.#scriptReady = false;
+    this.#syncSelfUpdateState();
     if (current.def.signals) {
       this.#signalHub?.cleanupDetachedScriptSignals(Object.keys(current.def.signals));
     }
@@ -739,8 +752,8 @@ export class Node {
     options?: ConnectActionOptions,
   ): () => void {
     if (!this.#connectionGraph) {
-      cloneSignalConnection(previous);
-      cloneSignalConnection(next);
+      validateSignalConnection(previous);
+      validateSignalConnection(next);
       throw new TypeError(`${this.type} "${this.id}": connection to replace was not found.`);
     }
     return this.#connectionGraph.replaceConnection(previous, next, options);
@@ -748,7 +761,7 @@ export class Node {
 
   disconnectAction(connection: SignalConnectionData): boolean {
     if (!this.#connectionGraph) {
-      cloneSignalConnection(connection);
+      validateSignalConnection(connection);
       return false;
     }
     return this.#connectionGraph.disconnectAction(connection);
@@ -787,7 +800,7 @@ export class Node {
   }
 
   updateTree(dt: number): void {
-    if (!this.#inTree) {
+    if (!this.#inTree || this.#subtreeUpdateCount === 0) {
       return;
     }
     const previousTick = activeUpdateTick;
@@ -801,16 +814,16 @@ export class Node {
     try {
       this.onUpdate?.(dt);
       this.#script?.onUpdate(dt);
-      if (!this.#inTree) {
+      if (!this.#inTree || this.#subtreeUpdateCount <= (this.#hasSelfUpdate ? 1 : 0)) {
         return;
       }
-      // Static leaves need no tick. Snapshot from the first callback-capable branch:
+      // Static leaves/subtrees need no tick. Snapshot from the first updater-bearing branch:
       // its hooks can move siblings or install an onUpdate on a later leaf.
       const count = this.#children.length;
       let first = 0;
       while (first < count) {
         const child = this.#children[first];
-        if (child.#needsUpdate()) {
+        if (child.#subtreeUpdateCount > 0) {
           break;
         }
         if (child.#inTree) {
@@ -824,7 +837,7 @@ export class Node {
       for (let i = start; i < start + count - first; i++) {
         const child = updateTreeStack[i];
         if (child.#inTree && child.#lastUpdateTick !== tick) {
-          if (child.#needsUpdate()) {
+          if (child.#subtreeUpdateCount > 0) {
             child.updateTree(dt);
           } else {
             child.#lastUpdateTick = tick;
@@ -837,19 +850,43 @@ export class Node {
     }
   }
 
-  #needsUpdate(): boolean {
-    return (
-      this.#children.length > 0 ||
-      typeof this.onUpdate === 'function' ||
-      typeof this.#script?.def.onUpdate === 'function' ||
-      this.updateTree !== updateNodeTree
-    );
+  #adjustSubtreeConnectionCount(delta: number): void {
+    for (let current: Node | undefined = this; current; current = current.#parent) {
+      current.#subtreeConnectionCount += delta;
+    }
+  }
+
+  #adjustSubtreeUpdateCount(delta: number): void {
+    for (let current: Node | undefined = this; current; current = current.#parent) {
+      current.#subtreeUpdateCount += delta;
+    }
+  }
+
+  #syncSelfUpdateState(): void {
+    const next =
+      this.#hasProtoUpdate || typeof this.#onUpdate === 'function' || typeof this.#script?.def.onUpdate === 'function';
+    if (next === this.#hasSelfUpdate) {
+      return;
+    }
+    this.#hasSelfUpdate = next;
+    this.#adjustSubtreeUpdateCount(next ? 1 : -1);
+  }
+
+  #adoptOwnOnUpdate(): void {
+    if (!this.#hasProtoUpdate && globalThis.Object.hasOwn(this, 'onUpdate')) {
+      // oxlint-disable-next-line typescript/unbound-method -- Promote own class-field onUpdate into Node.#onUpdate.
+      const value = this.onUpdate;
+      delete this.onUpdate;
+      this.#onUpdate = value;
+      this.#syncSelfUpdateState();
+    }
   }
 
   #setRootActive(active: boolean): void {
     if (this.#parent) {
       throw new Error('Only a root node can activate or deactivate its tree.');
     }
+    this.#adoptOwnOnUpdate();
     this.#activeRoot = active;
     this.#syncTree();
   }
@@ -882,9 +919,16 @@ export class Node {
     if (this.getChild(child.id)) {
       throw new Error(`Duplicate sibling node id "${child.id}" under "${this.id}".`);
     }
+    child.#adoptOwnOnUpdate();
     (this.#childrenById ??= new Map()).set(child.id, child);
     this.#children.splice(index, 0, child);
     child.#parent = this;
+    if (child.#subtreeConnectionCount > 0) {
+      this.#adjustSubtreeConnectionCount(child.#subtreeConnectionCount);
+    }
+    if (child.#subtreeUpdateCount > 0) {
+      this.#adjustSubtreeUpdateCount(child.#subtreeUpdateCount);
+    }
     this.#notifyChildrenChanged(child);
     if (!pendingChanges && !this.#inTree && !this.#childAddedSignal?.hasConnections()) {
       return;
@@ -902,7 +946,14 @@ export class Node {
     this.#children.splice(this.#children.indexOf(child), 1);
     this.#childrenById?.delete(child.id);
     child.#parent = undefined;
-    NodeConnectionGraph.cleanupBrokenInSubtree(child);
+    if (child.#subtreeUpdateCount > 0) {
+      this.#adjustSubtreeUpdateCount(-child.#subtreeUpdateCount);
+    }
+    const childConnections = child.#subtreeConnectionCount;
+    if (childConnections > 0) {
+      this.#adjustSubtreeConnectionCount(-childConnections);
+      NodeConnectionGraph.cleanupBrokenInSubtree(child);
+    }
     this.#notifyChildrenChanged(child);
     if (!pendingChanges && !child.#inTree && !this.#childRemovedSignal?.hasConnections()) {
       return;
@@ -1007,6 +1058,17 @@ export class Node {
   onUpdate?(dt: number): void;
   onExitTree?(): void;
 }
+
+Object.defineProperty(Node.prototype, 'onUpdate', {
+  configurable: true,
+  enumerable: false,
+  get(this: Node) {
+    return this[GET_ON_UPDATE]();
+  },
+  set(this: Node, value: ((dt: number) => void) | undefined) {
+    this[SET_ON_UPDATE](value);
+  },
+});
 
 // oxlint-disable-next-line typescript/unbound-method -- Retain the original for plugin override detection.
 const updateNodeTree = Node.prototype.updateTree;

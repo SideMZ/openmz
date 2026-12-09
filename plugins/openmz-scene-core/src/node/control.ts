@@ -108,20 +108,23 @@ export class Control extends Node.make({
   }
 
   get worldOpacity(): number {
-    let alpha = this.opacity / 255;
-    if (alpha === 0) {
+    let opacity = this.opacity;
+    if (opacity === 0) {
       return 0;
     }
     for (let ancestor = this.parent; ancestor; ancestor = ancestor.parent) {
       // oxlint-disable-next-line @nkzw/no-instanceof -- Only Control ancestors modulate UI opacity.
       if (ancestor instanceof Control) {
-        alpha *= ancestor.opacity / 255;
-        if (alpha === 0) {
+        const ancestorOpacity = ancestor.opacity;
+        if (ancestorOpacity === 0) {
           return 0;
+        }
+        if (ancestorOpacity !== 255) {
+          opacity *= ancestorOpacity / 255;
         }
       }
     }
-    return alpha * 255;
+    return opacity;
   }
 
   computeLocalRect(parentWidth: number, parentHeight: number): ControlRect {

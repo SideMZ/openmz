@@ -18,6 +18,7 @@ export const sprite2DRegionSchema = defineInternalProp(
     height: Prop.int({ min: 1 }),
   }),
   {
+    immutable: true,
     normalize(value) {
       Object.freeze(value);
       return value;

@@ -3,11 +3,11 @@ import { Check } from 'typebox/value';
 import { assert, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { Node } from '../../src/node/node.ts';
 import { Node2D } from '../../src/node/node-2d.ts';
-import { Sprite2D } from '../../src/node/sprite-2d.ts';
+import { Sprite2D, sprite2DRegionSchema } from '../../src/node/sprite-2d.ts';
 import { Game_SceneCore } from '../../src/scene/scene.ts';
-import { material2DSchema } from '../../src/schema/schema.ts';
+import { cloneSignalConnection, isJsonValue, material2DSchema } from '../../src/schema/schema.ts';
 import type { Material2D } from '../../src/schema/schema.ts';
-import { getEditorMeta, Prop } from '../../src/script/props.ts';
+import { defineInternalProp, getEditorMeta, Prop } from '../../src/script/props.ts';
 import type { ExportedProps } from '../../src/script/props.ts';
 
 describe('offline scene data', () => {
@@ -335,5 +335,150 @@ describe('offline scene data', () => {
         props: { bad: Number.NaN },
       }),
     ).toThrow(/Expected a scene node/);
+  });
+
+  it('does not re-run normalize or re-freeze immutable props during serialize()', () => {
+    const normalizeNumber = vi.fn((value: number) => value + 1);
+    const normalizeRegion = vi.fn((value: { x: number }) => ({ x: value.x * 2 }));
+    const NormNode = Node.make({
+      type: 'NormNode',
+      extends: Sprite2D,
+      exports: {
+        amount: Prop.number({ default: 0, normalize: normalizeNumber }),
+        box: Prop.object({ x: Prop.int() }, { default: { x: 1 }, normalize: normalizeRegion }),
+      },
+    });
+    const scene = new Game_SceneCore();
+    scene.register(NormNode);
+    normalizeNumber.mockClear();
+    normalizeRegion.mockClear();
+
+    const node = scene.instantiate({
+      type: 'NormNode',
+      id: 'n',
+      props: {
+        amount: 5,
+        box: { x: 4 },
+        region: { x: 1, y: 2, width: 16, height: 24 },
+      },
+      children: [],
+    });
+    assert.instanceOf(node, NormNode);
+    expect(node.amount).toBe(6);
+    expect(node.box).toEqual({ x: 8 });
+    expect(Object.isFrozen(node.region)).toBe(true);
+    expect(normalizeNumber).toHaveBeenCalledTimes(1);
+    expect(normalizeRegion).toHaveBeenCalledTimes(1);
+
+    const freezeSpy = vi.spyOn(Object, 'freeze');
+    const saved = scene.serialize(node);
+    expect(saved.props.amount).toBe(6);
+    expect(saved.props.box).toEqual({ x: 8 });
+    expect(saved.props.region).toBe(node.region);
+    expect(normalizeNumber).toHaveBeenCalledTimes(1);
+    expect(normalizeRegion).toHaveBeenCalledTimes(1);
+    expect(freezeSpy).not.toHaveBeenCalled();
+
+    // Mutating mutable object in place is still caught by read-only validation on serialize().
+    node.box.x = 1.5;
+    expect(() => scene.serialize(node)).toThrow(/integer/);
+
+    // Verify sprite2DRegionSchema remains usable directly as a standalone Prop schema.
+    expect(Check(sprite2DRegionSchema, { x: 0, y: 0, width: 8, height: 8 })).toBe(true);
+  });
+
+  it('validates Prop.object with optional fields using fastCheck and rejects invalid/extra/undefined keys', () => {
+    const ConfigNode = Node.make({
+      type: 'ConfigNode',
+      exports: {
+        config: Prop.object(
+          {
+            name: Prop.string(),
+            tag: Type.Optional(Prop.string()),
+            count: Type.Optional(Prop.int({ min: 1 })),
+          },
+          { default: { name: 'init' } },
+        ),
+      },
+    });
+    const scene = new Game_SceneCore();
+    scene.register(ConfigNode);
+    const node = new ConfigNode('cfg');
+    expect(node.config).toEqual({ name: 'init' });
+
+    node.config = { name: 'hero', tag: 'player' };
+    expect(scene.serialize(node).props.config).toEqual({ name: 'hero', tag: 'player' });
+
+    node.config = { name: 'minimal' };
+    expect(scene.serialize(node).props.config).toEqual({ name: 'minimal' });
+
+    expect(() => {
+      node.config = { name: 'bad', count: 0 };
+    }).toThrow(RangeError);
+    expect(() => {
+      // @ts-expect-error -- Verify runtime rejection for unknown extra property.
+      node.config = { name: 'bad', extra: true };
+    }).toThrow(TypeError);
+    expect(() => {
+      node.config = { name: 'bad', tag: undefined };
+    }).toThrow(TypeError);
+    expect(() => {
+      // @ts-expect-error -- Verify runtime rejection for missing required property.
+      node.config = { tag: 'only-optional' };
+    }).toThrow(TypeError);
+  });
+
+  it('rejects self-referential args in cloneSignalConnection immediately at $.args.0', () => {
+    const args: Array<unknown> = [];
+    args.push(args);
+    expect(() =>
+      cloneSignalConnection({
+        from: 'a',
+        signal: 'ping',
+        to: 'b',
+        action: 'pong',
+        args,
+      }),
+    ).toThrow('$.args.0: circular JSON value.');
+  });
+
+  it('clones non-primitive fastCheck schemas without serializeCheck during serialize()', () => {
+    const baseFastCheckSchema = defineInternalProp(Type.Object({ x: Type.Integer() }), {
+      fastCheck(value) {
+        if (!isJsonValue(value) || typeof value !== 'object' || value === null || Array.isArray(value)) {
+          throw new TypeError('Expected JSON object.');
+        }
+        return value;
+      },
+    });
+    const validatedSchema = Prop.meta(baseFastCheckSchema, {
+      default: { x: 1 },
+      validate(value) {
+        if (value.x < 0) {
+          throw new RangeError('x must be non-negative.');
+        }
+      },
+    });
+    const plainSchema = Prop.meta(baseFastCheckSchema, { default: { x: 2 } });
+
+    class FastCheckNode extends Node.make({
+      type: 'FastCheckNode',
+      exports: {
+        plain: plainSchema,
+        checked: validatedSchema,
+      },
+    }) {}
+
+    const scene = new Game_SceneCore();
+    scene.register(FastCheckNode);
+    const node = new FastCheckNode('fc');
+    const saved = scene.serialize(node);
+    expect(saved.props.plain).toEqual({ x: 2 });
+    expect(saved.props.checked).toEqual({ x: 1 });
+    expect(saved.props.plain).not.toBe(node.plain);
+    expect(saved.props.checked).not.toBe(node.checked);
+
+    node.checked.x = -1;
+    expect(() => scene.serialize(node)).toThrow(RangeError);
   });
 });

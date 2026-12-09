@@ -131,15 +131,7 @@ export const material2DSchema = Type.Cyclic(
 );
 export type Material2D = Static<typeof material2DSchema>;
 
-export function setJsonProperty(target: JsonObject, key: string, value: JsonValue): void {
-  if (key === '__proto__') {
-    Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
-  } else {
-    target[key] = value;
-  }
-}
-
-function setRecordEntry<T>(target: Record<string, T>, key: string, value: T): void {
+export function setJsonProperty<T = JsonValue>(target: Record<string, T>, key: string, value: T): void {
   if (key === '__proto__') {
     Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
   } else {
@@ -204,7 +196,7 @@ export function cloneSceneDataFast(data: SceneNodeData): SceneNodeData {
     if (data.overrides !== undefined) {
       const overrides: Record<string, JsonObject> = {};
       for (const key of Object.keys(data.overrides)) {
-        setRecordEntry(overrides, key, cloneJsonFast(data.overrides[key]));
+        setJsonProperty(overrides, key, cloneJsonFast(data.overrides[key]));
       }
       result.overrides = overrides;
     }
@@ -244,12 +236,6 @@ function checkContainersInner(
   seen: Set<object>,
   segments: Array<string | number>,
 ): boolean {
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
-    return true;
-  }
-  if (typeof value === 'number') {
-    return Number.isFinite(value);
-  }
   if (!Guard.IsObject(value)) {
     return false;
   }
@@ -259,8 +245,37 @@ function checkContainersInner(
   if (Array.isArray(value)) {
     seen.add(value);
     let validJson = true;
-    for (let i = 0; i < value.length; i++) {
-      const item: unknown = value[i];
+    try {
+      for (let i = 0; i < value.length; i++) {
+        const item: unknown = value[i];
+        if (item === null || typeof item === 'boolean' || typeof item === 'string') {
+          continue;
+        }
+        if (typeof item === 'number') {
+          if (!Number.isFinite(item)) {
+            validJson = false;
+          }
+          continue;
+        }
+        segments.push(i);
+        if (!checkContainersInner(item, rootPath, seen, segments)) {
+          validJson = false;
+        }
+        segments.pop();
+      }
+      return validJson;
+    } finally {
+      seen.delete(value);
+    }
+  }
+  if (Guard.IsClassInstance(value)) {
+    throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a plain JSON object.`);
+  }
+  seen.add(value);
+  let validJson = true;
+  try {
+    for (const key of Object.keys(value)) {
+      const item = value[key];
       if (item === null || typeof item === 'boolean' || typeof item === 'string') {
         continue;
       }
@@ -270,39 +285,16 @@ function checkContainersInner(
         }
         continue;
       }
-      segments.push(i);
+      segments.push(key);
       if (!checkContainersInner(item, rootPath, seen, segments)) {
         validJson = false;
       }
       segments.pop();
     }
-    seen.delete(value);
     return validJson;
+  } finally {
+    seen.delete(value);
   }
-  if (Guard.IsClassInstance(value)) {
-    throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a plain JSON object.`);
-  }
-  seen.add(value);
-  let validJson = true;
-  for (const key of Object.keys(value)) {
-    const item = value[key];
-    if (item === null || typeof item === 'boolean' || typeof item === 'string') {
-      continue;
-    }
-    if (typeof item === 'number') {
-      if (!Number.isFinite(item)) {
-        validJson = false;
-      }
-      continue;
-    }
-    segments.push(key);
-    if (!checkContainersInner(item, rootPath, seen, segments)) {
-      validJson = false;
-    }
-    segments.pop();
-  }
-  seen.delete(value);
-  return validJson;
 }
 
 // JSON Schema assumes data, whereas plugin properties can contain live JS objects or cycles.
@@ -349,8 +341,8 @@ export function isJsonValue(value: unknown, ancestors?: Set<object>): value is J
     return false;
   }
   seen.add(value);
-  for (const item of Object.values(value)) {
-    if (!isJsonValue(item, seen)) {
+  for (const key in value) {
+    if (globalThis.Object.hasOwn(value, key) && !isJsonValue(value[key], seen)) {
       seen.delete(value);
       return false;
     }
@@ -359,78 +351,102 @@ export function isJsonValue(value: unknown, ancestors?: Set<object>): value is J
   return true;
 }
 
-function cloneJsonValue(
-  value: unknown,
+function cloneJsonItem(
+  item: unknown,
+  keyOrIndex: string | number,
   rootPath: string,
   ancestors: Set<object>,
   segments: Array<string | number>,
 ): JsonValue {
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
-    return value;
+  if (item === null || typeof item === 'boolean' || typeof item === 'string') {
+    return item;
   }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) {
+  if (typeof item === 'number') {
+    if (!Number.isFinite(item)) {
+      segments.push(keyOrIndex);
       throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a JSON value.`);
     }
-    return value;
+    return item;
   }
-  if (!Guard.IsObject(value)) {
-    throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a JSON value.`);
-  }
+  segments.push(keyOrIndex);
+  const cloned = cloneJsonValue(item, rootPath, ancestors, segments);
+  segments.pop();
+  return cloned;
+}
+
+function cloneJsonArray(
+  value: ReadonlyArray<unknown>,
+  rootPath: string,
+  ancestors: Set<object>,
+  segments: Array<string | number>,
+): Array<JsonValue> {
   if (ancestors.has(value)) {
     throw new TypeError(`${formatDotPath(rootPath, segments)}: circular JSON value.`);
   }
-  if (Array.isArray(value)) {
-    ancestors.add(value);
-    const copy = new Array<JsonValue>(value.length);
-    try {
-      for (let i = 0; i < value.length; i++) {
-        const item: unknown = value[i];
-        if (item === null || typeof item === 'boolean' || typeof item === 'string') {
-          copy[i] = item;
-        } else if (typeof item === 'number') {
-          if (!Number.isFinite(item)) {
-            segments.push(i);
-            throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a JSON value.`);
-          }
-          copy[i] = item;
-        } else {
-          segments.push(i);
-          copy[i] = cloneJsonValue(item, rootPath, ancestors, segments);
-          segments.pop();
-        }
-      }
-    } finally {
-      ancestors.delete(value);
+  ancestors.add(value);
+  const copy = new Array<JsonValue>(value.length);
+  try {
+    for (let i = 0; i < value.length; i++) {
+      copy[i] = cloneJsonItem(value[i], i, rootPath, ancestors, segments);
     }
-    return copy;
+  } finally {
+    ancestors.delete(value);
   }
-  if (Guard.IsClassInstance(value)) {
+  return copy;
+}
+
+function clonePlainJsonObject(
+  value: unknown,
+  rootPath: string,
+  ancestors: Set<object>,
+  segments: Array<string | number>,
+) {
+  if (!Guard.IsObject(value)) {
     throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a plain JSON object.`);
   }
   ancestors.add(value);
   const copy: JsonObject = {};
   try {
     for (const key of Object.keys(value)) {
-      const item = value[key];
-      if (item === null || typeof item === 'boolean' || typeof item === 'string') {
-        setJsonProperty(copy, key, item);
-      } else if (typeof item === 'number') {
-        if (!Number.isFinite(item)) {
-          segments.push(key);
-          throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a JSON value.`);
-        }
-        setJsonProperty(copy, key, item);
-      } else {
-        segments.push(key);
-        setJsonProperty(copy, key, cloneJsonValue(item, rootPath, ancestors, segments));
-        segments.pop();
-      }
+      setJsonProperty(copy, key, cloneJsonItem(value[key], key, rootPath, ancestors, segments));
     }
   } finally {
     ancestors.delete(value);
   }
   return copy;
+}
+
+function cloneJsonValue(
+  value: unknown,
+  rootPath: string,
+  ancestors?: Set<object>,
+  segments?: Array<string | number>,
+): JsonValue {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      const path = segments ? formatDotPath(rootPath, segments) : rootPath;
+      throw new TypeError(`${path}: expected a JSON value.`);
+    }
+    return value;
+  }
+  const pathSegments = segments ?? [];
+  if (!Guard.IsObject(value)) {
+    throw new TypeError(`${formatDotPath(rootPath, pathSegments)}: expected a JSON value.`);
+  }
+  const seen = ancestors ?? new Set<object>();
+  if (Array.isArray(value)) {
+    return cloneJsonArray(value, rootPath, seen, pathSegments);
+  }
+  if (seen.has(value)) {
+    throw new TypeError(`${formatDotPath(rootPath, pathSegments)}: circular JSON value.`);
+  }
+  if (Guard.IsClassInstance(value)) {
+    throw new TypeError(`${formatDotPath(rootPath, pathSegments)}: expected a plain JSON object.`);
+  }
+  return clonePlainJsonObject(value, rootPath, seen, pathSegments);
 }
 
 const INVALID_SCENE_NODE_MESSAGE =
@@ -457,35 +473,14 @@ function readPlainObject(value: unknown, path: string, ancestors: Set<object>, m
 
 function cloneJsonObject(input: unknown, path: string, ancestors: Set<object>, message = INVALID_SCENE_NODE_MESSAGE) {
   const value = readPlainObject(input, path, ancestors, message);
-  ancestors.add(value);
-  const result: JsonObject = {};
-  const segments: Array<string | number> = [];
   try {
-    for (const key of Object.keys(value)) {
-      const item = value[key];
-      if (item === null || typeof item === 'boolean' || typeof item === 'string') {
-        setJsonProperty(result, key, item);
-      } else if (typeof item === 'number') {
-        if (!Number.isFinite(item)) {
-          segments.push(key);
-          throw new TypeError(`${formatDotPath(path, segments)}: expected a JSON value.`);
-        }
-        setJsonProperty(result, key, item);
-      } else {
-        segments.push(key);
-        setJsonProperty(result, key, cloneJsonValue(item, path, ancestors, segments));
-        segments.pop();
-      }
-    }
+    return clonePlainJsonObject(value, path, ancestors, []);
   } catch (error) {
     if (error instanceof TypeError && error.message.endsWith(': expected a JSON value.')) {
       throw new TypeError(message, { cause: error });
     }
     throw error;
-  } finally {
-    ancestors.delete(value);
   }
-  return result;
 }
 
 export function isScriptUri(source: string): boolean {
@@ -566,15 +561,7 @@ export function cloneSignalConnection(input: unknown, path = '$', ancestors = ne
       if (!Array.isArray(value.args)) {
         throw new TypeError(`${path}.args: ${INVALID_CONNECTION_MESSAGE}`);
       }
-      const clonedArgs = new Array<JsonValue>(value.args.length);
-      const argsPath = `${path}.args`;
-      const segments: Array<string | number> = [];
-      for (let i = 0; i < value.args.length; i++) {
-        segments.push(i);
-        clonedArgs[i] = cloneJsonValue(value.args[i], argsPath, ancestors, segments);
-        segments.pop();
-      }
-      result.args = clonedArgs;
+      result.args = cloneJsonArray(value.args, `${path}.args`, ancestors, []);
     }
     if (value.oneShot !== undefined) {
       if (typeof value.oneShot !== 'boolean') {
@@ -693,7 +680,7 @@ function cloneSceneNode(input: unknown, path: string, ancestors: Set<object>): S
       const clonedOverrides: Record<string, JsonObject> = {};
       try {
         for (const targetPath of Object.keys(overrides)) {
-          setRecordEntry(
+          setJsonProperty(
             clonedOverrides,
             targetPath,
             cloneJsonObject(overrides[targetPath], `${path}.overrides.${targetPath}`, ancestors),
@@ -731,16 +718,7 @@ export function readSceneData(value: unknown): SceneNodeData {
 }
 
 export function copyJson(value: unknown, path: string): JsonValue {
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
-    return value;
-  }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) {
-      throw new TypeError(`${path}: expected a JSON value.`);
-    }
-    return value;
-  }
-  return cloneJsonValue(value, path, new Set<object>(), []);
+  return cloneJsonValue(value, path);
 }
 
 function collectRefs(node: SceneNodeData, scenes?: Set<string>, scripts?: Set<string>): void {
@@ -776,15 +754,32 @@ export function collectScriptRefs(data: SceneNodeData): Array<string> {
   return [...refs];
 }
 
-export function validateOverridePath(targetPath: string, context: string): void {
+function formatPathContext(context: string | ReadonlyArray<string | number>): string {
+  return typeof context === 'string' ? context : context.join('');
+}
+
+export function validateOverridePath(targetPath: string, context: string | ReadonlyArray<string | number>): void {
   if (targetPath === '' || targetPath === '.') {
-    throw new TypeError(`${context}: use "props" to override the instance root instead of overrides["${targetPath}"].`);
+    throw new TypeError(
+      `${formatPathContext(context)}: use "props" to override the instance root instead of overrides["${targetPath}"].`,
+    );
   }
-  const segments = targetPath.split('/');
-  for (const segment of segments) {
-    if (segment.length === 0 || segment === '.' || segment === '..') {
-      throw new TypeError(`${context}: invalid descendant path "${targetPath}".`);
+  let start = 0;
+  for (;;) {
+    const slash = targetPath.indexOf('/', start);
+    const end = slash === -1 ? targetPath.length : slash;
+    const length = end - start;
+    if (
+      length === 0 ||
+      (length === 1 && targetPath.charCodeAt(start) === 46) ||
+      (length === 2 && targetPath.charCodeAt(start) === 46 && targetPath.charCodeAt(start + 1) === 46)
+    ) {
+      throw new TypeError(`${formatPathContext(context)}: invalid descendant path "${targetPath}".`);
     }
+    if (slash === -1) {
+      break;
+    }
+    start = slash + 1;
   }
 }
 
@@ -806,17 +801,26 @@ export function jsonEqual(left: JsonValue | undefined, right: JsonValue | undefi
     }
     return true;
   }
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  if (leftKeys.length !== rightKeys.length) {
-    return false;
-  }
-  for (const key of leftKeys) {
+  let leftCount = 0;
+  for (const key in left) {
+    if (!globalThis.Object.hasOwn(left, key)) {
+      continue;
+    }
+    leftCount++;
     if (!globalThis.Object.hasOwn(right, key) || !jsonEqual(left[key], right[key])) {
       return false;
     }
   }
-  return true;
+  let rightCount = 0;
+  for (const key in right) {
+    if (globalThis.Object.hasOwn(right, key)) {
+      rightCount++;
+      if (rightCount > leftCount) {
+        return false;
+      }
+    }
+  }
+  return rightCount === leftCount;
 }
 
 export function signalConnectionEqual(left: SignalConnectionData, right: SignalConnectionData): boolean {

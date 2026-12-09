@@ -109,6 +109,21 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
 
   let clearGeneration = 0;
 
+  function demoteEntries(): void {
+    if (!entries) {
+      return;
+    }
+    if (entries.size === 1) {
+      for (const remaining of entries.values()) {
+        single = remaining;
+        break;
+      }
+      entries = undefined;
+    } else if (entries.size === 0) {
+      entries = undefined;
+    }
+  }
+
   function removePendingOneShot(entry: ListenerEntry<Args>): void {
     const set = pendingOneShots?.get(entry.listener);
     if (set) {
@@ -125,6 +140,9 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
       single = undefined;
     } else if (entries && entries.get(entry.listener) === entry) {
       entries.delete(entry.listener);
+      if (entries.size <= 1) {
+        demoteEntries();
+      }
     }
     if (pendingOneShots) {
       removePendingOneShot(entry);
@@ -142,6 +160,9 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
       if (entry) {
         entry.cancelled = true;
         entries.delete(listener);
+        if (entries.size <= 1) {
+          demoteEntries();
+        }
         removed = true;
       }
     }
@@ -204,7 +225,7 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
   }
 
   function hasConnections(): boolean {
-    return single !== undefined || (entries !== undefined && entries.size > 0);
+    return single !== undefined || entries !== undefined;
   }
 
   function emit(...args: Args): void {
@@ -215,20 +236,9 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
     if (!entries) {
       return;
     }
-    const size = entries.size;
-    if (size === 0) {
-      return;
-    }
-    if (size === 1) {
-      const first = entries.values().next();
-      if (!first.done) {
-        deliver(first.value, args);
-      }
-      return;
-    }
     const snapshot = [...entries.values()];
     for (const entry of snapshot) {
-      if (entries.get(entry.listener) === entry) {
+      if (single === entry || entries?.get(entry.listener) === entry) {
         deliver(entry, args);
       }
     }
@@ -238,8 +248,11 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
     if (entry.oneShot) {
       if (single === entry) {
         single = undefined;
-      } else {
-        entries?.delete(entry.listener);
+      } else if (entries) {
+        entries.delete(entry.listener);
+        if (entries.size <= 1) {
+          demoteEntries();
+        }
       }
     }
     if (entry.deferred) {
@@ -276,7 +289,7 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
       for (const entry of entries.values()) {
         entry.cancelled = true;
       }
-      entries.clear();
+      entries = undefined;
     }
     if (pendingOneShots) {
       for (const set of pendingOneShots.values()) {

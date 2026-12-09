@@ -1,6 +1,5 @@
 import { Type } from 'typebox';
 import type { TObject } from 'typebox';
-import { Guard } from 'typebox/guard';
 import { Control } from '../node/control.ts';
 import { getNodeChildrenInternal, Node } from '../node/node.ts';
 import type { NodeConstructor } from '../node/node.ts';
@@ -23,7 +22,7 @@ export interface NodeResources {
 function isSubclassOf(ctor: NodeConstructor, base: NodeConstructor): boolean {
   for (
     let proto: unknown = Object.getPrototypeOf(ctor.prototype);
-    Guard.IsObject(proto);
+    proto !== null;
     proto = Object.getPrototypeOf(proto)
   ) {
     if (Object.is(proto, base.prototype)) {
@@ -59,7 +58,11 @@ export class NodeRegistry {
         fields.push({ key, kind: 'atlas' });
       }
     }
-    this.#resourceFields.set(node.type, fields);
+    if (fields.length > 0) {
+      this.#resourceFields.set(node.type, fields);
+    } else {
+      this.#resourceFields.delete(node.type);
+    }
   }
 
   get(type: string): NodeConstructor | undefined {
@@ -85,11 +88,10 @@ export class NodeRegistry {
     const visit = (node: Node): void => {
       const fields = this.#resourceFields.get(node.type);
       if (fields && fields.length > 0) {
+        const record: object = node;
         for (const { key, kind } of fields) {
-          if (!Guard.HasPropertyKey(node, key)) {
-            continue;
-          }
-          const value = node[key];
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Exported resource fields are string URIs on Node subclasses.
+          const value = (record as Record<string, string | undefined>)[key];
           if (typeof value === 'string' && value.length > 0) {
             if (kind === 'texture') {
               textures.add(value);

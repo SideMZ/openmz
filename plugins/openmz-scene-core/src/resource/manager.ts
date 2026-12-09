@@ -208,6 +208,10 @@ export class ResourceManager {
 
   static clearScripts(): void {
     this.#invalidatePreloadedScenes();
+    this.#clearScriptEntries();
+  }
+
+  static #clearScriptEntries(): void {
     this.#registeredScripts.clear();
     this.#loadedScripts.clear();
     this.#pendingScripts.clear();
@@ -276,8 +280,12 @@ export class ResourceManager {
   }
 
   static clearScenes(): void {
-    this.#cacheGeneration++;
     this.#invalidatePreloadedScenes();
+    this.#clearSceneEntries();
+  }
+
+  static #clearSceneEntries(): void {
+    this.#cacheGeneration++;
     this.#registeredScenes.clear();
     this.#loadedScenes.clear();
     this.#pendingScenes.clear();
@@ -552,8 +560,9 @@ export class ResourceManager {
     for (const entry of this.#loadedTextures.values()) {
       entry.dispose();
     }
-    this.clearScenes();
-    this.clearScripts();
+    this.#invalidatePreloadedScenes();
+    this.#clearSceneEntries();
+    this.#clearScriptEntries();
     this.#pendingTextures.clear();
     this.#pendingAtlases.clear();
   }
@@ -565,19 +574,28 @@ export class ResourceManager {
       return;
     }
     const url = this.resolve(uri);
-    this.#invalidatePreloadedScenes();
     this.#pendingTextures.get(url)?.controller.abort();
     this.#pendingAtlases.get(url)?.controller.abort();
     this.#loadedAtlases.get(url)?.dispose();
     this.#loadedTextures.get(url)?.dispose();
-    this.#registeredScenes.delete(uri);
-    this.#registeredScripts.delete(uri);
-    this.#pendingScenes.delete(uri);
-    this.#loadedScenes.delete(uri);
-    this.#loadedScripts.delete(uri);
     this.#pendingTextures.delete(url);
     this.#pendingAtlases.delete(url);
-    this.#pendingScripts.delete(uri);
+    const deletedRegisteredScene = this.#registeredScenes.delete(uri);
+    const deletedLoadedScene = this.#loadedScenes.delete(uri);
+    const deletedPendingScene = this.#pendingScenes.delete(uri);
+    const deletedRegisteredScript = this.#registeredScripts.delete(uri);
+    const deletedLoadedScript = this.#loadedScripts.delete(uri);
+    const deletedPendingScript = this.#pendingScripts.delete(uri);
+    if (
+      deletedRegisteredScene ||
+      deletedLoadedScene ||
+      deletedPendingScene ||
+      deletedRegisteredScript ||
+      deletedLoadedScript ||
+      deletedPendingScript
+    ) {
+      this.#invalidatePreloadedScenes();
+    }
   }
 
   static #getCachedTextureByUrl(url: string): Texture | undefined {

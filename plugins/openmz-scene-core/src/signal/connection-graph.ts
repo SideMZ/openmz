@@ -1,7 +1,85 @@
-import { getNodeChildrenInternal } from '../node/node.ts';
+import { Guard } from 'typebox/guard';
+import {
+  adjustNodeSubtreeConnectionCount,
+  getNodeChildrenInternal,
+  getNodeSubtreeConnectionCount,
+} from '../node/node.ts';
 import type { Node } from '../node/node.ts';
-import { cloneSignalConnection, copyValidatedConnection, signalConnectionEqual } from '../schema/schema.ts';
+import {
+  checkContainers,
+  cloneSignalConnection,
+  copyValidatedConnection,
+  signalConnectionEqual,
+} from '../schema/schema.ts';
 import type { SignalConnectionData } from '../schema/schema.ts';
+
+const INVALID_CONNECTION_MESSAGE =
+  'Expected a signal connection with non-empty string from/signal/to/action and optional JSON args, boolean oneShot/deferred.';
+
+/** @internal Validate a SignalConnectionData without deep-cloning its `args`. */
+export function validateSignalConnection(input: unknown, path = '$'): SignalConnectionData {
+  if (!Guard.IsObject(input) || Guard.IsArray(input)) {
+    throw new TypeError(`${path}: ${INVALID_CONNECTION_MESSAGE}`);
+  }
+  if (Guard.IsClassInstance(input)) {
+    throw new TypeError(`${path}: expected a plain JSON object.`);
+  }
+  for (const key of Object.keys(input)) {
+    if (
+      key !== 'from' &&
+      key !== 'signal' &&
+      key !== 'to' &&
+      key !== 'action' &&
+      key !== 'args' &&
+      key !== 'oneShot' &&
+      key !== 'deferred'
+    ) {
+      throw new TypeError(`${path}: ${INVALID_CONNECTION_MESSAGE}`);
+    }
+  }
+  if (
+    typeof input.from !== 'string' ||
+    input.from.length === 0 ||
+    typeof input.signal !== 'string' ||
+    input.signal.length === 0 ||
+    typeof input.to !== 'string' ||
+    input.to.length === 0 ||
+    typeof input.action !== 'string' ||
+    input.action.length === 0
+  ) {
+    throw new TypeError(`${path}: ${INVALID_CONNECTION_MESSAGE}`);
+  }
+  const args = input.args;
+  if (args !== undefined) {
+    if (!Array.isArray(args)) {
+      throw new TypeError(`${path}.args: ${INVALID_CONNECTION_MESSAGE}`);
+    }
+    for (let i = 0; i < args.length; i++) {
+      const item: unknown = args[i];
+      if (item === null || typeof item === 'boolean' || typeof item === 'string') {
+        continue;
+      }
+      if (typeof item === 'number') {
+        if (!Number.isFinite(item)) {
+          cloneSignalConnection(input, path);
+        }
+        continue;
+      }
+      if (!checkContainers(args, `${path}.args`, new Set([input]))) {
+        cloneSignalConnection(input, path);
+      }
+      break;
+    }
+  }
+  if (input.oneShot !== undefined && typeof input.oneShot !== 'boolean') {
+    throw new TypeError(`${path}.oneShot: ${INVALID_CONNECTION_MESSAGE}`);
+  }
+  if (input.deferred !== undefined && typeof input.deferred !== 'boolean') {
+    throw new TypeError(`${path}.deferred: ${INVALID_CONNECTION_MESSAGE}`);
+  }
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Validated above against SignalConnectionData shape.
+  return input as SignalConnectionData;
+}
 
 export type ConnectionChangeKind = 'added' | 'removed' | 'updated' | 'cleared';
 
@@ -56,7 +134,7 @@ function unbindIfBrokenConnection(record: ActiveConnectionRecord): void {
  */
 export class NodeConnectionGraph {
   static cleanupBrokenInSubtree(root: Node): void {
-    if (activeConnectionCount === 0) {
+    if (activeConnectionCount === 0 || getNodeSubtreeConnectionCount(root) === 0) {
       return;
     }
     let checked: Set<ActiveConnectionRecord> | undefined;
@@ -72,7 +150,7 @@ export class NodeConnectionGraph {
       unbindIfBrokenConnection(record);
     };
     const visit = (node: Node): void => {
-      if (activeConnectionCount === 0) {
+      if (activeConnectionCount === 0 || getNodeSubtreeConnectionCount(node) === 0) {
         return;
       }
       const graph = graphByNode.get(node);
@@ -92,7 +170,9 @@ export class NodeConnectionGraph {
         }
       }
       for (const child of getNodeChildrenInternal(node)) {
-        visit(child);
+        if (getNodeSubtreeConnectionCount(child) > 0) {
+          visit(child);
+        }
       }
     };
     visit(root);
@@ -181,12 +261,13 @@ export class NodeConnectionGraph {
     next: SignalConnectionData,
     options?: ConnectActionOptions,
   ): () => void {
-    const prevData = cloneSignalConnection(previous);
-    const nextData = cloneSignalConnection(next);
+    const prevData = validateSignalConnection(previous);
     const prevIndex = this.#connections.findIndex((entry) => signalConnectionEqual(entry.data, prevData));
     if (prevIndex < 0) {
+      validateSignalConnection(next);
       throw new TypeError(`${this.#host.node.type} "${this.#host.node.id}": connection to replace was not found.`);
     }
+    const nextData = cloneSignalConnection(next);
     const prevRecord = this.#connections[prevIndex];
     const persistent = options?.persistent ?? prevRecord.persistent;
 
@@ -220,7 +301,7 @@ export class NodeConnectionGraph {
   }
 
   disconnectAction(connection: SignalConnectionData): boolean {
-    const data = cloneSignalConnection(connection);
+    const data = validateSignalConnection(connection);
     const record = this.#connections.find((entry) => signalConnectionEqual(entry.data, data));
     if (!record) {
       return false;
@@ -233,7 +314,8 @@ export class NodeConnectionGraph {
     if (this.#connections.length === 0) {
       return;
     }
-    for (const record of this.#connections.slice()) {
+    const records = this.#connections.splice(0);
+    for (const record of records) {
       record.detachSilent();
     }
     this.#host.onConnectionsChanged('cleared');
@@ -323,6 +405,11 @@ export class NodeConnectionGraph {
       }
       detached = true;
       activeConnectionCount--;
+      adjustNodeSubtreeConnectionCount(this.#host.node, -1);
+      adjustNodeSubtreeConnectionCount(source, -1);
+      if (target !== source) {
+        adjustNodeSubtreeConnectionCount(target, -1);
+      }
       cleanup();
       sourceGraph.unbindBoundRecord(record);
       targetGraph.unbindBoundRecord(record);
@@ -363,6 +450,11 @@ export class NodeConnectionGraph {
     activeConnectionCount++;
     sourceGraph.#boundConnections.add(record);
     targetGraph.#boundConnections.add(record);
+    adjustNodeSubtreeConnectionCount(this.#host.node, 1);
+    adjustNodeSubtreeConnectionCount(source, 1);
+    if (target !== source) {
+      adjustNodeSubtreeConnectionCount(target, 1);
+    }
     return record;
   }
 

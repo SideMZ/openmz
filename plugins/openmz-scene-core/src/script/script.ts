@@ -1,6 +1,6 @@
 import { Guard } from 'typebox/guard';
 import type { Node, NodeConstructor } from '../node/node.ts';
-import { cloneJsonFast, copyJson, setJsonProperty } from '../schema/schema.ts';
+import { cloneJsonFast, setJsonProperty } from '../schema/schema.ts';
 import type { JsonObject, JsonValue, NodeScriptData } from '../schema/schema.ts';
 import type { NodeSignals, SignalConnectOptions, SignalListener } from '../signal/signal.ts';
 import { cloneExportDefault, resolvePropValidator } from './props.ts';
@@ -72,58 +72,117 @@ export function defineScript<
   return def;
 }
 
-export function validateNodeScriptDef(value: unknown, context: string): AnyNodeScriptDef {
+function formatContext(context: string | ReadonlyArray<string | number>): string {
+  return typeof context === 'string' ? context : context.join('');
+}
+
+function validateNodeScriptDefImpl(value: unknown, context: string | ReadonlyArray<string | number>): AnyNodeScriptDef {
   if (!Guard.IsObject(value) || Guard.IsArray(value)) {
-    throw new TypeError(`${context}: expected a script definition object.`);
+    throw new TypeError(`${formatContext(context)}: expected a script definition object.`);
   }
   if (value.target !== undefined && typeof value.target !== 'function') {
-    throw new TypeError(`${context}: script target must be a Node constructor.`);
+    throw new TypeError(`${formatContext(context)}: script target must be a Node constructor.`);
   }
   if (value.props !== undefined) {
     if (!Guard.IsObject(value.props) || Guard.IsArray(value.props)) {
-      throw new TypeError(`${context}: script props must be a Prop schema record.`);
+      throw new TypeError(`${formatContext(context)}: script props must be a Prop schema record.`);
     }
   }
   if (value.signals !== undefined) {
     if (!Guard.IsObject(value.signals) || Guard.IsArray(value.signals)) {
-      throw new TypeError(`${context}: script signals must be a signal definition record.`);
+      throw new TypeError(`${formatContext(context)}: script signals must be a signal definition record.`);
     }
   }
   for (const hook of ['setup', 'onEnterTree', 'onReady', 'onUpdate', 'onExitTree'] as const) {
     if (value[hook] !== undefined && typeof value[hook] !== 'function') {
-      throw new TypeError(`${context}: script ${hook} must be a function.`);
+      throw new TypeError(`${formatContext(context)}: script ${hook} must be a function.`);
     }
   }
   if (value.actions !== undefined) {
     if (!Guard.IsObject(value.actions) || Guard.IsArray(value.actions)) {
-      throw new TypeError(`${context}: script actions must be a function record.`);
+      throw new TypeError(`${formatContext(context)}: script actions must be a function record.`);
     }
     for (const [key, handler] of Object.entries(value.actions)) {
       if (key.trim().length === 0 || typeof handler !== 'function') {
-        throw new TypeError(`${context}: script action "${key}" must be a function.`);
+        throw new TypeError(`${formatContext(context)}: script action "${key}" must be a function.`);
       }
     }
   }
   return value;
 }
 
+export function validateNodeScriptDef(value: unknown, context: string): AnyNodeScriptDef {
+  return validateNodeScriptDefImpl(value, context);
+}
+
+/** @internal Validate a script definition with deferred path formatting. */
+export function validateNodeScriptDefAtPath(
+  value: unknown,
+  pathSegments: ReadonlyArray<string | number>,
+): AnyNodeScriptDef {
+  return validateNodeScriptDefImpl(value, pathSegments);
+}
+
 interface CompiledScriptProp {
+  readonly index: number;
   readonly key: string;
   readonly defaultValue: JsonValue;
-  readonly defaultIsPrimitive: boolean;
+  readonly skipDefaultClone: boolean;
   readonly validator: ResolvedPropValidator;
 }
 
 interface CompiledScriptProps {
   readonly entries: ReadonlyArray<CompiledScriptProp>;
-  readonly keys: ReadonlyArray<string>;
   readonly byKey: ReadonlyMap<string, CompiledScriptProp>;
+  readonly PropsHolder?: new (slots: Array<JsonValue>) => JsonObject;
 }
 
 const EMPTY_SCRIPT_PROPS: CompiledScriptProps = {
   entries: [],
-  keys: [],
   byKey: new Map(),
+};
+
+const EMPTY_PROPS_PROXY: JsonObject = new Proxy<JsonObject>(Object.freeze({}), {
+  get() {
+    return undefined;
+  },
+  set(_target, prop) {
+    throw new TypeError(`script: property "${String(prop)}" is not declared in script props.`);
+  },
+  has() {
+    return false;
+  },
+  ownKeys() {
+    return [];
+  },
+  getOwnPropertyDescriptor() {
+    return undefined;
+  },
+  defineProperty() {
+    return false;
+  },
+  deleteProperty() {
+    return false;
+  },
+  setPrototypeOf() {
+    return false;
+  },
+  preventExtensions() {
+    return false;
+  },
+});
+
+const SLOTS_SYMBOL = Symbol('scriptPropSlots');
+const holderSources = new WeakMap<object, string>();
+
+const SCRIPT_PROPS_PROXY_HANDLER: ProxyHandler<JsonObject> = {
+  set(target, prop, value) {
+    if (typeof prop === 'string' && Reflect.set(target, prop, value, target)) {
+      return true;
+    }
+    const source = holderSources.get(target) ?? '';
+    throw new TypeError(`script("${source}"): property "${String(prop)}" is not declared in script props.`);
+  },
 };
 
 const compiledScriptPropsCache = new WeakMap<NodeExports, CompiledScriptProps>();
@@ -142,22 +201,64 @@ function compileScriptProps(propSchemas: NodeExports | undefined, source: string
     return EMPTY_SCRIPT_PROPS;
   }
   const entries: Array<CompiledScriptProp> = [];
-  const keys: Array<string> = [];
   const byKey = new Map<string, CompiledScriptProp>();
   const ownerLabel = `script(${source})`;
-  for (const [key, schema] of rawEntries) {
-    const defaultValue = cloneExportDefault(schema, key, ownerLabel);
-    const compiled: CompiledScriptProp = {
-      key,
-      defaultValue,
-      defaultIsPrimitive: defaultValue === null || typeof defaultValue !== 'object',
-      validator: resolvePropValidator(schema),
-    };
-    entries.push(compiled);
-    keys.push(key);
-    byKey.set(key, compiled);
+
+  class ScriptPropsHolder {
+    [key: string]: JsonValue;
+    declare readonly [SLOTS_SYMBOL]: Array<JsonValue>;
+
+    constructor(slots: Array<JsonValue>) {
+      Object.defineProperty(this, SLOTS_SYMBOL, { value: slots });
+      Object.defineProperties(this, descriptors);
+      Object.preventExtensions(this);
+    }
+
+    static createDescriptors(): PropertyDescriptorMap {
+      const map: PropertyDescriptorMap = {};
+      for (let index = 0; index < rawEntries.length; index++) {
+        const [key, schema] = rawEntries[index];
+        const defaultValue = cloneExportDefault(schema, key, ownerLabel);
+        const validator = resolvePropValidator(schema);
+        const compiled: CompiledScriptProp = {
+          index,
+          key,
+          defaultValue,
+          skipDefaultClone: defaultValue === null || typeof defaultValue !== 'object' || validator.immutable,
+          validator,
+        };
+        entries.push(compiled);
+        byKey.set(key, compiled);
+
+        function get(this: ScriptPropsHolder): JsonValue {
+          return this[SLOTS_SYMBOL][index];
+        }
+        function set(this: ScriptPropsHolder, rawValue: unknown): void {
+          this[SLOTS_SYMBOL][index] = validator.validate(rawValue, key, ownerLabel);
+        }
+        Object.defineProperty(map, key, {
+          enumerable: true,
+          configurable: true,
+          value: {
+            enumerable: true,
+            configurable: false,
+            get,
+            set,
+          },
+        });
+      }
+      return map;
+    }
   }
-  const compiledProps: CompiledScriptProps = { entries, keys, byKey };
+  Reflect.deleteProperty(ScriptPropsHolder.prototype, 'constructor');
+  Object.setPrototypeOf(ScriptPropsHolder.prototype, null);
+  const descriptors = ScriptPropsHolder.createDescriptors();
+
+  const compiledProps: CompiledScriptProps = {
+    entries,
+    byKey,
+    PropsHolder: ScriptPropsHolder,
+  };
   compiledScriptPropsCache.set(propSchemas, compiledProps);
   return compiledProps;
 }
@@ -178,7 +279,7 @@ export class NodeScriptAttachment {
   readonly def: AnyNodeScriptDef;
   readonly #bridge: NodeScriptHostBridge;
   readonly #compiledProps: CompiledScriptProps;
-  readonly #propValues?: Map<string, JsonValue>;
+  readonly #slots?: Array<JsonValue>;
   readonly #propsProxy: JsonObject;
   #cleanups?: Set<() => void>;
   readonly #state: NodeScriptState;
@@ -198,50 +299,20 @@ export class NodeScriptAttachment {
     const compiledProps = compileScriptProps(def.props, source);
     this.#compiledProps = compiledProps;
 
-    let propValues: Map<string, JsonValue> | undefined;
-    if (compiledProps.entries.length > 0) {
-      propValues = new Map<string, JsonValue>();
-      for (const entry of compiledProps.entries) {
-        propValues.set(entry.key, entry.defaultIsPrimitive ? entry.defaultValue : cloneJsonFast(entry.defaultValue));
+    const entries = compiledProps.entries;
+    if (entries.length > 0 && compiledProps.PropsHolder) {
+      const slots = new Array<JsonValue>(entries.length);
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        slots[i] = entry.skipDefaultClone ? entry.defaultValue : cloneJsonFast(entry.defaultValue);
       }
-      this.#propValues = propValues;
+      this.#slots = slots;
+      const holder = new compiledProps.PropsHolder(slots);
+      holderSources.set(holder, source);
+      this.#propsProxy = new Proxy(holder, SCRIPT_PROPS_PROXY_HANDLER);
+    } else {
+      this.#propsProxy = EMPTY_PROPS_PROXY;
     }
-
-    const byKey = compiledProps.byKey;
-    const keys = compiledProps.keys;
-    this.#propsProxy = new Proxy<JsonObject>(
-      {},
-      {
-        get(_target, prop) {
-          return propValues && typeof prop === 'string' ? propValues.get(prop) : undefined;
-        },
-        set(_target, prop, rawValue: unknown) {
-          const compiled = typeof prop === 'string' ? byKey.get(prop) : undefined;
-          if (!compiled || !propValues) {
-            throw new TypeError(`script("${source}"): property "${String(prop)}" is not declared in script props.`);
-          }
-          const validated = compiled.validator.validate(rawValue, compiled.key, `script(${source})`);
-          propValues.set(compiled.key, validated);
-          return true;
-        },
-        has(_target, prop) {
-          return typeof prop === 'string' && byKey.has(prop);
-        },
-        ownKeys() {
-          return keys.slice();
-        },
-        getOwnPropertyDescriptor(_target, prop) {
-          if (propValues && typeof prop === 'string' && byKey.has(prop)) {
-            return {
-              enumerable: true,
-              configurable: true,
-              value: propValues.get(prop),
-            };
-          }
-          return undefined;
-        },
-      },
-    );
 
     if (initialProps) {
       this.applyProps(initialProps, `script("${source}").props`, cloneNonFresh);
@@ -313,10 +384,10 @@ export class NodeScriptAttachment {
 
   applyProps(props: JsonObject, path: string, cloneNonFresh = false): void {
     const byKey = this.#compiledProps.byKey;
-    const propValues = this.#propValues;
+    const slots = this.#slots;
     for (const key of Object.keys(props)) {
       const compiled = byKey.get(key);
-      if (!compiled || !propValues) {
+      if (!compiled || !slots) {
         throw new TypeError(`${path}.${key}: not declared by script "${this.source}".`);
       }
       const validated = compiled.validator.validate(props[key], key, `script(${this.source})`);
@@ -324,16 +395,18 @@ export class NodeScriptAttachment {
         cloneNonFresh && !compiled.validator.returnsFreshObject && validated !== null && typeof validated === 'object'
           ? cloneJsonFast(validated)
           : validated;
-      propValues.set(key, stored);
+      slots[compiled.index] = stored;
     }
   }
 
   /** @internal Shallow snapshot of already-validated props for merging before re-validation. */
   getValidatedPropsSnapshot(): JsonObject {
     const result: JsonObject = {};
-    if (this.#propValues) {
-      for (const [key, value] of this.#propValues) {
-        setJsonProperty(result, key, value);
+    const slots = this.#slots;
+    if (slots) {
+      const entries = this.#compiledProps.entries;
+      for (let i = 0; i < entries.length; i++) {
+        setJsonProperty(result, entries[i].key, slots[i]);
       }
     }
     return result;
@@ -341,19 +414,20 @@ export class NodeScriptAttachment {
 
   serializeProps(): JsonObject {
     const result: JsonObject = {};
-    const propValues = this.#propValues;
-    if (!propValues) {
+    const slots = this.#slots;
+    if (!slots) {
       return result;
     }
-    for (const { key, validator } of this.#compiledProps.entries) {
-      const current = propValues.get(key);
-      if (validator.primitive && current !== undefined) {
+    const entries = this.#compiledProps.entries;
+    const ownerLabel = `script(${this.source})`;
+    for (let i = 0; i < entries.length; i++) {
+      const { key, validator } = entries[i];
+      const current = slots[i];
+      if (validator.primitive || validator.immutable) {
         setJsonProperty(result, key, current);
         continue;
       }
-      const raw = copyJson(current, `${this.source}.props.${key}`);
-      validator.validate(raw, key, `script(${this.source})`);
-      setJsonProperty(result, key, raw);
+      setJsonProperty(result, key, validator.serializeValue(current, key, ownerLabel, `${this.source}.props.${key}`));
     }
     return result;
   }
