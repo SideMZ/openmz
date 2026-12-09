@@ -2,12 +2,74 @@ import { Guard } from 'typebox/guard';
 
 const RESOURCE_ORIGIN = 'https://openmz.invalid';
 const RESOURCE_ROOT = new URL('/__openmz_root__/', RESOURCE_ORIGIN);
+const RES_PREFIX = 'res://';
+const RES_PREFIX_LENGTH = RES_PREFIX.length;
 const notFoundErrors = new WeakSet<object>();
 
 export interface ResourceBase {
   readonly baseDir: string;
   readonly leadingSlash: boolean;
   readonly baseUrl: URL;
+  readonly basePrefix: string;
+}
+
+function isFastPathChar(code: number): boolean {
+  return (
+    (code >= 97 && code <= 122) || // a-z
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 48 && code <= 57) || // 0-9
+    code === 47 || // /
+    code === 46 || // .
+    code === 45 || // -
+    code === 95 || // _
+    code === 126 // ~
+  );
+}
+
+/**
+ * Validate a `res://` URI in a single pass and report whether every path character
+ * is safe unencoded ASCII (so WHATWG URL normalization can be skipped).
+ */
+function scanResourceUri(uri: string): boolean {
+  if (!Guard.IsString(uri) || !uri.startsWith(RES_PREFIX)) {
+    throw new TypeError(`Resource URI "${String(uri)}" must start with "res://".`);
+  }
+  const len = uri.length;
+  if (len === RES_PREFIX_LENGTH) {
+    throw new TypeError(`Invalid resource URI "${uri}".`);
+  }
+  let segStart = RES_PREFIX_LENGTH;
+  let allFast = true;
+  let invalidSegment = false;
+  for (let i = RES_PREFIX_LENGTH; i < len; i++) {
+    const code = uri.charCodeAt(i);
+    if (code === 92 || code === 63 || code === 35) {
+      throw new TypeError(`Invalid resource URI "${uri}".`);
+    }
+    if (code === 47) {
+      const segLen = i - segStart;
+      if (
+        segLen === 0 ||
+        (segLen === 1 && uri.charCodeAt(segStart) === 46) ||
+        (segLen === 2 && uri.charCodeAt(segStart) === 46 && uri.charCodeAt(segStart + 1) === 46)
+      ) {
+        invalidSegment = true;
+      }
+      segStart = i + 1;
+    } else if (allFast && !isFastPathChar(code)) {
+      allFast = false;
+    }
+  }
+  const lastSegLen = len - segStart;
+  if (
+    invalidSegment ||
+    lastSegLen === 0 ||
+    (lastSegLen === 1 && uri.charCodeAt(segStart) === 46) ||
+    (lastSegLen === 2 && uri.charCodeAt(segStart) === 46 && uri.charCodeAt(segStart + 1) === 46)
+  ) {
+    throw new TypeError(`Invalid path segment in resource URI "${uri}".`);
+  }
+  return allFast;
 }
 
 export class ResourceNotFoundError extends Error {
@@ -71,21 +133,25 @@ export function createResourceBase(resourceDir: string): ResourceBase {
     !baseDir || baseDir === '/'
       ? RESOURCE_ROOT
       : new URL(`./${leadingSlash ? baseDir.slice(1) : baseDir}/`, RESOURCE_ROOT);
-  return { baseDir, leadingSlash, baseUrl };
+  const basePrefix = fromVirtualUrl(baseUrl, leadingSlash);
+  return { baseDir, leadingSlash, baseUrl, basePrefix };
+}
+
+export function validateResourceUri(uri: string): void {
+  if (scanResourceUri(uri)) {
+    return;
+  }
+  const resolved = new URL(`./${uri.slice(RES_PREFIX_LENGTH)}`, RESOURCE_ROOT);
+  if (!resolved.pathname.startsWith(RESOURCE_ROOT.pathname)) {
+    throw new TypeError(`Invalid resource URI "${uri}".`);
+  }
 }
 
 export function resolveResourceUriWithBase(uri: string, base: ResourceBase): string {
-  if (!Guard.IsString(uri) || !uri.startsWith('res://')) {
-    throw new TypeError(`Resource URI "${String(uri)}" must start with "res://".`);
-  }
-  const rawPath = uri.slice('res://'.length);
-  if (!rawPath || rawPath.includes('\\') || rawPath.includes('?') || rawPath.includes('#')) {
-    throw new TypeError(`Invalid resource URI "${uri}".`);
-  }
-  for (const segment of rawPath.split('/')) {
-    if (!segment || segment === '.' || segment === '..') {
-      throw new TypeError(`Invalid path segment in resource URI "${uri}".`);
-    }
+  const allFast = scanResourceUri(uri);
+  const rawPath = uri.slice(RES_PREFIX_LENGTH);
+  if (allFast) {
+    return base.basePrefix ? `${base.basePrefix}${rawPath}` : rawPath;
   }
 
   const resolved = new URL(`./${rawPath}`, base.baseUrl);
@@ -99,6 +165,7 @@ const DEFAULT_RESOURCE_BASE: ResourceBase = {
   baseDir: '',
   leadingSlash: false,
   baseUrl: RESOURCE_ROOT,
+  basePrefix: '',
 };
 
 export function resolveResourceUri(uri: string, resourceDir = ''): string {

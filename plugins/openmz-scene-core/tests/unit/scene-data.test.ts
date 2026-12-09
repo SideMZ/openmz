@@ -325,4 +325,15 @@ describe('offline scene data', () => {
       sprite.frame = Number.MAX_SAFE_INTEGER + 1;
     }).toThrow(RangeError);
   });
+
+  it('reports a scene node error (not script error) when SceneInstance.props is invalid', () => {
+    const scene = new Game_SceneCore();
+    expect(() =>
+      scene.instantiate({
+        id: 'inst',
+        scene: 'res://prefab.json',
+        props: { bad: Number.NaN },
+      }),
+    ).toThrow(/Expected a scene node/);
+  });
 });

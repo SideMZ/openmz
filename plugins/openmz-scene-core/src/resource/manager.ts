@@ -17,6 +17,7 @@ import {
   resolveResourceUri,
   resolveResourceUriWithBase,
   ResourceNotFoundError,
+  validateResourceUri,
 } from './uri.ts';
 
 type Texture = InstanceType<typeof PIXI.Texture>;
@@ -87,13 +88,10 @@ async function readText(url: string, uri: string, signal?: AbortSignal): Promise
 }
 
 function isSpritesheetData(value: unknown): value is SpritesheetData {
-  if (!Guard.IsObject(value) || !('frames' in value) || !Guard.IsObject(value.frames)) {
+  if (!Guard.IsObject(value) || !Guard.IsObject(value.frames) || !Guard.IsObject(value.meta)) {
     return false;
   }
-  if (!('meta' in value) || !Guard.IsObject(value.meta)) {
-    return false;
-  }
-  return 'image' in value.meta && Guard.IsString(value.meta.image) && value.meta.image.length > 0;
+  return Guard.IsString(value.meta.image) && value.meta.image.length > 0;
 }
 
 const loadedScenes = new Map<string, SceneNodeData>();
@@ -107,10 +105,12 @@ export function peekSceneTemplate(uri: string): SceneNodeData | undefined {
 export class ResourceManager {
   static #resourceBase = createResourceBase('');
   static #cacheGeneration = 0;
+  static #preloadVersion = 0;
   static #reloadSeq = 0;
   static readonly #loadedTextures = new Map<string, CachedResource<Texture>>();
   static readonly #loadedAtlases = new Map<string, CachedResource<Spritesheet>>();
   static readonly #loadedScenes = loadedScenes;
+  static readonly #preloadedScenes = new Set<string>();
   static readonly #loadedScripts = new Map<string, AnyNodeScriptDef>();
   static readonly #pendingTextures = new Map<string, PendingResource<Texture>>();
   static readonly #pendingAtlases = new Map<string, PendingResource<Spritesheet>>();
@@ -132,11 +132,17 @@ export class ResourceManager {
     if (nextBase.baseDir !== this.#resourceBase.baseDir) {
       this.#resourceBase = nextBase;
       this.#cacheGeneration++;
+      this.#invalidatePreloadedScenes();
       this.#loadedScenes.clear();
       this.#loadedScripts.clear();
       this.#pendingScenes.clear();
       this.#pendingScripts.clear();
     }
+  }
+
+  static #invalidatePreloadedScenes(): void {
+    this.#preloadVersion++;
+    this.#preloadedScenes.clear();
   }
 
   static normalizeDir(resourceDir: string): string {
@@ -186,9 +192,10 @@ export class ResourceManager {
       throw new TypeError('Script source must be a non-empty string.');
     }
     if (isScriptUri(source)) {
-      resolveResourceUri(source, '');
+      validateResourceUri(source);
     }
     const validated = validateNodeScriptDef(def, `registerScript("${source}")`);
+    this.#invalidatePreloadedScenes();
     this.#pendingScripts.delete(source);
     this.#loadedScripts.delete(source);
     this.#registeredScripts.set(source, validated);
@@ -200,6 +207,7 @@ export class ResourceManager {
   }
 
   static clearScripts(): void {
+    this.#invalidatePreloadedScenes();
     this.#registeredScripts.clear();
     this.#loadedScripts.clear();
     this.#pendingScripts.clear();
@@ -253,8 +261,9 @@ export class ResourceManager {
   }
 
   static registerScene(uri: string, data: unknown): SceneNodeData {
-    resolveResourceUri(uri, '');
+    validateResourceUri(uri);
     const parsed = readSceneData(data);
+    this.#invalidatePreloadedScenes();
     this.#pendingScenes.delete(uri);
     this.#loadedScenes.delete(uri);
     this.#registeredScenes.set(uri, parsed);
@@ -268,6 +277,7 @@ export class ResourceManager {
 
   static clearScenes(): void {
     this.#cacheGeneration++;
+    this.#invalidatePreloadedScenes();
     this.#registeredScenes.clear();
     this.#loadedScenes.clear();
     this.#pendingScenes.clear();
@@ -293,25 +303,46 @@ export class ResourceManager {
     options: LoadResourceOptions | undefined,
     preload: boolean,
   ): Promise<SceneNodeData> {
-    resolveResourceUri(uri, '');
     const cached = options?.reload ? undefined : (this.#loadedScenes.get(uri) ?? this.#registeredScenes.get(uri));
     if (cached) {
-      if (preload) {
-        await this.preloadSceneRefs(cached, uri, options);
+      if (preload && !this.#preloadedScenes.has(uri)) {
+        const version = this.#preloadVersion;
+        const pendingRefs = this.preloadSceneRefsIfNeeded(cached, uri, options);
+        if (pendingRefs) {
+          await pendingRefs;
+        }
+        if (
+          version === this.#preloadVersion &&
+          (this.#loadedScenes.get(uri) === cached || this.#registeredScenes.get(uri) === cached)
+        ) {
+          this.#preloadedScenes.add(uri);
+        }
       }
       return cached;
     }
     // Share the raw read, not dependency traversal: a prefab can refer back to an in-flight root.
     const pending = options?.reload ? undefined : this.#pendingScenes.get(uri);
+    if (!pending) {
+      validateResourceUri(uri);
+    }
     const task = pending ?? this.loadJson(uri).then(readSceneData);
-    this.#pendingScenes.set(uri, task);
+    if (!pending) {
+      this.#pendingScenes.set(uri, task);
+    }
     try {
       const data = await task;
+      const version = this.#preloadVersion;
       if (preload && (this.#pendingScenes.get(uri) === task || this.#loadedScenes.get(uri) === data)) {
-        await this.preloadSceneRefs(data, uri, options);
+        const pendingRefs = this.preloadSceneRefsIfNeeded(data, uri, options);
+        if (pendingRefs) {
+          await pendingRefs;
+        }
       }
       if (this.#pendingScenes.get(uri) === task) {
         this.#loadedScenes.set(uri, data);
+      }
+      if (preload && version === this.#preloadVersion && this.#loadedScenes.get(uri) === data) {
+        this.#preloadedScenes.add(uri);
       }
       return data;
     } finally {
@@ -509,10 +540,16 @@ export class ResourceManager {
   }
 
   static clear(): void {
-    for (const pending of [...this.#pendingTextures.values(), ...this.#pendingAtlases.values()]) {
+    for (const pending of this.#pendingTextures.values()) {
       pending.controller.abort();
     }
-    for (const entry of [...this.#loadedAtlases.values(), ...this.#loadedTextures.values()]) {
+    for (const pending of this.#pendingAtlases.values()) {
+      pending.controller.abort();
+    }
+    for (const entry of this.#loadedAtlases.values()) {
+      entry.dispose();
+    }
+    for (const entry of this.#loadedTextures.values()) {
       entry.dispose();
     }
     this.clearScenes();
@@ -528,6 +565,7 @@ export class ResourceManager {
       return;
     }
     const url = this.resolve(uri);
+    this.#invalidatePreloadedScenes();
     this.#pendingTextures.get(url)?.controller.abort();
     this.#pendingAtlases.get(url)?.controller.abort();
     this.#loadedAtlases.get(url)?.dispose();

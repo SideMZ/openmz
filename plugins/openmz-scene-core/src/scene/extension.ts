@@ -36,6 +36,7 @@ type ViewHook = AnyNodeViewBinder<Node>;
 const extensionMembers = new WeakMap<object, Set<PropertyKey>>();
 
 const EMPTY_HOOKS: ReadonlyArray<ViewHook> = [];
+function noop(): void {}
 
 function assertChannel(channel: string | symbol, context: string): asserts channel is string {
   if (!Guard.IsString(channel) || channel.trim().length === 0) {
@@ -66,7 +67,8 @@ export class NodeViewRegistry {
 
   #collect(node: Node, channel: string): ReadonlyArray<ViewHook> {
     const nodeProto: unknown = Object.getPrototypeOf(node);
-    if (Guard.IsObject(nodeProto) && typeof channel === 'string') {
+    const isProtoObject = Guard.IsObject(nodeProto);
+    if (isProtoObject && typeof channel === 'string') {
       const cached = this.#resolvedCache.get(nodeProto)?.get(channel);
       if (cached !== undefined) {
         return cached;
@@ -81,7 +83,7 @@ export class NodeViewRegistry {
       }
     }
     const resolved = hooks.length > 0 ? hooks : EMPTY_HOOKS;
-    if (Guard.IsObject(nodeProto)) {
+    if (isProtoObject) {
       let byChannel = this.#resolvedCache.get(nodeProto);
       if (!byChannel) {
         byChannel = new Map();
@@ -224,17 +226,23 @@ function bindViewHooks(node: Node, channel: string, view: unknown, hooks: Readon
   if (!Guard.IsObject(view)) {
     throw new TypeError(`Cannot bind node view for channel "${channel}": expected a view object.`);
   }
-  const cleanups: Array<Unbind> = [];
+  if (hooks.length === 0) {
+    return noop;
+  }
+  let cleanups: Array<Unbind> | undefined;
   function unbind(): void {
-    const errors: Array<unknown> = [];
+    if (!cleanups || cleanups.length === 0) {
+      return;
+    }
+    let errors: Array<unknown> | undefined;
     while (cleanups.length) {
       try {
         cleanups.pop()?.();
       } catch (error) {
-        errors.push(error);
+        (errors ??= []).push(error);
       }
     }
-    if (errors.length) {
+    if (errors) {
       throw new AggregateError(errors, 'Failed to unbind node view.');
     }
   }
@@ -243,12 +251,12 @@ function bindViewHooks(node: Node, channel: string, view: unknown, hooks: Readon
     for (const hook of hooks) {
       const cleanup = hook(node, view);
       if (cleanup) {
-        cleanups.push(cleanup);
+        (cleanups ??= []).push(cleanup);
       }
     }
   } catch (error) {
     unbind();
     throw error;
   }
-  return unbind;
+  return cleanups ? unbind : noop;
 }

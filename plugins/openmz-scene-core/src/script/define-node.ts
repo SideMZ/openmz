@@ -22,7 +22,7 @@ interface GeneratedPropMeta {
 }
 
 interface CachedAccessor {
-  readonly getter?: (this: Node) => JsonValue | undefined;
+  readonly getter?: (this: Node) => JsonValue;
   readonly getterMeta?: GeneratedPropMeta;
   readonly setter?: (this: Node, value: unknown) => void;
   readonly setterMeta?: GeneratedPropMeta;
@@ -51,7 +51,7 @@ function resolveCachedAccessor(node: Node, key: string): CachedAccessor | null {
   }
   let found: CachedAccessor | null = null;
   for (let current: unknown = proto; Guard.IsObject(current); current = Object.getPrototypeOf(current)) {
-    const descriptor: { get?: () => JsonValue | undefined; set?: (this: Node, value: unknown) => void } | undefined =
+    const descriptor: { get?: () => JsonValue; set?: (this: Node, value: unknown) => void } | undefined =
       Object.getOwnPropertyDescriptor(current, key);
     if (descriptor) {
       const getterMeta = descriptor.get ? generatedGetters.get(descriptor.get) : undefined;
@@ -82,11 +82,7 @@ export function readGeneratedExportValue(node: Node, key: string, schema: TSchem
   if (!accessor?.getter || !accessor.getterMeta || accessor.getterMeta.schema !== schema) {
     return undefined;
   }
-  const value = accessor.getter.call(node);
-  if (value === undefined) {
-    return undefined;
-  }
-  return { value, primitive: accessor.getterMeta.primitive };
+  return { value: accessor.getter.call(node), primitive: accessor.getterMeta.primitive };
 }
 
 export function writeExportedValue(node: Node, key: string, schema: TSchema, value: unknown): boolean {
@@ -301,30 +297,39 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
     ...ownActions,
   });
 
+  const slotCount = ownEntries.length;
+  if (slotCount === 0) {
+    class DefinedNode extends BaseClass {
+      static override readonly type: string = options.type;
+      static override readonly exports: NodeExports = mergedExports;
+      static override readonly signals: NodeSignals = mergedSignals;
+      static override readonly actions: NodeActions<Node> = mergedActions;
+    }
+    Object.defineProperty(DefinedNode, 'name', { value: options.type });
+    return DefinedNode;
+  }
+
   const ownDefaults = ownEntries.map(([key, schema]) => {
     const value = cloneExportDefault(schema, key, options.type);
     const isPrimitive = value === null || typeof value !== 'object';
     return [value, isPrimitive] as const;
   });
-  const slotCount = ownDefaults.length;
 
   class DefinedNode extends BaseClass {
     static override readonly type: string = options.type;
     static override readonly exports: NodeExports = mergedExports;
     static override readonly signals: NodeSignals = mergedSignals;
     static override readonly actions: NodeActions<Node> = mergedActions;
-    readonly #slots: Array<JsonValue> | undefined;
+    readonly #slots: Array<JsonValue>;
 
     constructor(id: string) {
       super(id);
-      if (slotCount > 0) {
-        const values = new Array<JsonValue>(slotCount);
-        for (let i = 0; i < slotCount; i++) {
-          const [defaultValue, isPrimitive] = ownDefaults[i];
-          values[i] = isPrimitive ? defaultValue : cloneJsonFast(defaultValue);
-        }
-        this.#slots = values;
+      const values = new Array<JsonValue>(slotCount);
+      for (let i = 0; i < slotCount; i++) {
+        const [defaultValue, isPrimitive] = ownDefaults[i];
+        values[i] = isPrimitive ? defaultValue : cloneJsonFast(defaultValue);
       }
+      this.#slots = values;
     }
 
     static installAccessors(): void {
@@ -332,14 +337,11 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
         const [key, schema] = ownEntries[index];
         const { validate, primitive, returnsFreshObject } = resolvePropValidator(schema);
         const meta: GeneratedPropMeta = { schema, primitive, returnsFreshObject };
-        function get(this: DefinedNode): JsonValue | undefined {
-          return this.#slots?.[index];
+        function get(this: DefinedNode): JsonValue {
+          return this.#slots[index];
         }
         function set(this: DefinedNode, rawValue: unknown): void {
           const values = this.#slots;
-          if (!values) {
-            throw new TypeError(`Cannot set exported property "${key}" on uninitialized ${options.type}.`);
-          }
           const nextValue = validate(rawValue, key, this.type);
           const currentValue = values[index];
           if (primitive ? !Object.is(currentValue, nextValue) : !jsonEqual(currentValue, nextValue)) {
@@ -359,9 +361,7 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
   }
 
   Object.defineProperty(DefinedNode, 'name', { value: options.type });
-  if (slotCount > 0) {
-    DefinedNode.installAccessors();
-  }
+  DefinedNode.installAccessors();
 
   return DefinedNode;
 }

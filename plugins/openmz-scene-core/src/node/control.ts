@@ -109,10 +109,16 @@ export class Control extends Node.make({
 
   get worldOpacity(): number {
     let alpha = this.opacity / 255;
+    if (alpha === 0) {
+      return 0;
+    }
     for (let ancestor = this.parent; ancestor; ancestor = ancestor.parent) {
       // oxlint-disable-next-line @nkzw/no-instanceof -- Only Control ancestors modulate UI opacity.
       if (ancestor instanceof Control) {
         alpha *= ancestor.opacity / 255;
+        if (alpha === 0) {
+          return 0;
+        }
       }
     }
     return alpha * 255;

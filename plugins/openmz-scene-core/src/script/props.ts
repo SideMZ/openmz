@@ -17,7 +17,7 @@ import type {
 import { Format } from 'typebox/format';
 import { Guard } from 'typebox/guard';
 import { Check, Create, Errors } from 'typebox/value';
-import { resolveResourceUri } from '../resource/uri.ts';
+import { validateResourceUri } from '../resource/uri.ts';
 import { checkContainers, cloneJsonFast, isJsonValue } from '../schema/schema.ts';
 import type { JsonObject, JsonValue } from '../schema/schema.ts';
 
@@ -117,6 +117,7 @@ export interface ResolvedPropValidator {
 }
 
 const propRuntimes = new WeakMap<TSchema, PropRuntime>();
+const resolvedValidators = new WeakMap<TSchema, ResolvedPropValidator>();
 const RESOURCE_URI_FORMAT = 'resource-uri';
 
 if (!Format.Has(RESOURCE_URI_FORMAT)) {
@@ -125,7 +126,7 @@ if (!Format.Has(RESOURCE_URI_FORMAT)) {
       return true;
     }
     try {
-      resolveResourceUri(value, '');
+      validateResourceUri(value);
       return true;
     } catch {
       return false;
@@ -217,19 +218,20 @@ function checkNumberRange(
   min: number | undefined,
   max: number | undefined,
   multipleOf: number | undefined,
-  label: string,
+  propertyName: string,
+  nodeType: string,
 ): void {
   if (min !== undefined && max !== undefined && (value < min || value > max)) {
-    throw new RangeError(`${label} must be between ${min} and ${max}.`);
+    throw new RangeError(`${nodeType}.${propertyName} must be between ${min} and ${max}.`);
   }
   if (min !== undefined && value < min) {
-    throw new RangeError(`${label} must be at least ${min}.`);
+    throw new RangeError(`${nodeType}.${propertyName} must be at least ${min}.`);
   }
   if (max !== undefined && value > max) {
-    throw new RangeError(`${label} must be at most ${max}.`);
+    throw new RangeError(`${nodeType}.${propertyName} must be at most ${max}.`);
   }
   if (multipleOf !== undefined && !Check(schema, value)) {
-    throw new RangeError(`${label} must be a multiple of ${multipleOf}.`);
+    throw new RangeError(`${nodeType}.${propertyName} must be a multiple of ${multipleOf}.`);
   }
 }
 
@@ -255,7 +257,7 @@ function finishProp(
     patch.description = options.description;
     hasPatch = true;
   }
-  if (options && 'default' in options && options.default !== undefined) {
+  if (options?.default !== undefined) {
     patch.default = options.default;
     hasPatch = true;
   }
@@ -302,6 +304,7 @@ function finishProp(
       primitive: customNormalize ? false : baseRuntime?.primitive,
       returnsFreshObject: customNormalize ? false : baseRuntime?.returnsFreshObject,
     });
+    resolvedValidators.delete(target);
   }
   return target;
 }
@@ -326,6 +329,10 @@ export function getEditorMeta(schema: TSchema): EditorFieldMeta | undefined {
 }
 
 export function resolvePropValidator(schema: TSchema): ResolvedPropValidator {
+  const cached = resolvedValidators.get(schema);
+  if (cached) {
+    return cached;
+  }
   const runtime = propRuntimes.get(schema);
   const fastCheck = runtime?.fastCheck;
   const normalize = runtime?.normalize;
@@ -339,11 +346,13 @@ export function resolvePropValidator(schema: TSchema): ResolvedPropValidator {
           normalize(checkSchemaValue(schema, value, propertyName, nodeType))
       : (value: unknown, propertyName: string, nodeType: string): JsonValue =>
           checkSchemaValue(schema, value, propertyName, nodeType);
-  return {
+  const resolved: ResolvedPropValidator = {
     validate,
     primitive: Boolean(runtime?.primitive),
     returnsFreshObject: Boolean(runtime?.returnsFreshObject),
   };
+  resolvedValidators.set(schema, resolved);
+  return resolved;
 }
 
 export function validateExportedValue(
@@ -381,11 +390,10 @@ export const Prop = {
         primitive: true,
         fastCheck: hasRange
           ? (value, propertyName, nodeType) => {
-              const label = `${nodeType}.${propertyName}`;
               if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
-                throw new TypeError(`${label} must be an integer.`);
+                throw new TypeError(`${nodeType}.${propertyName} must be an integer.`);
               }
-              checkNumberRange(value, schema, min, max, multipleOf, label);
+              checkNumberRange(value, schema, min, max, multipleOf, propertyName, nodeType);
               return value;
             }
           : (value, propertyName, nodeType) => {
@@ -412,11 +420,10 @@ export const Prop = {
         primitive: true,
         fastCheck: hasRange
           ? (value, propertyName, nodeType) => {
-              const label = `${nodeType}.${propertyName}`;
               if (typeof value !== 'number' || !Number.isFinite(value)) {
-                throw new TypeError(`${label} must be a finite number.`);
+                throw new TypeError(`${nodeType}.${propertyName} must be a finite number.`);
               }
-              checkNumberRange(value, schema, min, max, multipleOf, label);
+              checkNumberRange(value, schema, min, max, multipleOf, propertyName, nodeType);
               return value;
             }
           : (value, propertyName, nodeType) => {
@@ -462,18 +469,17 @@ export const Prop = {
         primitive: true,
         fastCheck: hasConstraints
           ? (value, propertyName, nodeType) => {
-              const label = `${nodeType}.${propertyName}`;
               if (typeof value !== 'string') {
-                throw new TypeError(`${label} must be a string.`);
+                throw new TypeError(`${nodeType}.${propertyName} must be a string.`);
               }
               if (minLength !== undefined && value.length < minLength) {
-                throw new RangeError(`${label} must be at least ${minLength} characters.`);
+                throw new RangeError(`${nodeType}.${propertyName} must be at least ${minLength} characters.`);
               }
               if (maxLength !== undefined && value.length > maxLength) {
-                throw new RangeError(`${label} must be at most ${maxLength} characters.`);
+                throw new RangeError(`${nodeType}.${propertyName} must be at most ${maxLength} characters.`);
               }
               if (regex && !regex.test(value)) {
-                throw new TypeError(`${label} does not match pattern ${pattern}.`);
+                throw new TypeError(`${nodeType}.${propertyName} does not match pattern ${pattern}.`);
               }
               return value;
             }
@@ -508,7 +514,7 @@ export const Prop = {
             throw new TypeError(`${nodeType}.${propertyName} must be a string.`);
           }
           if (value !== '') {
-            resolveResourceUri(value, '');
+            validateResourceUri(value);
           }
           return value;
         },
@@ -561,6 +567,7 @@ export const Prop = {
 
   nullable<T extends TSchema>(inner: T, options?: PropMetaOptions<Static<T> | null>): TUnion<[T, TNull]> {
     const innerRuntime = propRuntimes.get(inner);
+    const innerNormalize = innerRuntime?.normalize;
     const schema = Type.Union([inner, Type.Null()]);
     return finishProp(
       schema,
@@ -575,9 +582,7 @@ export const Prop = {
             ? innerRuntime.fastCheck(value, propertyName, nodeType)
             : checkSchemaValue(inner, value, propertyName, nodeType);
         },
-        normalize: innerRuntime?.normalize
-          ? (value) => (value === null ? null : (innerRuntime.normalize?.(value) ?? value))
-          : undefined,
+        normalize: innerNormalize ? (value) => (value === null ? null : innerNormalize(value)) : undefined,
       },
       options,
       false,
@@ -623,7 +628,13 @@ export const Prop = {
           if (!Guard.IsObject(value) || Guard.IsArray(value) || Guard.IsClassInstance(value)) {
             throw new TypeError(`${nodeType}.${propertyName}: invalid value (Expected object).`);
           }
-          if (Object.keys(value).length !== compiledEntries.length) {
+          let ownKeyCount = 0;
+          for (const key in value) {
+            if (globalThis.Object.hasOwn(value, key)) {
+              ownKeyCount++;
+            }
+          }
+          if (ownKeyCount !== compiledEntries.length) {
             return checkSchemaValue(schema, value, propertyName, nodeType);
           }
           const validated: JsonObject = {};

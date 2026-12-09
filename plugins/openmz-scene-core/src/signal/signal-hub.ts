@@ -1,4 +1,4 @@
-import { createSignal, toReadonlySignal } from './signal.ts';
+import { createSignal } from './signal.ts';
 import type { NodeSignals, ReadonlySignal, Signal, SignalConnectOptions, SignalDef, SignalListener } from './signal.ts';
 
 export type DynamicSignalListener = {
@@ -39,24 +39,6 @@ export class NodeSignalHub {
 
   constructor(host: SignalHubHost) {
     this.#host = host;
-  }
-
-  registerChannel<Args extends Array<unknown>>(
-    name: string,
-    signal: Signal<Args>,
-    emit: (...args: Array<unknown>) => void,
-  ): ReadonlySignal<Args> {
-    const view = toReadonlySignal(signal);
-    this.#readonlySignals.delete(name);
-    this.#channels.set(name, {
-      connect: view.connect,
-      disconnect: view.disconnect,
-      hasConnections: view.hasConnections,
-      meta: view.meta,
-      emit,
-      clear: signal.clear,
-    });
-    return view;
   }
 
   hasSignal(name: string): boolean {
@@ -156,7 +138,7 @@ export class NodeSignalHub {
           this.connect(name, listener, options),
         disconnect: (listener: SignalListener<Array<unknown>>) => this.disconnect(name, listener),
         waitFor: () => this.waitFor<Array<unknown>>(name),
-        hasConnections: () => (this.hasSignal(name) ? (this.#channels.get(name)?.hasConnections() ?? false) : false),
+        hasConnections: () => this.#channels.get(name)?.hasConnections() ?? false,
         meta,
       });
       this.#readonlySignals.set(name, view);
@@ -210,7 +192,7 @@ export class NodeSignalHub {
       const listener: SignalListener<Args> = (...args) => {
         resolve(args);
       };
-      this.connect(name, listener, { oneShot: true });
+      this.#getOrCreateChannel(name).connect(listener, { oneShot: true });
     });
   }
 

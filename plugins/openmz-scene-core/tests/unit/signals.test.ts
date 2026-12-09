@@ -625,4 +625,34 @@ describe('Godot-style signal system', () => {
     flushDeferredSignals();
     expect(hits).toEqual([]);
   });
+
+  it('preserves remaining deferred callbacks after a listener throws and drains reentrant deferred emissions cleanly', async () => {
+    const first = createSignal<[value: number]>();
+    const second = createSignal<[value: number]>();
+    const log: Array<string> = [];
+
+    first.connect(
+      (value) => {
+        log.push(`first:${value}`);
+        if (value === 1) {
+          second.emit(2);
+          throw new Error('boom');
+        }
+      },
+      { deferred: true },
+    );
+    second.connect(
+      (value) => {
+        log.push(`second:${value}`);
+      },
+      { deferred: true },
+    );
+
+    first.emit(1);
+    second.emit(10);
+    expect(() => flushDeferredSignals()).toThrow('boom');
+    // Remaining queued callbacks (second:10 and reentrant second:2) must be preserved and run on next flush.
+    await Promise.resolve();
+    expect(log).toEqual(['first:1', 'second:10', 'second:2']);
+  });
 });

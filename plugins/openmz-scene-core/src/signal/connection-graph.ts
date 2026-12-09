@@ -38,6 +38,7 @@ export interface ConnectionGraphHost {
 }
 
 const graphByNode = new WeakMap<Node, NodeConnectionGraph>();
+let activeConnectionCount = 0;
 
 function noop(): void {}
 
@@ -55,12 +56,30 @@ function unbindIfBrokenConnection(record: ActiveConnectionRecord): void {
  */
 export class NodeConnectionGraph {
   static cleanupBrokenInSubtree(root: Node): void {
+    if (activeConnectionCount === 0) {
+      return;
+    }
+    let checked: Set<ActiveConnectionRecord> | undefined;
+    const check = (record: ActiveConnectionRecord): void => {
+      if (checked) {
+        if (checked.has(record)) {
+          return;
+        }
+        checked.add(record);
+      } else {
+        checked = new Set([record]);
+      }
+      unbindIfBrokenConnection(record);
+    };
     const visit = (node: Node): void => {
+      if (activeConnectionCount === 0) {
+        return;
+      }
       const graph = graphByNode.get(node);
       if (graph) {
         if (graph.#boundConnections.size > 0) {
           for (const record of Array.from(graph.#boundConnections)) {
-            unbindIfBrokenConnection(record);
+            check(record);
           }
         }
         if (graph.#connections.length > 0) {
@@ -68,7 +87,7 @@ export class NodeConnectionGraph {
             if (record.source === node || record.target === node) {
               continue;
             }
-            unbindIfBrokenConnection(record);
+            check(record);
           }
         }
       }
@@ -99,6 +118,39 @@ export class NodeConnectionGraph {
       }
     }
     return result;
+  }
+
+  matchesPersistentConnections(expected: ReadonlyArray<SignalConnectionData>): boolean {
+    let matched = 0;
+    for (const record of this.#connections) {
+      if (!record.persistent) {
+        continue;
+      }
+      if (matched >= expected.length || !signalConnectionEqual(record.data, expected[matched])) {
+        return false;
+      }
+      matched++;
+    }
+    return matched === expected.length;
+  }
+
+  getExtraPersistentConnections(base: ReadonlyArray<SignalConnectionData>): Array<SignalConnectionData> | undefined {
+    let matched = 0;
+    const extra: Array<SignalConnectionData> = [];
+    for (const record of this.#connections) {
+      if (!record.persistent) {
+        continue;
+      }
+      if (matched < base.length) {
+        if (!signalConnectionEqual(base[matched], record.data)) {
+          return undefined;
+        }
+        matched++;
+      } else {
+        extra.push(copyValidatedConnection(record.data));
+      }
+    }
+    return matched === base.length ? extra : undefined;
   }
 
   connectAction(connection: SignalConnectionData, options?: ConnectActionOptions): () => void {
@@ -270,6 +322,7 @@ export class NodeConnectionGraph {
         return false;
       }
       detached = true;
+      activeConnectionCount--;
       cleanup();
       sourceGraph.unbindBoundRecord(record);
       targetGraph.unbindBoundRecord(record);
@@ -294,13 +347,8 @@ export class NodeConnectionGraph {
     cleanup = source.connectDynamic(
       data.signal,
       (...emittedArgs) => {
-        if (detached) {
-          return;
-        }
         if (data.oneShot) {
-          if (detachSilent()) {
-            this.#host.onConnectionsChanged('removed', record.data);
-          }
+          record.unbind();
         }
         const boundArgs = data.args;
         if (boundArgs && boundArgs.length > 0) {
@@ -312,6 +360,7 @@ export class NodeConnectionGraph {
       { oneShot: data.oneShot, deferred: data.deferred },
     );
 
+    activeConnectionCount++;
     sourceGraph.#boundConnections.add(record);
     targetGraph.#boundConnections.add(record);
     return record;

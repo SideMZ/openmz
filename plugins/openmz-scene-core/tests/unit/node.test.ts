@@ -453,4 +453,48 @@ describe('scene node tree', () => {
     spriteTree.clear();
     colliderTree.clear();
   });
+
+  it('supports overlapping SceneTree2D hosts on ancestor and descendant roots without waking NodeSignalHub', () => {
+    const root = new Node2D('root');
+    const branch = root.addChild(new Node2D('branch'));
+    const leaf = branch.addChild(new Node2D('leaf'));
+
+    const rootCoords = new Map<string, number>();
+    const branchCoords = new Map<string, number>();
+    const rootTree = new SceneTree2D({
+      bind: (node) => node.id,
+      release: () => {},
+      update: (id, transform) => {
+        rootCoords.set(id, transform.worldX);
+      },
+    });
+    const branchTree = new SceneTree2D({
+      bind: (node) => node.id,
+      release: () => {},
+      update: (id, transform) => {
+        branchCoords.set(id, transform.worldX);
+      },
+    });
+
+    root.x = 10;
+    branch.x = 5;
+    leaf.x = 3;
+    rootTree.sync(root);
+    branchTree.sync(branch);
+    expect(rootCoords.get('leaf')).toBe(18);
+    expect(branchCoords.get('leaf')).toBe(8);
+
+    // Mutate after both hosts observe `leaf`, then detach one host and keep the other working.
+    leaf.x = 7;
+    rootTree.sync(root);
+    branchTree.sync(branch);
+    expect(rootCoords.get('leaf')).toBe(22);
+    expect(branchCoords.get('leaf')).toBe(12);
+
+    branchTree.clear();
+    leaf.x = 9;
+    rootTree.sync(root);
+    expect(rootCoords.get('leaf')).toBe(24);
+    rootTree.clear();
+  });
 });

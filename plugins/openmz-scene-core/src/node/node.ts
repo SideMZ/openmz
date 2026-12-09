@@ -23,7 +23,7 @@ import type {
   SignalMapOf,
 } from '../signal/signal.ts';
 import { NodeSignalHub } from '../signal/signal-hub.ts';
-import type { SignalChannel } from '../signal/signal-hub.ts';
+import type { DynamicSignalListener, SignalChannel } from '../signal/signal-hub.ts';
 
 export type { BoundSignalConnection, ConnectActionOptions, ConnectionChangeKind };
 
@@ -54,9 +54,19 @@ export const GET_CHILDREN_INTERNAL = Symbol('getChildrenInternal');
 const CONNECT_VALIDATED_ACTION = Symbol('connectValidatedAction');
 const ATTACH_SCRIPT_INTERNAL = Symbol('attachScriptInternal');
 const GET_VALIDATED_SCRIPT_PROPS = Symbol('getValidatedScriptProps');
+const ADD_INTERNAL_OBSERVER = Symbol('addInternalObserver');
+const REMOVE_INTERNAL_OBSERVER = Symbol('removeInternalObserver');
+const MATCH_PERSISTENT_CONNECTIONS = Symbol('matchPersistentConnections');
+const GET_EXTRA_PERSISTENT_CONNECTIONS = Symbol('getExtraPersistentConnections');
 const updateTreeStack: Array<Node> = [];
 let nextUpdateTick = 0;
 let activeUpdateTick = 0;
+
+/** @internal Lightweight structural/property observer used by SceneTree2DHost without waking NodeSignalHub. */
+export interface NodeInternalObserver {
+  onChildrenChanged(node: Node, child: Node): void;
+  onPropertyChanged?(node: Node, property: string): void;
+}
 
 export function emitNodePropertyChanged(node: Node, property: string): void {
   node[EMIT_PROPERTY_CHANGED](property);
@@ -65,6 +75,29 @@ export function emitNodePropertyChanged(node: Node, property: string): void {
 /** @internal Direct read-only view of a node's child array without crossing the public Proxy. */
 export function getNodeChildrenInternal(node: Node): ReadonlyArray<Node> {
   return node[GET_CHILDREN_INTERNAL]();
+}
+
+/** @internal Register a lightweight observer for child/property mutations without allocating NodeSignalHub. */
+export function addNodeInternalObserver(node: Node, observer: NodeInternalObserver): void {
+  node[ADD_INTERNAL_OBSERVER](observer);
+}
+
+/** @internal Unregister a lightweight observer registered via addNodeInternalObserver. */
+export function removeNodeInternalObserver(node: Node, observer: NodeInternalObserver): void {
+  node[REMOVE_INTERNAL_OBSERVER](observer);
+}
+
+/** @internal Check whether a node's persistent connections match `expected` without cloning. */
+export function matchNodePersistentConnections(node: Node, expected: ReadonlyArray<SignalConnectionData>): boolean {
+  return node[MATCH_PERSISTENT_CONNECTIONS](expected);
+}
+
+/** @internal Return cloned persistent connections beyond `base`, or undefined if the base prefix differs. */
+export function getExtraNodePersistentConnections(
+  node: Node,
+  base: ReadonlyArray<SignalConnectionData>,
+): Array<SignalConnectionData> | undefined {
+  return node[GET_EXTRA_PERSISTENT_CONNECTIONS](base);
 }
 
 /** @internal Connect an already-validated SignalConnectionData without re-running schema checks. */
@@ -239,6 +272,8 @@ export class Node {
   #childAddedSignal?: Signal<[child: Node]>;
   #childRemovedSignal?: Signal<[child: Node]>;
   #propertyChangedSignal?: Signal<[property: string]>;
+  #observer?: NodeInternalObserver;
+  #observers?: Set<NodeInternalObserver>;
   #script?: NodeScriptAttachment;
   #exitingScript?: NodeScriptAttachment;
   #activeRoot = false;
@@ -253,11 +288,55 @@ export class Node {
   }
 
   [EMIT_PROPERTY_CHANGED](property: string): void {
+    if (this.#observer) {
+      this.#observer.onPropertyChanged?.(this, property);
+    } else if (this.#observers) {
+      for (const observer of this.#observers) {
+        observer.onPropertyChanged?.(this, property);
+      }
+    }
     this.#propertyChangedSignal?.emit(property);
   }
 
   [GET_CHILDREN_INTERNAL](): ReadonlyArray<Node> {
     return this.#children;
+  }
+
+  [ADD_INTERNAL_OBSERVER](observer: NodeInternalObserver): void {
+    if (this.#observers) {
+      this.#observers.add(observer);
+      return;
+    }
+    if (!this.#observer || this.#observer === observer) {
+      this.#observer = observer;
+      return;
+    }
+    this.#observers = new Set([this.#observer, observer]);
+    this.#observer = undefined;
+  }
+
+  [REMOVE_INTERNAL_OBSERVER](observer: NodeInternalObserver): void {
+    if (this.#observer === observer) {
+      this.#observer = undefined;
+    } else if (this.#observers) {
+      this.#observers.delete(observer);
+    }
+  }
+
+  [MATCH_PERSISTENT_CONNECTIONS](expected: ReadonlyArray<SignalConnectionData>): boolean {
+    if (!this.#connectionGraph) {
+      return expected.length === 0;
+    }
+    return this.#connectionGraph.matchesPersistentConnections(expected);
+  }
+
+  [GET_EXTRA_PERSISTENT_CONNECTIONS](
+    base: ReadonlyArray<SignalConnectionData>,
+  ): Array<SignalConnectionData> | undefined {
+    if (!this.#connectionGraph) {
+      return base.length === 0 ? [] : undefined;
+    }
+    return this.#connectionGraph.getExtraPersistentConnections(base);
   }
 
   [CONNECT_VALIDATED_ACTION](connection: SignalConnectionData, options?: ConnectActionOptions): () => void {
@@ -376,14 +455,6 @@ export class Node {
     return this.#ctor;
   }
 
-  protected registerSignalChannel<Args extends Array<unknown>>(
-    name: string,
-    signal: Signal<Args>,
-    emit: (...args: Array<unknown>) => void,
-  ): ReadonlySignal<Args> {
-    return this.#ensureSignalHub().registerChannel(name, signal, emit);
-  }
-
   get parent(): Node | undefined {
     return this.#parent;
   }
@@ -452,15 +523,8 @@ export class Node {
     }
     const previous = this.#script;
     if (previous) {
-      if (this.#inTree && this.#exitingScript !== previous) {
-        this.#exitingScript = previous;
-        try {
-          previous.onExitTree();
-        } finally {
-          if (this.#exitingScript === previous) {
-            this.#exitingScript = undefined;
-          }
-        }
+      if (this.#inTree) {
+        this.#exitScript(previous);
       }
       previous.dispose();
       if (this.#script === previous) {
@@ -518,15 +582,8 @@ export class Node {
     if (!current) {
       return false;
     }
-    if (this.#inTree && this.#exitingScript !== current) {
-      this.#exitingScript = current;
-      try {
-        current.onExitTree();
-      } finally {
-        if (this.#exitingScript === current) {
-          this.#exitingScript = undefined;
-        }
-      }
+    if (this.#inTree) {
+      this.#exitScript(current);
     }
     current.dispose();
     if (this.#script !== current) {
@@ -619,16 +676,14 @@ export class Node {
     signalName: K,
     listener: SignalListener<NodeSignalArgs<this, K>>,
   ): boolean {
-    if (!this.#signalHub) {
-      if (!this.hasSignal(signalName)) {
-        throw new TypeError(`${this.type} "${this.id}": unknown signal "${signalName}".`);
-      }
-      return false;
-    }
-    return this.#signalHub.disconnect(signalName, listener);
+    return this.#disconnectImpl(signalName, listener);
   }
 
   disconnectDynamic(signalName: string, listener: SignalListener<Array<unknown>>): boolean {
+    return this.#disconnectImpl(signalName, listener);
+  }
+
+  #disconnectImpl(signalName: string, listener: DynamicSignalListener): boolean {
     if (!this.#signalHub) {
       if (!this.hasSignal(signalName)) {
         throw new TypeError(`${this.type} "${this.id}": unknown signal "${signalName}".`);
@@ -642,13 +697,7 @@ export class Node {
     signalName: K,
     ...args: NodeSignalArgs<this, K>
   ): void {
-    if (!this.#signalHub) {
-      if (!this.hasSignal(signalName)) {
-        throw new TypeError(`${this.type} "${this.id}": unknown signal "${signalName}".`);
-      }
-      return;
-    }
-    this.#signalHub.emit(signalName, ...args);
+    this.emitDynamic(signalName, ...args);
   }
 
   emitDynamic(signalName: string, ...args: Array<unknown>): void {
@@ -836,6 +885,10 @@ export class Node {
     (this.#childrenById ??= new Map()).set(child.id, child);
     this.#children.splice(index, 0, child);
     child.#parent = this;
+    this.#notifyChildrenChanged(child);
+    if (!pendingChanges && !this.#inTree && !this.#childAddedSignal?.hasConnections()) {
+      return;
+    }
     publishChange({
       notify: () => this.#childAddedSignal?.emit(child),
       sync: () => child.#syncTree(),
@@ -850,10 +903,38 @@ export class Node {
     this.#childrenById?.delete(child.id);
     child.#parent = undefined;
     NodeConnectionGraph.cleanupBrokenInSubtree(child);
+    this.#notifyChildrenChanged(child);
+    if (!pendingChanges && !child.#inTree && !this.#childRemovedSignal?.hasConnections()) {
+      return;
+    }
     publishChange({
       notify: () => this.#childRemovedSignal?.emit(child),
       sync: () => child.#syncTree(),
     });
+  }
+
+  #notifyChildrenChanged(child: Node): void {
+    if (this.#observer) {
+      this.#observer.onChildrenChanged(this, child);
+    } else if (this.#observers) {
+      for (const observer of this.#observers) {
+        observer.onChildrenChanged(this, child);
+      }
+    }
+  }
+
+  #exitScript(script: NodeScriptAttachment): void {
+    if (this.#exitingScript === script) {
+      return;
+    }
+    this.#exitingScript = script;
+    try {
+      script.onExitTree();
+    } finally {
+      if (this.#exitingScript === script) {
+        this.#exitingScript = undefined;
+      }
+    }
   }
 
   getChild(id: string): Node | undefined {
@@ -863,6 +944,12 @@ export class Node {
   getNode(path: string): Node | undefined {
     if (typeof path !== 'string' || path.length === 0) {
       return undefined;
+    }
+    if (!path.includes('/')) {
+      if (path === '.') {
+        return this;
+      }
+      return path === '..' ? this.#parent : this.getChild(path);
     }
     let current: Node | undefined = this;
     for (const segment of path.split('/')) {
@@ -900,18 +987,8 @@ export class Node {
     }
     if (!active) {
       this.onExitTree?.();
-      if (this.#inTree === active) {
-        const current = this.#script;
-        if (current && this.#exitingScript !== current) {
-          this.#exitingScript = current;
-          try {
-            current.onExitTree();
-          } finally {
-            if (this.#exitingScript === current) {
-              this.#exitingScript = undefined;
-            }
-          }
-        }
+      if (this.#inTree === active && this.#script) {
+        this.#exitScript(this.#script);
       }
     } else {
       if (!this.#ready) {

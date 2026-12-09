@@ -49,7 +49,7 @@ export class NodeRegistry {
   register(node: NodeConstructor): void {
     validateNodeRegistration(node);
     this.types.set(node.type, node);
-    this.#schemas.set(node.type, Type.Object({ ...node.exports }, { additionalProperties: false }));
+    this.#schemas.delete(node.type);
     const fields: Array<ResourceExportField> = [];
     for (const [key, schema] of Object.entries(node.exports)) {
       const kind = getEditorMeta(schema)?.resource?.kind;
@@ -67,7 +67,16 @@ export class NodeRegistry {
   }
 
   getSchema(type: string): TObject | undefined {
-    return this.#schemas.get(type);
+    let schema = this.#schemas.get(type);
+    if (!schema) {
+      const ctor = this.types.get(type);
+      if (!ctor) {
+        return undefined;
+      }
+      schema = Type.Object({ ...ctor.exports }, { additionalProperties: false });
+      this.#schemas.set(type, schema);
+    }
+    return schema;
   }
 
   collectNodeResources(root: Node): NodeResources {
