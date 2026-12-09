@@ -179,27 +179,31 @@ export function installNodeExtension<Host extends Node, Views = SceneViewMap>(
   viewRegistry: NodeViewRegistry,
   subclasses: ReadonlyArray<NodeConstructor> = [],
 ): void {
-  const descriptors: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(members ?? {});
-  const memberKeys = Reflect.ownKeys(descriptors);
-  for (const key of memberKeys) {
-    if (
-      key in target.prototype ||
-      (typeof key === 'string' && (RESERVED_NODE_KEYS.has(key) || globalThis.Object.hasOwn(target.exports, key)))
-    ) {
-      throw new TypeError(`Cannot extend ${target.type}: member "${String(key)}" already exists.`);
-    }
-    for (const subclass of subclasses) {
-      if (key in subclass.prototype || (typeof key === 'string' && globalThis.Object.hasOwn(subclass.exports, key))) {
-        throw new TypeError(
-          `Cannot extend ${target.type}: member "${String(key)}" conflicts with subclass ${subclass.type}.`,
-        );
+  let descriptors: PropertyDescriptorMap | undefined;
+  let memberKeys: Array<string | symbol> | undefined;
+  if (members !== undefined && members !== null) {
+    descriptors = Object.getOwnPropertyDescriptors(members);
+    memberKeys = Reflect.ownKeys(descriptors);
+    for (const key of memberKeys) {
+      if (
+        key in target.prototype ||
+        (typeof key === 'string' && (RESERVED_NODE_KEYS.has(key) || globalThis.Object.hasOwn(target.exports, key)))
+      ) {
+        throw new TypeError(`Cannot extend ${target.type}: member "${String(key)}" already exists.`);
       }
+      for (const subclass of subclasses) {
+        if (key in subclass.prototype || (typeof key === 'string' && globalThis.Object.hasOwn(subclass.exports, key))) {
+          throw new TypeError(
+            `Cannot extend ${target.type}: member "${String(key)}" conflicts with subclass ${subclass.type}.`,
+          );
+        }
+      }
+      const descriptor = descriptors[key];
+      if ('value' in descriptor && typeof descriptor.value !== 'function') {
+        throw new TypeError(`Expected an accessor or method for ${target.type}.${String(key)}.`);
+      }
+      descriptor.enumerable = false;
     }
-    const descriptor = descriptors[key];
-    if ('value' in descriptor && typeof descriptor.value !== 'function') {
-      throw new TypeError(`Expected an accessor or method for ${target.type}.${String(key)}.`);
-    }
-    descriptor.enumerable = false;
   }
 
   const pendingViews: Array<[channel: string, hook: ViewHook]> = [];
@@ -224,8 +228,8 @@ export function installNodeExtension<Host extends Node, Views = SceneViewMap>(
     }
   }
 
-  Object.defineProperties(target.prototype, descriptors);
-  if (memberKeys.length) {
+  if (descriptors && memberKeys && memberKeys.length > 0) {
+    Object.defineProperties(target.prototype, descriptors);
     let installed = extensionMembers.get(target.prototype);
     if (!installed) {
       installed = new Set();
@@ -246,6 +250,25 @@ function bindViewHooks(node: Node, channel: string, view: unknown, hooks: Readon
   }
   if (hooks.length === 0) {
     return noop;
+  }
+  if (hooks.length === 1) {
+    const cleanup = hooks[0](node, view);
+    if (!cleanup) {
+      return noop;
+    }
+    let activeCleanup: Unbind | undefined = cleanup;
+    return () => {
+      const fn = activeCleanup;
+      if (!fn) {
+        return;
+      }
+      activeCleanup = undefined;
+      try {
+        fn();
+      } catch (error) {
+        throw new AggregateError([error], 'Failed to unbind node view.', { cause: error });
+      }
+    };
   }
   let cleanups: Array<Unbind> | undefined;
   function unbind(): void {

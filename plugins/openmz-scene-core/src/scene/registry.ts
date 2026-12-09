@@ -20,16 +20,7 @@ export interface NodeResources {
 }
 
 function isSubclassOf(ctor: NodeConstructor, base: NodeConstructor): boolean {
-  for (
-    let proto: unknown = Object.getPrototypeOf(ctor.prototype);
-    proto !== null;
-    proto = Object.getPrototypeOf(proto)
-  ) {
-    if (Object.is(proto, base.prototype)) {
-      return true;
-    }
-  }
-  return false;
+  return Object.prototype.isPrototypeOf.call(base.prototype, ctor.prototype);
 }
 
 export class NodeRegistry {
@@ -87,7 +78,7 @@ export class NodeRegistry {
     const atlases = new Set<string>();
     const visit = (node: Node): void => {
       const fields = this.#resourceFields.get(node.type);
-      if (fields && fields.length > 0) {
+      if (fields) {
         const record: object = node;
         for (const { key, kind } of fields) {
           // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Exported resource fields are string URIs on Node subclasses.
@@ -116,7 +107,15 @@ export class NodeRegistry {
     if (!target) {
       throw new TypeError(`Cannot extend unknown node type "${type}". Register it first.`);
     }
-    const subclasses = [...this.types.values()].filter((ctor) => isSubclassOf(ctor, target));
+    let subclasses: Array<NodeConstructor> | undefined;
+    if (extension.members !== undefined && extension.members !== null) {
+      subclasses = [];
+      for (const ctor of this.types.values()) {
+        if (isSubclassOf(ctor, target)) {
+          subclasses.push(ctor);
+        }
+      }
+    }
     installNodeExtension(target, extension, this.#views, subclasses);
   }
 

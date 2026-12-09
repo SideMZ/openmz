@@ -7,9 +7,10 @@ import { NodeScriptAttachment } from '../script/script.ts';
 import type { AnyNodeScriptDef } from '../script/script.ts';
 import { NodeConnectionGraph, validateSignalConnection } from '../signal/connection-graph.ts';
 import type { BoundSignalConnection, ConnectActionOptions, ConnectionChangeKind } from '../signal/connection-graph.ts';
-import { createSignal, defineSignal } from '../signal/signal.ts';
+import { createSignal, defineSignal, EMIT_SIGNAL_ARGS } from '../signal/signal.ts';
 import type {
   ActionMapOf,
+  InternalSignal,
   NODE_ACTIONS,
   NODE_SIGNALS,
   NodeActionDef,
@@ -51,6 +52,7 @@ export interface NodeConstructor<
 const EMIT_PROPERTY_CHANGED = Symbol('emitPropertyChanged');
 /** @internal */
 export const GET_CHILDREN_INTERNAL = Symbol('getChildrenInternal');
+const GET_CONNECTION_GRAPH_INTERNAL = Symbol('getConnectionGraphInternal');
 const CONNECT_VALIDATED_ACTION = Symbol('connectValidatedAction');
 const ATTACH_SCRIPT_INTERNAL = Symbol('attachScriptInternal');
 const GET_VALIDATED_SCRIPT_PROPS = Symbol('getValidatedScriptProps');
@@ -62,9 +64,19 @@ const ADJUST_SUBTREE_CONNECTION_COUNT = Symbol('adjustSubtreeConnectionCount');
 const GET_SUBTREE_CONNECTION_COUNT = Symbol('getSubtreeConnectionCount');
 const GET_ON_UPDATE = Symbol('getOnUpdate');
 const SET_ON_UPDATE = Symbol('setOnUpdate');
+const EMPTY_CHILDREN: ReadonlyArray<Node> = Object.freeze([]);
+const EMPTY_CONNECTIONS: ReadonlyArray<SignalConnectionData> = Object.freeze([]);
 const updateTreeStack: Array<Node> = [];
+const syncTreeStack: Array<Node> = [];
 let nextUpdateTick = 0;
 let activeUpdateTick = 0;
+
+const FLAG_HAS_SELF_UPDATE = 1 << 0;
+const FLAG_HAS_PROTO_UPDATE = 1 << 1;
+const FLAG_ACTIVE_ROOT = 1 << 2;
+const FLAG_IN_TREE = 1 << 3;
+const FLAG_READY = 1 << 4;
+const FLAG_SCRIPT_READY = 1 << 5;
 
 /** @internal Lightweight structural/property observer used by SceneTree2DHost without waking NodeSignalHub. */
 export interface NodeInternalObserver {
@@ -79,6 +91,11 @@ export function emitNodePropertyChanged(node: Node, property: string): void {
 /** @internal Direct read-only view of a node's child array without crossing the public Proxy. */
 export function getNodeChildrenInternal(node: Node): ReadonlyArray<Node> {
   return node[GET_CHILDREN_INTERNAL]();
+}
+
+/** @internal Direct read of a node's connection graph without WeakMap indirection. */
+export function getNodeConnectionGraphInternal(node: Node): NodeConnectionGraph | undefined {
+  return node[GET_CONNECTION_GRAPH_INTERNAL]();
 }
 
 /** @internal Register a lightweight observer for child/property mutations without allocating NodeSignalHub. */
@@ -216,6 +233,31 @@ const BASE_NODE_SIGNALS = Object.freeze({
   }),
 });
 
+/** @internal Shared visibility actions for Node2D and Control. */
+export const VISIBILITY_ACTIONS = {
+  show: {
+    params: [] as ReadonlyArray<string>,
+    description: 'Set visible to true.',
+    invoke(target: Node & { visible: boolean }): void {
+      target.visible = true;
+    },
+  },
+  hide: {
+    params: [] as ReadonlyArray<string>,
+    description: 'Set visible to false.',
+    invoke(target: Node & { visible: boolean }): void {
+      target.visible = false;
+    },
+  },
+  toggleVisible: {
+    params: [] as ReadonlyArray<string>,
+    description: 'Toggle visible between true and false.',
+    invoke(target: Node & { visible: boolean }): void {
+      target.visible = !target.visible;
+    },
+  },
+};
+
 const BASE_NODE_ACTIONS = Object.freeze({
   setProp: {
     params: ['property', 'value'],
@@ -228,7 +270,7 @@ const BASE_NODE_ACTIONS = Object.freeze({
       if (!globalThis.Object.hasOwn(ctor.exports, key)) {
         throw new TypeError(`${target.type} "${target.id}": property "${key}" is not exported.`);
       }
-      if (!writeExportedValue(target, key, ctor.exports[key], value)) {
+      if (!writeExportedValue(target, key, value)) {
         throw new TypeError(`${target.type} "${target.id}": property "${key}" is not writable.`);
       }
     },
@@ -248,7 +290,7 @@ const BASE_NODE_ACTIONS = Object.freeze({
       if (typeof current !== 'boolean') {
         throw new TypeError(`${target.type} "${target.id}": toggleProp requires boolean property "${key}".`);
       }
-      if (!writeExportedValue(target, key, ctor.exports[key], !current)) {
+      if (!writeExportedValue(target, key, !current)) {
         throw new TypeError(`${target.type} "${target.id}": property "${key}" is not writable.`);
       }
     },
@@ -277,36 +319,30 @@ export class Node {
   readonly #ctor: NodeConstructor;
   readonly #id: string;
   #parent?: Node;
-  #children: Array<Node> = [];
+  #children?: Array<Node>;
   #childrenById?: Map<string, Node>;
   #lastUpdateTick = 0;
   #subtreeConnectionCount = 0;
   #subtreeUpdateCount = 0;
-  #hasSelfUpdate = false;
-  #hasProtoUpdate = false;
+  #flags = 0;
   #onUpdate?: (dt: number) => void;
   #childrenView?: ReadonlyArray<Node>;
   #signalHub?: NodeSignalHub;
   #connectionGraph?: NodeConnectionGraph;
-  #childAddedSignal?: Signal<[child: Node]>;
-  #childRemovedSignal?: Signal<[child: Node]>;
-  #propertyChangedSignal?: Signal<[property: string]>;
+  #childAddedSignal?: InternalSignal<[child: Node]>;
+  #childRemovedSignal?: InternalSignal<[child: Node]>;
+  #propertyChangedSignal?: InternalSignal<[property: string]>;
   #observer?: NodeInternalObserver;
   #observers?: Set<NodeInternalObserver>;
   #script?: NodeScriptAttachment;
   #exitingScript?: NodeScriptAttachment;
-  #activeRoot = false;
-  #inTree = false;
-  #ready = false;
-  #scriptReady = false;
 
   constructor(id: string) {
     this.#ctor = new.target;
     this.type = new.target.type;
     this.#id = validateNodeId(id);
     if (typeof this.onUpdate === 'function' || this.updateTree !== updateNodeTree) {
-      this.#hasProtoUpdate = true;
-      this.#hasSelfUpdate = true;
+      this.#flags = FLAG_HAS_PROTO_UPDATE | FLAG_HAS_SELF_UPDATE;
       this.#subtreeUpdateCount = 1;
     }
   }
@@ -323,7 +359,11 @@ export class Node {
   }
 
   [GET_CHILDREN_INTERNAL](): ReadonlyArray<Node> {
-    return this.#children;
+    return this.#children ?? EMPTY_CHILDREN;
+  }
+
+  [GET_CONNECTION_GRAPH_INTERNAL](): NodeConnectionGraph | undefined {
+    return this.#connectionGraph;
   }
 
   [ADD_INTERNAL_OBSERVER](observer: NodeInternalObserver): void {
@@ -344,7 +384,13 @@ export class Node {
       this.#observer = undefined;
     } else if (this.#observers) {
       this.#observers.delete(observer);
-      if (this.#observers.size === 0) {
+      if (this.#observers.size === 1) {
+        for (const remaining of this.#observers) {
+          this.#observer = remaining;
+          break;
+        }
+        this.#observers = undefined;
+      } else if (this.#observers.size === 0) {
         this.#observers = undefined;
       }
     }
@@ -405,13 +451,13 @@ export class Node {
       this.#connectionGraph = new NodeConnectionGraph({
         node: this,
         ensureNodeGraph: (node) => node.#ensureConnectionGraph(),
-        invokeTargetAction: (target, action, ...args) => {
-          target.#invokeActionDynamic(action, ...args);
+        invokeTargetAction: (target, action, args) => {
+          target.#invokeActionArgs(action, args);
         },
         onConnectionsChanged: (kind, connection) => {
-          const hub = this.#signalHub;
-          if (hub?.hasChannelListeners('connectionsChanged')) {
-            hub.emitIfPresent('connectionsChanged', kind, connection ? copyValidatedConnection(connection) : undefined);
+          const channel = this.#signalHub?.getListeningChannel('connectionsChanged');
+          if (channel) {
+            channel[EMIT_SIGNAL_ARGS]([kind, connection ? copyValidatedConnection(connection) : undefined]);
           }
         },
       });
@@ -432,21 +478,26 @@ export class Node {
     return undefined;
   }
 
+  #hasDeclaredSignal(name: string): boolean {
+    return (
+      typeof name === 'string' &&
+      (Boolean(this.#script?.hasSignal(name)) || globalThis.Object.hasOwn(this.#ctor.signals, name))
+    );
+  }
+
+  #getDeclaredSignalDefs(): Record<string, SignalDef> {
+    const scriptSignals = this.#script?.def.signals;
+    return scriptSignals ? { ...this.#ctor.signals, ...scriptSignals } : { ...this.#ctor.signals };
+  }
+
   #ensureSignalHub(): NodeSignalHub {
     if (!this.#signalHub) {
       this.#signalHub = new NodeSignalHub({
         type: this.type,
         id: this.id,
-        hasDeclaredSignal: (name) =>
-          Boolean(this.#script?.hasSignal(name)) || globalThis.Object.hasOwn(this.#ctor.signals, name),
+        hasDeclaredSignal: (name) => this.#hasDeclaredSignal(name),
         getDeclaredSignalMeta: (name) => this.#script?.def.signals?.[name] ?? this.#ctor.signals[name],
-        getDeclaredSignalDefs: () => {
-          const entries: Array<[string, SignalDef]> = Object.entries(this.#ctor.signals);
-          if (this.#script?.def.signals) {
-            entries.push(...Object.entries(this.#script.def.signals));
-          }
-          return entries;
-        },
+        getDeclaredSignalDefs: () => this.#getDeclaredSignalDefs(),
         onUserSignalCleared: (name) => {
           this.#connectionGraph?.unbindSourceSignal(name);
         },
@@ -470,7 +521,7 @@ export class Node {
   }
 
   get children(): ReadonlyArray<Node> {
-    return (this.#childrenView ??= new Proxy(this.#children, readonlyChildren));
+    return (this.#childrenView ??= new Proxy((this.#children ??= []), readonlyChildren));
   }
 
   get childAdded(): ReadonlySignal<[child: Node]> {
@@ -486,17 +537,21 @@ export class Node {
   }
 
   get connectionsChanged(): ReadonlySignal<[kind: ConnectionChangeKind, connection?: SignalConnectionData]> {
-    const self: Node = this;
-    return self.getSignal('connectionsChanged');
+    return this.#ensureSignalHub().getReadonlySignal<[kind: ConnectionChangeKind, connection?: SignalConnectionData]>(
+      'connectionsChanged',
+    );
   }
 
   get scriptChanged(): ReadonlySignal<[source: string | undefined]> {
-    const self: Node = this;
-    return self.getSignal('scriptChanged');
+    return this.#ensureSignalHub().getReadonlySignal<[source: string | undefined]>('scriptChanged');
   }
 
   get connections(): ReadonlyArray<SignalConnectionData> {
-    return this.#connectionGraph ? this.#connectionGraph.persistentConnections : [];
+    if (!this.#connectionGraph) {
+      return EMPTY_CONNECTIONS;
+    }
+    const persistent = this.#connectionGraph.persistentConnections;
+    return persistent.length === 0 ? EMPTY_CONNECTIONS : persistent;
   }
 
   get scriptSource(): string | undefined {
@@ -533,7 +588,7 @@ export class Node {
     }
     const previous = this.#script;
     if (previous) {
-      if (this.#inTree) {
+      if ((this.#flags & FLAG_IN_TREE) !== 0) {
         this.#exitScript(previous);
       }
       previous.dispose();
@@ -545,22 +600,9 @@ export class Node {
 
     let attachment: NodeScriptAttachment | undefined;
     try {
-      attachment = new NodeScriptAttachment(
-        source,
-        def,
-        {
-          node: this,
-          emitDynamic: (signalName, ...args) => {
-            this.emitDynamic(signalName, ...args);
-          },
-          connectDynamic: (targetNode, signalName, listener, options) =>
-            targetNode.connectDynamic(signalName, listener, options),
-        },
-        initialProps,
-        cloneNonFresh,
-      );
+      attachment = new NodeScriptAttachment(source, def, this, initialProps, cloneNonFresh);
       this.#script = attachment;
-      this.#scriptReady = false;
+      this.#flags &= ~FLAG_SCRIPT_READY;
       if (attachment.def.signals) {
         this.#signalHub?.invalidateCachedSignals(Object.keys(attachment.def.signals));
       }
@@ -573,19 +615,22 @@ export class Node {
       }
       this.#syncSelfUpdateState();
       if (!attachment && previous && this.#script === undefined) {
-        this.#signalHub?.emitIfPresent('scriptChanged', undefined);
+        this.#signalHub?.emitIfPresentArgs('scriptChanged', [undefined]);
       }
     }
 
-    if (this.#inTree && this.#script === attachment) {
+    if ((this.#flags & FLAG_IN_TREE) !== 0 && this.#script === attachment) {
       attachment.onEnterTree();
-      if (this.#inTree && this.#ready && this.#script === attachment && !this.#scriptReady) {
-        this.#scriptReady = true;
+      if (
+        (this.#flags & (FLAG_IN_TREE | FLAG_READY | FLAG_SCRIPT_READY)) === (FLAG_IN_TREE | FLAG_READY) &&
+        this.#script === attachment
+      ) {
+        this.#flags |= FLAG_SCRIPT_READY;
         attachment.onReady();
       }
     }
     if (this.#script === attachment) {
-      this.#signalHub?.emitIfPresent('scriptChanged', source);
+      this.#signalHub?.emitIfPresentArgs('scriptChanged', [source]);
     }
   }
 
@@ -594,7 +639,7 @@ export class Node {
     if (!current) {
       return false;
     }
-    if (this.#inTree) {
+    if ((this.#flags & FLAG_IN_TREE) !== 0) {
       this.#exitScript(current);
     }
     current.dispose();
@@ -602,24 +647,18 @@ export class Node {
       return true;
     }
     this.#script = undefined;
-    this.#scriptReady = false;
+    this.#flags &= ~FLAG_SCRIPT_READY;
     this.#syncSelfUpdateState();
     if (current.def.signals) {
       this.#signalHub?.cleanupDetachedScriptSignals(Object.keys(current.def.signals));
     }
     this.#connectionGraph?.cleanupInvalidMemberConnections();
-    this.#signalHub?.emitIfPresent('scriptChanged', undefined);
+    this.#signalHub?.emitIfPresentArgs('scriptChanged', [undefined]);
     return true;
   }
 
   hasSignal(name: string): boolean {
-    if (this.#signalHub) {
-      return this.#signalHub.hasSignal(name);
-    }
-    return (
-      typeof name === 'string' &&
-      (Boolean(this.#script?.hasSignal(name)) || globalThis.Object.hasOwn(this.#ctor.signals, name))
-    );
+    return this.#signalHub ? this.#signalHub.hasSignal(name) : this.#hasDeclaredSignal(name);
   }
 
   hasUserSignal(name: string): boolean {
@@ -641,24 +680,31 @@ export class Node {
     if (this.#signalHub) {
       return this.#signalHub.getSignalDefs();
     }
-    const entries: Array<[string, SignalDef]> = Object.entries(this.#ctor.signals);
-    if (this.#script?.def.signals) {
-      entries.push(...Object.entries(this.#script.def.signals));
-    }
-    return Object.fromEntries(entries);
+    return this.#getDeclaredSignalDefs();
   }
 
   getActionDefs(): NodeActionMetaMap {
-    const entries: Array<[string, NodeActionMeta]> = [];
-    for (const [name, def] of Object.entries(this.#ctor.actions)) {
-      entries.push([name, toActionMeta(def)]);
+    const defs: Record<string, NodeActionMeta> = {};
+    const staticActions = this.#ctor.actions;
+    for (const name of Object.keys(staticActions)) {
+      defs[name] = toActionMeta(staticActions[name]);
     }
-    if (this.#script?.def.actions) {
-      for (const name of Object.keys(this.#script.def.actions)) {
-        entries.push([name, {}]);
+    const scriptActions = this.#script?.def.actions;
+    if (scriptActions) {
+      for (const name of Object.keys(scriptActions)) {
+        if (name === '__proto__') {
+          Object.defineProperty(defs, name, {
+            value: {},
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          });
+        } else {
+          defs[name] = {};
+        }
       }
     }
-    return Object.fromEntries(entries);
+    return Object.freeze(defs);
   }
 
   getSignal<K extends keyof this[typeof NODE_SIGNALS] & string>(name: K): ReadonlySignal<NodeSignalArgs<this, K>> {
@@ -698,7 +744,7 @@ export class Node {
 
   #disconnectImpl(signalName: string, listener: DynamicSignalListener): boolean {
     if (!this.#signalHub) {
-      if (!this.hasSignal(signalName)) {
+      if (!this.#hasDeclaredSignal(signalName)) {
         throw new TypeError(`${this.type} "${this.id}": unknown signal "${signalName}".`);
       }
       return false;
@@ -710,17 +756,21 @@ export class Node {
     signalName: K,
     ...args: NodeSignalArgs<this, K>
   ): void {
-    this.emitDynamic(signalName, ...args);
+    this.#emitArgs(signalName, args);
   }
 
   emitDynamic(signalName: string, ...args: Array<unknown>): void {
+    this.#emitArgs(signalName, args);
+  }
+
+  #emitArgs(signalName: string, args: Array<unknown>): void {
     if (!this.#signalHub) {
-      if (!this.hasSignal(signalName)) {
+      if (!this.#hasDeclaredSignal(signalName)) {
         throw new TypeError(`${this.type} "${this.id}": unknown signal "${signalName}".`);
       }
       return;
     }
-    this.#signalHub.emit(signalName, ...args);
+    this.#signalHub.emitArgs(signalName, args);
   }
 
   waitFor<K extends keyof this[typeof NODE_SIGNALS] & string>(signalName: K): Promise<NodeSignalArgs<this, K>> {
@@ -739,7 +789,7 @@ export class Node {
   }
 
   invokeAction<K extends keyof this[typeof NODE_ACTIONS] & string>(name: K, ...args: NodeActionArgs<this, K>): void {
-    this.#invokeActionDynamic(name, ...args);
+    this.#invokeActionArgs(name, args);
   }
 
   connectAction(connection: SignalConnectionData, options?: ConnectActionOptions): () => void {
@@ -779,9 +829,8 @@ export class Node {
     return this.#connectionGraph ? this.#connectionGraph.getOutgoingConnections() : [];
   }
 
-  #invokeActionDynamic(name: string, ...args: Array<unknown>): void {
-    if (this.#script?.hasAction(name)) {
-      this.#script.invokeAction(name, ...args);
+  #invokeActionArgs(name: string, args: ReadonlyArray<unknown>): void {
+    if (this.#script?.tryInvokeAction(name, args)) {
       return;
     }
     if (!globalThis.Object.hasOwn(this.#ctor.actions, name)) {
@@ -800,45 +849,89 @@ export class Node {
   }
 
   updateTree(dt: number): void {
-    if (!this.#inTree || this.#subtreeUpdateCount === 0) {
+    if ((this.#flags & FLAG_IN_TREE) === 0 || this.#subtreeUpdateCount === 0) {
       return;
     }
-    const previousTick = activeUpdateTick;
-    const tick = previousTick || ++nextUpdateTick;
-    if (this.#lastUpdateTick === tick) {
-      return;
-    }
-    this.#lastUpdateTick = tick;
-    activeUpdateTick = tick;
-    const start = updateTreeStack.length;
-    try {
-      this.onUpdate?.(dt);
-      this.#script?.onUpdate(dt);
-      if (!this.#inTree || this.#subtreeUpdateCount <= (this.#hasSelfUpdate ? 1 : 0)) {
-        return;
+    if (activeUpdateTick !== 0) {
+      if (this.#lastUpdateTick !== activeUpdateTick) {
+        this.#updateSubtree(dt, activeUpdateTick);
       }
-      // Static leaves/subtrees need no tick. Snapshot from the first updater-bearing branch:
-      // its hooks can move siblings or install an onUpdate on a later leaf.
-      const count = this.#children.length;
-      let first = 0;
-      while (first < count) {
-        const child = this.#children[first];
+      return;
+    }
+    const tick = ++nextUpdateTick;
+    activeUpdateTick = tick;
+    try {
+      this.#updateSubtree(dt, tick);
+    } finally {
+      activeUpdateTick = 0;
+    }
+  }
+
+  #updateSubtree(dt: number, tick: number): void {
+    this.#lastUpdateTick = tick;
+    if ((this.#flags & FLAG_HAS_PROTO_UPDATE) !== 0) {
+      this.onUpdate?.(dt);
+    } else {
+      this.#onUpdate?.(dt);
+    }
+    this.#script?.onUpdate(dt);
+    if (
+      (this.#flags & FLAG_IN_TREE) === 0 ||
+      this.#subtreeUpdateCount <= ((this.#flags & FLAG_HAS_SELF_UPDATE) !== 0 ? 1 : 0)
+    ) {
+      return;
+    }
+    // Static leaves/subtrees need no tick. Snapshot from the first updater-bearing branch:
+    // its hooks can move siblings or install an onUpdate on a later leaf.
+    const children = this.#children;
+    if (!children) {
+      return;
+    }
+    const count = children.length;
+    let first = 0;
+    while (first < count) {
+      const child = children[first];
+      if (child.#subtreeUpdateCount > 0) {
+        break;
+      }
+      if ((child.#flags & FLAG_IN_TREE) !== 0) {
+        child.#lastUpdateTick = tick;
+      }
+      first++;
+    }
+    if (first >= count) {
+      return;
+    }
+    if (first === count - 1) {
+      const child = children[first];
+      if ((child.#flags & FLAG_IN_TREE) !== 0 && child.#lastUpdateTick !== tick) {
         if (child.#subtreeUpdateCount > 0) {
-          break;
-        }
-        if (child.#inTree) {
+          if (child.updateTree === updateNodeTree) {
+            child.#updateSubtree(dt, tick);
+          } else {
+            child.updateTree(dt);
+          }
+        } else {
           child.#lastUpdateTick = tick;
         }
-        first++;
       }
-      for (let i = first; i < count; i++) {
-        updateTreeStack.push(this.#children[i]);
-      }
-      for (let i = start; i < start + count - first; i++) {
+      return;
+    }
+    const start = updateTreeStack.length;
+    for (let i = first; i < count; i++) {
+      updateTreeStack.push(children[i]);
+    }
+    try {
+      const end = start + count - first;
+      for (let i = start; i < end; i++) {
         const child = updateTreeStack[i];
-        if (child.#inTree && child.#lastUpdateTick !== tick) {
+        if ((child.#flags & FLAG_IN_TREE) !== 0 && child.#lastUpdateTick !== tick) {
           if (child.#subtreeUpdateCount > 0) {
-            child.updateTree(dt);
+            if (child.updateTree === updateNodeTree) {
+              child.#updateSubtree(dt, tick);
+            } else {
+              child.updateTree(dt);
+            }
           } else {
             child.#lastUpdateTick = tick;
           }
@@ -846,7 +939,6 @@ export class Node {
       }
     } finally {
       updateTreeStack.length = start;
-      activeUpdateTick = previousTick;
     }
   }
 
@@ -864,16 +956,24 @@ export class Node {
 
   #syncSelfUpdateState(): void {
     const next =
-      this.#hasProtoUpdate || typeof this.#onUpdate === 'function' || typeof this.#script?.def.onUpdate === 'function';
-    if (next === this.#hasSelfUpdate) {
+      (this.#flags & FLAG_HAS_PROTO_UPDATE) !== 0 ||
+      typeof this.#onUpdate === 'function' ||
+      typeof this.#script?.def.onUpdate === 'function';
+    const current = (this.#flags & FLAG_HAS_SELF_UPDATE) !== 0;
+    if (next === current) {
       return;
     }
-    this.#hasSelfUpdate = next;
-    this.#adjustSubtreeUpdateCount(next ? 1 : -1);
+    if (next) {
+      this.#flags |= FLAG_HAS_SELF_UPDATE;
+      this.#adjustSubtreeUpdateCount(1);
+    } else {
+      this.#flags &= ~FLAG_HAS_SELF_UPDATE;
+      this.#adjustSubtreeUpdateCount(-1);
+    }
   }
 
   #adoptOwnOnUpdate(): void {
-    if (!this.#hasProtoUpdate && globalThis.Object.hasOwn(this, 'onUpdate')) {
+    if ((this.#flags & FLAG_HAS_PROTO_UPDATE) === 0 && globalThis.Object.hasOwn(this, 'onUpdate')) {
       // oxlint-disable-next-line typescript/unbound-method -- Promote own class-field onUpdate into Node.#onUpdate.
       const value = this.onUpdate;
       delete this.onUpdate;
@@ -887,7 +987,11 @@ export class Node {
       throw new Error('Only a root node can activate or deactivate its tree.');
     }
     this.#adoptOwnOnUpdate();
-    this.#activeRoot = active;
+    if (active) {
+      this.#flags |= FLAG_ACTIVE_ROOT;
+    } else {
+      this.#flags &= ~FLAG_ACTIVE_ROOT;
+    }
     this.#syncTree();
   }
 
@@ -896,11 +1000,12 @@ export class Node {
     if (!parent) {
       throw new Error('A root node cannot have siblings.');
     }
-    parent.#insertChild(node, parent.#children.indexOf(this) + 1);
+    const siblings = parent.#children;
+    parent.#insertChild(node, siblings ? siblings.indexOf(this) + 1 : 0);
   }
 
   addChild<T extends Node>(child: T): T {
-    this.#insertChild(child, this.#children.length);
+    this.#insertChild(child, this.#children ? this.#children.length : 0);
     return child;
   }
 
@@ -908,12 +1013,17 @@ export class Node {
     if (child.#parent) {
       throw new Error('Remove the node from its parent before adding it.');
     }
-    if (child.#activeRoot) {
+    if ((child.#flags & FLAG_ACTIVE_ROOT) !== 0) {
       throw new Error('Deactivate the root before adding it as a child.');
     }
-    for (let ancestor: Node | undefined = this; ancestor; ancestor = ancestor.#parent) {
-      if (ancestor === child) {
-        throw new Error('A node cannot be added below itself.');
+    if (child === this) {
+      throw new Error('A node cannot be added below itself.');
+    }
+    if (child.#children && child.#children.length > 0) {
+      for (let ancestor = this.#parent; ancestor; ancestor = ancestor.#parent) {
+        if (ancestor === child) {
+          throw new Error('A node cannot be added below itself.');
+        }
       }
     }
     if (this.getChild(child.id)) {
@@ -921,7 +1031,12 @@ export class Node {
     }
     child.#adoptOwnOnUpdate();
     (this.#childrenById ??= new Map()).set(child.id, child);
-    this.#children.splice(index, 0, child);
+    const children = (this.#children ??= []);
+    if (index === children.length) {
+      children.push(child);
+    } else {
+      children.splice(index, 0, child);
+    }
     child.#parent = this;
     if (child.#subtreeConnectionCount > 0) {
       this.#adjustSubtreeConnectionCount(child.#subtreeConnectionCount);
@@ -930,7 +1045,10 @@ export class Node {
       this.#adjustSubtreeUpdateCount(child.#subtreeUpdateCount);
     }
     this.#notifyChildrenChanged(child);
-    if (!pendingChanges && !this.#inTree && !this.#childAddedSignal?.hasConnections()) {
+    if (!pendingChanges && !this.#childAddedSignal?.hasConnections()) {
+      if ((this.#flags & FLAG_IN_TREE) !== 0) {
+        child.#syncTree();
+      }
       return;
     }
     publishChange({
@@ -943,7 +1061,15 @@ export class Node {
     if (child.#parent !== this) {
       return;
     }
-    this.#children.splice(this.#children.indexOf(child), 1);
+    const children = this.#children;
+    if (children) {
+      const index = children.indexOf(child);
+      if (index === children.length - 1) {
+        children.pop();
+      } else {
+        children.splice(index, 1);
+      }
+    }
     this.#childrenById?.delete(child.id);
     child.#parent = undefined;
     if (child.#subtreeUpdateCount > 0) {
@@ -955,7 +1081,10 @@ export class Node {
       NodeConnectionGraph.cleanupBrokenInSubtree(child);
     }
     this.#notifyChildrenChanged(child);
-    if (!pendingChanges && !child.#inTree && !this.#childRemovedSignal?.hasConnections()) {
+    if (!pendingChanges && !this.#childRemovedSignal?.hasConnections()) {
+      if ((child.#flags & FLAG_IN_TREE) !== 0) {
+        child.#syncTree();
+      }
       return;
     }
     publishChange({
@@ -996,58 +1125,86 @@ export class Node {
     if (typeof path !== 'string' || path.length === 0) {
       return undefined;
     }
-    if (!path.includes('/')) {
+    let slash = path.indexOf('/');
+    if (slash < 0) {
       if (path === '.') {
         return this;
       }
       return path === '..' ? this.#parent : this.getChild(path);
     }
+    let start = 0;
     let current: Node | undefined = this;
-    for (const segment of path.split('/')) {
-      if (!current || segment.length === 0) {
+    while (current) {
+      const segment = slash < 0 ? path.slice(start) : path.slice(start, slash);
+      if (segment.length === 0) {
         return undefined;
       }
-      if (segment === '.') {
-        continue;
+      if (segment !== '.') {
+        current = segment === '..' ? current.#parent : current.getChild(segment);
       }
-      current = segment === '..' ? current.#parent : current.getChild(segment);
+      if (slash < 0) {
+        return current;
+      }
+      start = slash + 1;
+      slash = path.indexOf('/', start);
     }
-    return current;
+    return undefined;
   }
 
   #syncTree(): void {
-    const active = this.#parent ? this.#parent.#inTree : this.#activeRoot;
-    if (this.#inTree === active) {
+    const active = this.#parent ? (this.#parent.#flags & FLAG_IN_TREE) !== 0 : (this.#flags & FLAG_ACTIVE_ROOT) !== 0;
+    if (((this.#flags & FLAG_IN_TREE) !== 0) === active) {
       return;
     }
-    this.#inTree = active;
     if (active) {
+      this.#flags |= FLAG_IN_TREE;
       this.onEnterTree?.();
-      if (this.#inTree === active) {
-        this.#script?.onEnterTree();
+      if ((this.#flags & FLAG_IN_TREE) === 0) {
+        return;
       }
+      this.#script?.onEnterTree();
+      if ((this.#flags & FLAG_IN_TREE) === 0) {
+        return;
+      }
+    } else {
+      this.#flags &= ~FLAG_IN_TREE;
     }
     // A hook may remove itself or a sibling. Visit the other original children exactly once.
-    if (this.#children.length > 0) {
-      for (const child of this.#children.slice()) {
-        child.#syncTree();
+    const children = this.#children;
+    if (children && children.length > 0) {
+      if (children.length === 1) {
+        children[0].#syncTree();
+      } else {
+        const start = syncTreeStack.length;
+        const count = children.length;
+        for (let i = 0; i < count; i++) {
+          syncTreeStack.push(children[i]);
+        }
+        try {
+          const end = start + count;
+          for (let i = start; i < end; i++) {
+            syncTreeStack[i].#syncTree();
+          }
+        } finally {
+          syncTreeStack.length = start;
+        }
       }
-    }
-    if (this.#inTree !== active) {
-      return;
+      if (((this.#flags & FLAG_IN_TREE) !== 0) !== active) {
+        return;
+      }
     }
     if (!active) {
       this.onExitTree?.();
-      if (this.#inTree === active && this.#script) {
+      if ((this.#flags & FLAG_IN_TREE) === 0 && this.#script) {
         this.#exitScript(this.#script);
       }
     } else {
-      if (!this.#ready) {
-        this.#ready = true;
+      if ((this.#flags & FLAG_READY) === 0) {
+        this.#flags |= FLAG_READY;
         this.onReady?.();
       }
-      if (this.#inTree === active && this.#script && !this.#scriptReady) {
-        this.#scriptReady = true;
+      if ((this.#flags & FLAG_IN_TREE) !== 0 && this.#script && (this.#flags & FLAG_SCRIPT_READY) === 0) {
+        this.#flags |= FLAG_SCRIPT_READY;
         this.#script.onReady();
       }
     }

@@ -35,7 +35,11 @@ export function loadBitmap(url: string, signal: AbortSignal): Promise<Bitmap> {
     return Promise.resolve(bitmap);
   }
   return new Promise((resolve, reject) => {
-    const waiters = waitingBitmaps.get(bitmap) ?? new Set<() => void>();
+    const existingWaiters = waitingBitmaps.get(bitmap);
+    const waiters = existingWaiters ?? new Set<() => void>();
+    if (!existingWaiters) {
+      waitingBitmaps.set(bitmap, waiters);
+    }
     const cleanup = () => {
       signal.removeEventListener('abort', cancel);
       waiters.delete(cancel);
@@ -45,7 +49,10 @@ export function loadBitmap(url: string, signal: AbortSignal): Promise<Bitmap> {
     };
     const cancel = () => {
       cleanup();
-      bitmap._loadListeners = bitmap._loadListeners.filter((listener) => listener !== loaded);
+      const index = bitmap._loadListeners.indexOf(loaded);
+      if (index !== -1) {
+        bitmap._loadListeners.splice(index, 1);
+      }
       reject(signal.reason ?? new DOMException(`Bitmap "${url}" was destroyed.`, 'AbortError'));
     };
     const loaded = () => {
@@ -53,7 +60,6 @@ export function loadBitmap(url: string, signal: AbortSignal): Promise<Bitmap> {
       resolve(bitmap);
     };
     waiters.add(cancel);
-    waitingBitmaps.set(bitmap, waiters);
     signal.addEventListener('abort', cancel, { once: true });
     bitmap.addLoadListener(loaded);
     if (bitmap.isError() && waiters.size === 1) {

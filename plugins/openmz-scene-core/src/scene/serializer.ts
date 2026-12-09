@@ -23,6 +23,7 @@ import type {
   ExpandedSceneNodeData,
   InlineSceneNodeData,
   JsonObject,
+  JsonValue,
   NodeScriptData,
   SceneInstanceData,
   SceneNodeData,
@@ -81,7 +82,11 @@ interface PendingConnectionBatch {
   readonly connections: ReadonlyArray<SignalConnectionData>;
   readonly pathSegments: ReadonlyArray<string | number>;
   readonly trusted: boolean;
+  readonly clone: boolean;
 }
+
+const EMPTY_INSTANTIATE_OPTIONS: InstantiateOptions = Object.freeze({});
+const templateHasConnectionsCache = new WeakMap<SceneNodeData, boolean>();
 
 function diffProps(current: JsonObject, base: JsonObject): JsonObject | undefined {
   let diff: JsonObject | undefined;
@@ -110,6 +115,15 @@ function hasAnyConnections(node: SceneNodeData): boolean {
     }
   }
   return false;
+}
+
+function hasAnyConnectionsCached(node: SceneNodeData): boolean {
+  let cached = templateHasConnectionsCache.get(node);
+  if (cached === undefined) {
+    cached = hasAnyConnections(node);
+    templateHasConnectionsCache.set(node, cached);
+  }
+  return cached;
 }
 
 export class PackedScene {
@@ -142,13 +156,7 @@ export class PackedScene {
         options.script === undefined &&
         options.connections === undefined)
     ) {
-      return this.#serializer.instantiateParsed(
-        { id: resolvedId, scene: this.uri },
-        {
-          onMissingOverride: options?.onMissingOverride,
-          trackInstance: options?.trackInstance,
-        },
-      );
+      return this.#serializer.instantiateParsed({ id: resolvedId, scene: this.uri }, options);
     }
     const instanceData: SceneInstanceData = {
       id: resolvedId,
@@ -272,12 +280,13 @@ export class SceneSerializer {
     connections: ReadonlyArray<SignalConnectionData>,
     pathSegments: ReadonlyArray<string | number>,
     trusted: boolean,
+    clone: boolean,
   ): void {
     for (let i = 0; i < connections.length; i++) {
       const connection = connections[i];
       try {
         if (trusted) {
-          connectValidatedNodeAction(node, copyValidatedConnection(connection));
+          connectValidatedNodeAction(node, clone ? copyValidatedConnection(connection) : connection);
         } else {
           node.connectAction(connection);
         }
@@ -290,34 +299,43 @@ export class SceneSerializer {
     }
   }
 
-  #serializeProps(node: Node, trustGenerated = false): JsonObject {
+  #collectProps(node: Node, trustGenerated: boolean, base?: JsonObject): JsonObject | undefined {
     const { type, id } = node;
     const ctor = this.#getTypeForNode(type, id);
-    const result: JsonObject = {};
-    const plan = getCompiledExportPlan(ctor, node);
-    const entries = plan.entries;
+    let result: JsonObject | undefined;
+    const entries = getCompiledExportPlan(ctor, node).entries;
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
       const { key, validator } = entry;
+      let serialized: JsonValue;
       if (entry.getter && !globalThis.Object.hasOwn(node, key)) {
         const value = entry.getter.call(node);
         if (validator.primitive || validator.immutable) {
-          setJsonProperty(result, key, value);
-          continue;
+          serialized = value;
+        } else if (trustGenerated) {
+          serialized = cloneJsonFast(value);
+        } else {
+          serialized = validator.serializeValue(value, key, type, `${id}.props.${key}`);
         }
-        if (trustGenerated) {
-          setJsonProperty(result, key, cloneJsonFast(value));
-          continue;
+      } else {
+        if (!Guard.HasPropertyKey(node, key)) {
+          throw new TypeError(`${id}.props.${key}: missing exported property.`);
         }
-        setJsonProperty(result, key, validator.serializeValue(value, key, type, `${id}.props.${key}`));
-        continue;
+        serialized = validator.serializeValue(node[key], key, type, `${id}.props.${key}`);
       }
-      if (!Guard.HasPropertyKey(node, key)) {
-        throw new TypeError(`${id}.props.${key}: missing exported property.`);
+      if (!base || !globalThis.Object.hasOwn(base, key) || !jsonEqual(serialized, base[key])) {
+        setJsonProperty((result ??= {}), key, serialized);
       }
-      setJsonProperty(result, key, validator.serializeValue(node[key], key, type, `${id}.props.${key}`));
     }
     return result;
+  }
+
+  #serializeProps(node: Node, trustGenerated = false): JsonObject {
+    return this.#collectProps(node, trustGenerated) ?? {};
+  }
+
+  #diffProps(node: Node, base: JsonObject): JsonObject | undefined {
+    return this.#collectProps(node, false, base);
   }
 
   #snapshotOwnedDescendants(root: Node): Map<Node, OwnedNodeSnapshot> {
@@ -351,9 +369,17 @@ export class SceneSerializer {
   instantiateParsed(data: SceneNodeData, options?: InstantiateOptions): Node {
     const pendingConnections: Array<PendingConnectionBatch> = [];
     const pathSegments: Array<string | number> = ['$'];
-    const root = this.#restore(data, pathSegments, options ?? {}, [], pendingConnections, false, true);
+    const root = this.#restore(
+      data,
+      pathSegments,
+      options ?? EMPTY_INSTANTIATE_OPTIONS,
+      [],
+      pendingConnections,
+      false,
+      true,
+    );
     for (const entry of pendingConnections) {
-      this.#applyConnections(entry.node, entry.connections, entry.pathSegments, entry.trusted);
+      this.#applyConnections(entry.node, entry.connections, entry.pathSegments, entry.trusted, entry.clone);
     }
     return root;
   }
@@ -362,11 +388,12 @@ export class SceneSerializer {
     data: SceneNodeData,
     pathSegments: Array<string | number>,
     options: InstantiateOptions,
-    stack: ReadonlyArray<string>,
+    stack: Array<string>,
     pendingConnections: Array<PendingConnectionBatch>,
     fromReadOnlyTemplate: boolean,
     trustedData: boolean,
     skipRootScript = false,
+    overrideId?: string,
   ): Node {
     if (isSceneInstanceData(data)) {
       return this.#restoreInstance(
@@ -377,10 +404,12 @@ export class SceneSerializer {
         pendingConnections,
         fromReadOnlyTemplate,
         trustedData,
+        overrideId,
       );
     }
-    const ctor = this.#getType(data.type, data.id, pathSegments);
-    const node = new ctor(data.id);
+    const nodeId = overrideId ?? data.id;
+    const ctor = this.#getType(data.type, nodeId, pathSegments);
+    const node = new ctor(nodeId);
     pathSegments.push('.props');
     this.#applyProps(node, ctor, data.props, pathSegments, fromReadOnlyTemplate);
     pathSegments.pop();
@@ -410,6 +439,7 @@ export class SceneSerializer {
         connections: data.connections,
         pathSegments: pathSegments.slice(),
         trusted: trustedData,
+        clone: fromReadOnlyTemplate,
       });
     }
     return node;
@@ -419,10 +449,11 @@ export class SceneSerializer {
     data: SceneInstanceData,
     pathSegments: Array<string | number>,
     options: InstantiateOptions,
-    stack: ReadonlyArray<string>,
+    stack: Array<string>,
     pendingConnections: Array<PendingConnectionBatch>,
     fromReadOnlyTemplate: boolean,
     trustedData: boolean,
+    overrideId?: string,
   ): Node {
     if (stack.includes(data.scene)) {
       throw new RangeError(
@@ -436,30 +467,37 @@ export class SceneSerializer {
         `${pathSegments.join('')}: scene "${data.scene}" is not loaded. Call loadScene() or registerScene() first.`,
       );
     }
-    const overriddenTemplate: SceneNodeData = { ...template, id: data.id };
+    const nodeId = overrideId ?? data.id;
     const deferredBaseScript =
       !options.trackInstance &&
       data.script &&
-      !isSceneInstanceData(overriddenTemplate) &&
-      overriddenTemplate.script?.source === data.script.source &&
-      !hasAnyConnections(overriddenTemplate)
-        ? overriddenTemplate.script
+      !isSceneInstanceData(template) &&
+      template.script?.source === data.script.source &&
+      !(templateFromCache ? hasAnyConnectionsCached(template) : hasAnyConnections(template))
+        ? template.script
         : undefined;
     const instanceConnections: Array<PendingConnectionBatch> = [];
     pathSegments.push('<', data.scene, '>');
-    const root = this.#restore(
-      overriddenTemplate,
-      pathSegments,
-      options,
-      [...stack, data.scene],
-      instanceConnections,
-      templateFromCache,
-      templateFromCache,
-      Boolean(deferredBaseScript),
-    );
+    stack.push(data.scene);
+    let root: Node;
+    try {
+      root = this.#restore(
+        template,
+        pathSegments,
+        options,
+        stack,
+        instanceConnections,
+        templateFromCache,
+        templateFromCache,
+        Boolean(deferredBaseScript),
+        nodeId,
+      );
+    } finally {
+      stack.pop();
+    }
     pathSegments.length -= 3;
     for (const entry of instanceConnections) {
-      this.#applyConnections(entry.node, entry.connections, entry.pathSegments, entry.trusted);
+      this.#applyConnections(entry.node, entry.connections, entry.pathSegments, entry.trusted, entry.clone);
     }
 
     if (options.trackInstance) {
@@ -547,6 +585,7 @@ export class SceneSerializer {
         connections: data.connections,
         pathSegments: pathSegments.slice(),
         trusted: trustedData,
+        clone: fromReadOnlyTemplate,
       });
     }
     return root;
@@ -559,23 +598,33 @@ export class SceneSerializer {
     if (options?.preserveInstances) {
       return this.#serializePreservingInstances(node);
     }
-    return this.#serializeExpanded(node);
+    return this.#serializeInline(node, false);
   }
 
-  #serializeExpanded(node: Node): ExpandedSceneNodeData {
+  #serializeInline(node: Node, preserveInstances: false): ExpandedSceneNodeData;
+  #serializeInline(node: Node, preserveInstances: true): InlineSceneNodeData;
+  #serializeInline(node: Node, preserveInstances: boolean): InlineSceneNodeData {
     const script = node.getScriptData();
     const connections = node.connections;
-    const result: ExpandedSceneNodeData = {
+    const rawChildren = getNodeChildrenInternal(node);
+    const children = new Array<SceneNodeData>(rawChildren.length);
+    for (let i = 0; i < rawChildren.length; i++) {
+      children[i] = preserveInstances
+        ? this.#serializePreservingInstances(rawChildren[i])
+        : this.#serializeInline(rawChildren[i], false);
+    }
+    const result: InlineSceneNodeData = {
       type: node.type,
       id: node.id,
       props: this.#serializeProps(node),
-      children: getNodeChildrenInternal(node).map((child) => this.#serializeExpanded(child)),
+      children,
     };
     if (script) {
       result.script = script;
     }
     if (connections.length > 0) {
-      result.connections = [...connections];
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- persistentConnections allocates a fresh mutable array when non-empty.
+      result.connections = connections as Array<SignalConnectionData>;
     }
     return result;
   }
@@ -583,29 +632,15 @@ export class SceneSerializer {
   #serializePreservingInstances(node: Node): SceneNodeData {
     const record = this.#instances.get(node);
     if (!record || typeof record === 'string') {
-      const script = node.getScriptData();
-      const connections = node.connections;
-      const result: InlineSceneNodeData = {
-        type: node.type,
-        id: node.id,
-        props: this.#serializeProps(node),
-        children: getNodeChildrenInternal(node).map((child) => this.#serializePreservingInstances(child)),
-      };
-      if (script) {
-        result.script = script;
-      }
-      if (connections.length > 0) {
-        result.connections = [...connections];
-      }
-      return result;
+      return this.#serializeInline(node, true);
     }
 
     if (record.baseScript && !node.scriptSource) {
-      return this.#serializeExpanded(node);
+      return this.#serializeInline(node, false);
     }
     const extraConnections = getExtraNodePersistentConnections(node, record.baseConnections);
     if (!extraConnections) {
-      return this.#serializeExpanded(node);
+      return this.#serializeInline(node, false);
     }
 
     for (const [descendant, snapshot] of record.ownedNodes) {
@@ -616,12 +651,12 @@ export class SceneSerializer {
         descendant.scriptSource !== snapshot.script?.source ||
         !matchNodePersistentConnections(descendant, snapshot.connections)
       ) {
-        return this.#serializeExpanded(node);
+        return this.#serializeInline(node, false);
       }
     }
     for (const [descendant, snapshot] of record.ownedNodes) {
       if (snapshot.script && !jsonEqual(descendant.getScriptData(), snapshot.script)) {
-        return this.#serializeExpanded(node);
+        return this.#serializeInline(node, false);
       }
     }
 
@@ -630,14 +665,14 @@ export class SceneSerializer {
       scene: record.scene,
     };
 
-    const rootDiff = diffProps(this.#serializeProps(node), record.baseProps);
+    const rootDiff = this.#diffProps(node, record.baseProps);
     if (rootDiff) {
       result.props = rootDiff;
     }
 
     let overrides: Record<string, JsonObject> | undefined;
     for (const [descendant, snapshot] of record.ownedNodes) {
-      const descendantDiff = diffProps(this.#serializeProps(descendant), snapshot.baseProps);
+      const descendantDiff = this.#diffProps(descendant, snapshot.baseProps);
       if (descendantDiff) {
         setJsonProperty((overrides ??= {}), snapshot.path, descendantDiff);
       }

@@ -226,25 +226,22 @@ export function cloneSceneDataFast(data: SceneNodeData): SceneNodeData {
   return result;
 }
 
-function formatDotPath(rootPath: string, segments: ReadonlyArray<string | number>): string {
-  return segments.length === 0 ? rootPath : `${rootPath}.${segments.join('.')}`;
+function formatDotPath(rootPath: string, segments?: ReadonlyArray<string | number>): string {
+  return !segments || segments.length === 0 ? rootPath : `${rootPath}.${segments.join('.')}`;
 }
 
 function checkContainersInner(
   value: unknown,
   rootPath: string,
-  seen: Set<object>,
-  segments: Array<string | number>,
+  seen: Set<object> | undefined,
+  segments: Array<string | number> | undefined,
 ): boolean {
-  if (!Guard.IsObject(value)) {
-    return false;
-  }
-  if (seen.has(value)) {
-    throw new TypeError(`${formatDotPath(rootPath, segments)}: circular JSON value.`);
-  }
   if (Array.isArray(value)) {
-    seen.add(value);
+    if (seen?.has(value)) {
+      throw new TypeError(`${formatDotPath(rootPath, segments)}: circular JSON value.`);
+    }
     let validJson = true;
+    let addedToSeen = false;
     try {
       for (let i = 0; i < value.length; i++) {
         const item: unknown = value[i];
@@ -257,6 +254,16 @@ function checkContainersInner(
           }
           continue;
         }
+        if (!Guard.IsObject(item)) {
+          validJson = false;
+          continue;
+        }
+        if (!addedToSeen) {
+          seen ??= new Set<object>();
+          seen.add(value);
+          addedToSeen = true;
+        }
+        segments ??= [];
         segments.push(i);
         if (!checkContainersInner(item, rootPath, seen, segments)) {
           validJson = false;
@@ -265,17 +272,28 @@ function checkContainersInner(
       }
       return validJson;
     } finally {
-      seen.delete(value);
+      if (addedToSeen && seen) {
+        seen.delete(value);
+      }
     }
+  }
+  if (!Guard.IsObject(value)) {
+    return false;
+  }
+  if (seen?.has(value)) {
+    throw new TypeError(`${formatDotPath(rootPath, segments)}: circular JSON value.`);
   }
   if (Guard.IsClassInstance(value)) {
     throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a plain JSON object.`);
   }
-  seen.add(value);
   let validJson = true;
+  let addedToSeen = false;
   try {
-    for (const key of Object.keys(value)) {
-      const item = value[key];
+    for (const key in value) {
+      if (!globalThis.Object.hasOwn(value, key)) {
+        continue;
+      }
+      const item: unknown = value[key];
       if (item === null || typeof item === 'boolean' || typeof item === 'string') {
         continue;
       }
@@ -285,6 +303,16 @@ function checkContainersInner(
         }
         continue;
       }
+      if (!Guard.IsObject(item)) {
+        validJson = false;
+        continue;
+      }
+      if (!addedToSeen) {
+        seen ??= new Set<object>();
+        seen.add(value);
+        addedToSeen = true;
+      }
+      segments ??= [];
       segments.push(key);
       if (!checkContainersInner(item, rootPath, seen, segments)) {
         validJson = false;
@@ -293,7 +321,9 @@ function checkContainersInner(
     }
     return validJson;
   } finally {
-    seen.delete(value);
+    if (addedToSeen && seen) {
+      seen.delete(value);
+    }
   }
 }
 
@@ -309,7 +339,7 @@ export function checkContainers(value: unknown, path: string, ancestors?: Set<ob
   if (!Guard.IsObject(value)) {
     return false;
   }
-  return checkContainersInner(value, path, ancestors ?? new Set<object>(), []);
+  return checkContainersInner(value, path, ancestors, undefined);
 }
 
 export function isJsonValue(value: unknown, ancestors?: Set<object>): value is JsonValue {
@@ -322,33 +352,81 @@ export function isJsonValue(value: unknown, ancestors?: Set<object>): value is J
   if (!Guard.IsObject(value)) {
     return false;
   }
-  const seen = ancestors ?? new Set<object>();
-  if (seen.has(value)) {
+  if (ancestors?.has(value)) {
     return false;
   }
   if (Array.isArray(value)) {
-    seen.add(value);
-    for (let i = 0; i < value.length; i++) {
-      if (!isJsonValue(value[i], seen)) {
+    let seen = ancestors;
+    let addedToSeen = false;
+    try {
+      for (let i = 0; i < value.length; i++) {
+        const item: unknown = value[i];
+        if (item === null || typeof item === 'boolean' || typeof item === 'string') {
+          continue;
+        }
+        if (typeof item === 'number') {
+          if (!Number.isFinite(item)) {
+            return false;
+          }
+          continue;
+        }
+        if (!Guard.IsObject(item)) {
+          return false;
+        }
+        if (!addedToSeen) {
+          seen ??= new Set<object>();
+          seen.add(value);
+          addedToSeen = true;
+        }
+        if (!isJsonValue(item, seen)) {
+          return false;
+        }
+      }
+      return true;
+    } finally {
+      if (addedToSeen && seen) {
         seen.delete(value);
-        return false;
       }
     }
-    seen.delete(value);
-    return true;
   }
   if (Guard.IsClassInstance(value)) {
     return false;
   }
-  seen.add(value);
-  for (const key in value) {
-    if (globalThis.Object.hasOwn(value, key) && !isJsonValue(value[key], seen)) {
+  let seen = ancestors;
+  let addedToSeen = false;
+  try {
+    for (const key in value) {
+      if (!globalThis.Object.hasOwn(value, key)) {
+        continue;
+      }
+      const item = value[key];
+      if (item === null || typeof item === 'boolean' || typeof item === 'string') {
+        continue;
+      }
+      if (typeof item === 'number') {
+        if (!Number.isFinite(item)) {
+          return false;
+        }
+        continue;
+      }
+      if (!Guard.IsObject(item)) {
+        return false;
+      }
+      if (!addedToSeen) {
+        seen ??= new Set<object>();
+        seen.add(value);
+        addedToSeen = true;
+      }
+      if (!isJsonValue(item, seen)) {
+        return false;
+      }
+    }
+    return true;
+  } finally {
+    if (addedToSeen && seen) {
       seen.delete(value);
-      return false;
     }
   }
-  seen.delete(value);
-  return true;
 }
 
 function cloneJsonItem(
@@ -369,7 +447,7 @@ function cloneJsonItem(
     return item;
   }
   segments.push(keyOrIndex);
-  const cloned = cloneJsonValue(item, rootPath, ancestors, segments);
+  const cloned = cloneJsonContainer(item, rootPath, ancestors, segments);
   segments.pop();
   return cloned;
 }
@@ -396,19 +474,18 @@ function cloneJsonArray(
 }
 
 function clonePlainJsonObject(
-  value: unknown,
+  value: ReturnType<typeof readPlainObject>,
   rootPath: string,
   ancestors: Set<object>,
   segments: Array<string | number>,
 ) {
-  if (!Guard.IsObject(value)) {
-    throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a plain JSON object.`);
-  }
   ancestors.add(value);
   const copy: JsonObject = {};
   try {
-    for (const key of Object.keys(value)) {
-      setJsonProperty(copy, key, cloneJsonItem(value[key], key, rootPath, ancestors, segments));
+    for (const key in value) {
+      if (globalThis.Object.hasOwn(value, key)) {
+        setJsonProperty(copy, key, cloneJsonItem(value[key], key, rootPath, ancestors, segments));
+      }
     }
   } finally {
     ancestors.delete(value);
@@ -416,37 +493,25 @@ function clonePlainJsonObject(
   return copy;
 }
 
-function cloneJsonValue(
+function cloneJsonContainer(
   value: unknown,
   rootPath: string,
-  ancestors?: Set<object>,
-  segments?: Array<string | number>,
+  ancestors: Set<object>,
+  segments: Array<string | number>,
 ): JsonValue {
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
-    return value;
-  }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) {
-      const path = segments ? formatDotPath(rootPath, segments) : rootPath;
-      throw new TypeError(`${path}: expected a JSON value.`);
-    }
-    return value;
-  }
-  const pathSegments = segments ?? [];
   if (!Guard.IsObject(value)) {
-    throw new TypeError(`${formatDotPath(rootPath, pathSegments)}: expected a JSON value.`);
+    throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a JSON value.`);
   }
-  const seen = ancestors ?? new Set<object>();
   if (Array.isArray(value)) {
-    return cloneJsonArray(value, rootPath, seen, pathSegments);
+    return cloneJsonArray(value, rootPath, ancestors, segments);
   }
-  if (seen.has(value)) {
-    throw new TypeError(`${formatDotPath(rootPath, pathSegments)}: circular JSON value.`);
+  if (ancestors.has(value)) {
+    throw new TypeError(`${formatDotPath(rootPath, segments)}: circular JSON value.`);
   }
   if (Guard.IsClassInstance(value)) {
-    throw new TypeError(`${formatDotPath(rootPath, pathSegments)}: expected a plain JSON object.`);
+    throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a plain JSON object.`);
   }
-  return clonePlainJsonObject(value, rootPath, seen, pathSegments);
+  return clonePlainJsonObject(value, rootPath, ancestors, segments);
 }
 
 const INVALID_SCENE_NODE_MESSAGE =
@@ -455,29 +520,42 @@ const INVALID_SCRIPT_MESSAGE = 'Expected a script object with non-empty string s
 const INVALID_CONNECTION_MESSAGE =
   'Expected a signal connection with non-empty string from/signal/to/action and optional JSON args, boolean oneShot/deferred.';
 
-function readPlainObject(value: unknown, path: string, ancestors: Set<object>, message: string) {
-  if (!Guard.IsObject(value)) {
-    throw new TypeError(message);
+function readPlainObject(
+  value: unknown,
+  rootPath: string,
+  ancestors: Set<object> | undefined,
+  segments: ReadonlyArray<string | number> | undefined,
+  message: string,
+  prefixPath: boolean,
+) {
+  if (!Guard.IsObject(value) || Guard.IsArray(value)) {
+    throw new TypeError(prefixPath ? `${formatDotPath(rootPath, segments)}: ${message}` : message);
   }
-  if (ancestors.has(value)) {
-    throw new TypeError(`${path}: circular JSON value.`);
-  }
-  if (Guard.IsArray(value)) {
-    throw new TypeError(message);
+  if (ancestors?.has(value)) {
+    throw new TypeError(`${formatDotPath(rootPath, segments)}: circular JSON value.`);
   }
   if (Guard.IsClassInstance(value)) {
-    throw new TypeError(`${path}: expected a plain JSON object.`);
+    throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a plain JSON object.`);
   }
   return value;
 }
 
-function cloneJsonObject(input: unknown, path: string, ancestors: Set<object>, message = INVALID_SCENE_NODE_MESSAGE) {
-  const value = readPlainObject(input, path, ancestors, message);
+function cloneJsonObject(
+  input: unknown,
+  rootPath: string,
+  ancestors: Set<object>,
+  segments: Array<string | number>,
+  message = INVALID_SCENE_NODE_MESSAGE,
+  prefixPath = false,
+): JsonObject {
+  const value = readPlainObject(input, rootPath, ancestors, segments, message, prefixPath);
+  const savedLength = segments.length;
   try {
-    return clonePlainJsonObject(value, path, ancestors, []);
+    return clonePlainJsonObject(value, rootPath, ancestors, segments);
   } catch (error) {
     if (error instanceof TypeError && error.message.endsWith(': expected a JSON value.')) {
-      throw new TypeError(message, { cause: error });
+      segments.length = savedLength;
+      throw new TypeError(prefixPath ? `${formatDotPath(rootPath, segments)}: ${message}` : message, { cause: error });
     }
     throw error;
   }
@@ -487,33 +565,36 @@ export function isScriptUri(source: string): boolean {
   return source.startsWith('res://');
 }
 
-export function cloneNodeScript(input: unknown, path = '$', ancestors = new Set<object>()): NodeScriptData {
-  const value = readPlainObject(input, path, ancestors, `${path}: ${INVALID_SCRIPT_MESSAGE}`);
-  for (const key of Object.keys(value)) {
-    if (key !== 'source' && key !== 'props') {
-      throw new TypeError(`${path}: ${INVALID_SCRIPT_MESSAGE}`);
+function cloneNodeScriptInner(
+  input: unknown,
+  rootPath: string,
+  ancestors: Set<object>,
+  segments: Array<string | number>,
+): NodeScriptData {
+  const value = readPlainObject(input, rootPath, ancestors, segments, INVALID_SCRIPT_MESSAGE, true);
+  for (const key in value) {
+    if (globalThis.Object.hasOwn(value, key) && key !== 'source' && key !== 'props') {
+      throw new TypeError(`${formatDotPath(rootPath, segments)}: ${INVALID_SCRIPT_MESSAGE}`);
     }
   }
   if (typeof value.source !== 'string' || value.source.trim().length === 0) {
-    throw new TypeError(`${path}: ${INVALID_SCRIPT_MESSAGE}`);
+    throw new TypeError(`${formatDotPath(rootPath, segments)}: ${INVALID_SCRIPT_MESSAGE}`);
   }
   if (isScriptUri(value.source)) {
     try {
       validateResourceUri(value.source);
     } catch (error) {
-      throw new TypeError(`${path}.source: ${INVALID_SCRIPT_MESSAGE}`, { cause: error });
+      segments.push('source');
+      throw new TypeError(`${formatDotPath(rootPath, segments)}: ${INVALID_SCRIPT_MESSAGE}`, { cause: error });
     }
   }
   ancestors.add(value);
   try {
     const result: NodeScriptData = { source: value.source };
     if (value.props !== undefined) {
-      result.props = cloneJsonObject(
-        value.props,
-        `${path}.props`,
-        ancestors,
-        `${path}.props: ${INVALID_SCRIPT_MESSAGE}`,
-      );
+      segments.push('props');
+      result.props = cloneJsonObject(value.props, rootPath, ancestors, segments, INVALID_SCRIPT_MESSAGE, true);
+      segments.pop();
     }
     return result;
   } finally {
@@ -521,10 +602,95 @@ export function cloneNodeScript(input: unknown, path = '$', ancestors = new Set<
   }
 }
 
-export function cloneSignalConnection(input: unknown, path = '$', ancestors = new Set<object>()): SignalConnectionData {
-  const value = readPlainObject(input, path, ancestors, `${path}: ${INVALID_CONNECTION_MESSAGE}`);
-  for (const key of Object.keys(value)) {
+export function cloneNodeScript(input: unknown, path = '$', ancestors = new Set<object>()): NodeScriptData {
+  return cloneNodeScriptInner(input, path, ancestors, []);
+}
+
+function assertJsonContainer(
+  value: unknown,
+  rootPath: string,
+  ancestors: Set<object>,
+  segments: Array<string | number>,
+): void {
+  if (!Guard.IsObject(value)) {
+    throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a JSON value.`);
+  }
+  if (ancestors.has(value)) {
+    throw new TypeError(`${formatDotPath(rootPath, segments)}: circular JSON value.`);
+  }
+  if (Array.isArray(value)) {
+    ancestors.add(value);
+    try {
+      for (let i = 0; i < value.length; i++) {
+        const item: unknown = value[i];
+        if (item === null || typeof item === 'boolean' || typeof item === 'string') {
+          continue;
+        }
+        if (typeof item === 'number') {
+          if (!Number.isFinite(item)) {
+            segments.push(i);
+            throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a JSON value.`);
+          }
+          continue;
+        }
+        segments.push(i);
+        assertJsonContainer(item, rootPath, ancestors, segments);
+        segments.pop();
+      }
+    } finally {
+      ancestors.delete(value);
+    }
+    return;
+  }
+  if (Guard.IsClassInstance(value)) {
+    throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a plain JSON object.`);
+  }
+  ancestors.add(value);
+  try {
+    for (const key in value) {
+      if (!globalThis.Object.hasOwn(value, key)) {
+        continue;
+      }
+      const item = value[key];
+      if (item === null || typeof item === 'boolean' || typeof item === 'string') {
+        continue;
+      }
+      if (typeof item === 'number') {
+        if (!Number.isFinite(item)) {
+          segments.push(key);
+          throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a JSON value.`);
+        }
+        continue;
+      }
+      segments.push(key);
+      assertJsonContainer(item, rootPath, ancestors, segments);
+      segments.pop();
+    }
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+interface ValidatedSignalConnectionBase {
+  readonly from: string;
+  readonly signal: string;
+  readonly to: string;
+  readonly action: string;
+  readonly args?: unknown;
+  readonly oneShot?: unknown;
+  readonly deferred?: unknown;
+}
+
+function assertSignalConnectionBase(
+  input: unknown,
+  rootPath: string,
+  ancestors: Set<object> | undefined,
+  segments: Array<string | number> | undefined,
+): asserts input is ValidatedSignalConnectionBase {
+  const value = readPlainObject(input, rootPath, ancestors, segments, INVALID_CONNECTION_MESSAGE, true);
+  for (const key in value) {
     if (
+      globalThis.Object.hasOwn(value, key) &&
       key !== 'from' &&
       key !== 'signal' &&
       key !== 'to' &&
@@ -533,7 +699,7 @@ export function cloneSignalConnection(input: unknown, path = '$', ancestors = ne
       key !== 'oneShot' &&
       key !== 'deferred'
     ) {
-      throw new TypeError(`${path}: ${INVALID_CONNECTION_MESSAGE}`);
+      throw new TypeError(`${formatDotPath(rootPath, segments)}: ${INVALID_CONNECTION_MESSAGE}`);
     }
   }
   if (
@@ -546,57 +712,114 @@ export function cloneSignalConnection(input: unknown, path = '$', ancestors = ne
     typeof value.action !== 'string' ||
     value.action.length === 0
   ) {
-    throw new TypeError(`${path}: ${INVALID_CONNECTION_MESSAGE}`);
-  }
-
-  ancestors.add(value);
-  try {
-    const result: SignalConnectionData = {
-      from: value.from,
-      signal: value.signal,
-      to: value.to,
-      action: value.action,
-    };
-    if (value.args !== undefined) {
-      if (!Array.isArray(value.args)) {
-        throw new TypeError(`${path}.args: ${INVALID_CONNECTION_MESSAGE}`);
-      }
-      result.args = cloneJsonArray(value.args, `${path}.args`, ancestors, []);
-    }
-    if (value.oneShot !== undefined) {
-      if (typeof value.oneShot !== 'boolean') {
-        throw new TypeError(`${path}.oneShot: ${INVALID_CONNECTION_MESSAGE}`);
-      }
-      if (value.oneShot) {
-        result.oneShot = true;
-      }
-    }
-    if (value.deferred !== undefined) {
-      if (typeof value.deferred !== 'boolean') {
-        throw new TypeError(`${path}.deferred: ${INVALID_CONNECTION_MESSAGE}`);
-      }
-      if (value.deferred) {
-        result.deferred = true;
-      }
-    }
-    return result;
-  } finally {
-    ancestors.delete(value);
+    throw new TypeError(`${formatDotPath(rootPath, segments)}: ${INVALID_CONNECTION_MESSAGE}`);
   }
 }
 
-function cloneSignalConnections(value: unknown, path: string, ancestors: Set<object>): Array<SignalConnectionData> {
+function assertSignalConnectionFlags(
+  value: ValidatedSignalConnectionBase,
+  rootPath: string,
+  segments: Array<string | number> | undefined,
+): void {
+  if (value.oneShot !== undefined && typeof value.oneShot !== 'boolean') {
+    const path = segments ? formatDotPath(rootPath, [...segments, 'oneShot']) : `${rootPath}.oneShot`;
+    throw new TypeError(`${path}: ${INVALID_CONNECTION_MESSAGE}`);
+  }
+  if (value.deferred !== undefined && typeof value.deferred !== 'boolean') {
+    const path = segments ? formatDotPath(rootPath, [...segments, 'deferred']) : `${rootPath}.deferred`;
+    throw new TypeError(`${path}: ${INVALID_CONNECTION_MESSAGE}`);
+  }
+}
+
+export function validateSignalConnection(input: unknown): asserts input is SignalConnectionData {
+  assertSignalConnectionBase(input, '$', undefined, undefined);
+  const args = input.args;
+  if (args !== undefined) {
+    if (!Array.isArray(args)) {
+      throw new TypeError(`$.args: ${INVALID_CONNECTION_MESSAGE}`);
+    }
+    let seen: Set<object> | undefined;
+    let segments: Array<string | number> | undefined;
+    for (let i = 0; i < args.length; i++) {
+      const item: unknown = args[i];
+      if (item === null || typeof item === 'boolean' || typeof item === 'string') {
+        continue;
+      }
+      if (typeof item === 'number') {
+        if (!Number.isFinite(item)) {
+          throw new TypeError(`$.args.${i}: expected a JSON value.`);
+        }
+        continue;
+      }
+      seen ??= new Set<object>([input, args]);
+      segments ??= ['args'];
+      segments.push(i);
+      assertJsonContainer(item, '$', seen, segments);
+      segments.pop();
+    }
+  }
+  assertSignalConnectionFlags(input, '$', undefined);
+}
+
+function cloneSignalConnectionInner(
+  input: unknown,
+  rootPath: string,
+  ancestors: Set<object>,
+  segments: Array<string | number>,
+): SignalConnectionData {
+  assertSignalConnectionBase(input, rootPath, ancestors, segments);
+  ancestors.add(input);
+  try {
+    const result: SignalConnectionData = {
+      from: input.from,
+      signal: input.signal,
+      to: input.to,
+      action: input.action,
+    };
+    if (input.args !== undefined) {
+      segments.push('args');
+      if (!Array.isArray(input.args)) {
+        throw new TypeError(`${formatDotPath(rootPath, segments)}: ${INVALID_CONNECTION_MESSAGE}`);
+      }
+      result.args = cloneJsonArray(input.args, rootPath, ancestors, segments);
+      segments.pop();
+    }
+    assertSignalConnectionFlags(input, rootPath, segments);
+    if (input.oneShot) {
+      result.oneShot = true;
+    }
+    if (input.deferred) {
+      result.deferred = true;
+    }
+    return result;
+  } finally {
+    ancestors.delete(input);
+  }
+}
+
+export function cloneSignalConnection(input: unknown, path = '$', ancestors = new Set<object>()): SignalConnectionData {
+  return cloneSignalConnectionInner(input, path, ancestors, []);
+}
+
+function cloneSignalConnections(
+  value: unknown,
+  rootPath: string,
+  ancestors: Set<object>,
+  segments: Array<string | number>,
+): Array<SignalConnectionData> {
   if (!Array.isArray(value)) {
-    throw new TypeError(`${path}: expected an array of signal connections.`);
+    throw new TypeError(`${formatDotPath(rootPath, segments)}: expected an array of signal connections.`);
   }
   if (ancestors.has(value)) {
-    throw new TypeError(`${path}: circular JSON value.`);
+    throw new TypeError(`${formatDotPath(rootPath, segments)}: circular JSON value.`);
   }
   ancestors.add(value);
   try {
     const result = new Array<SignalConnectionData>(value.length);
     for (let i = 0; i < value.length; i++) {
-      result[i] = cloneSignalConnection(value[i], `${path}.${i}`, ancestors);
+      segments.push(i);
+      result[i] = cloneSignalConnectionInner(value[i], rootPath, ancestors, segments);
+      segments.pop();
     }
     return result;
   } finally {
@@ -604,8 +827,13 @@ function cloneSignalConnections(value: unknown, path: string, ancestors: Set<obj
   }
 }
 
-function cloneSceneNode(input: unknown, path: string, ancestors: Set<object>): SceneNodeData {
-  const value = readPlainObject(input, path, ancestors, INVALID_SCENE_NODE_MESSAGE);
+function cloneSceneNode(
+  input: unknown,
+  rootPath: string,
+  ancestors: Set<object>,
+  segments: Array<string | number>,
+): SceneNodeData {
+  const value = readPlainObject(input, rootPath, ancestors, segments, INVALID_SCENE_NODE_MESSAGE, false);
   const hasType = globalThis.Object.hasOwn(value, 'type');
   const hasScene = globalThis.Object.hasOwn(value, 'scene');
   if (hasType === hasScene) {
@@ -614,37 +842,46 @@ function cloneSceneNode(input: unknown, path: string, ancestors: Set<object>): S
   ancestors.add(value);
   try {
     if (hasType) {
-      for (const key of Object.keys(value)) {
-        if (
-          key !== 'type' &&
-          key !== 'id' &&
-          key !== 'props' &&
-          key !== 'children' &&
-          key !== 'script' &&
-          key !== 'connections'
-        ) {
+      let hasProps = false;
+      for (const key in value) {
+        if (!globalThis.Object.hasOwn(value, key)) {
+          continue;
+        }
+        if (key === 'props') {
+          hasProps = true;
+        } else if (key !== 'type' && key !== 'id' && key !== 'children' && key !== 'script' && key !== 'connections') {
           throw new TypeError(INVALID_SCENE_NODE_MESSAGE);
         }
       }
       if (
         typeof value.type !== 'string' ||
         typeof value.id !== 'string' ||
-        !globalThis.Object.hasOwn(value, 'props') ||
+        !hasProps ||
         !Array.isArray(value.children)
       ) {
         throw new TypeError(INVALID_SCENE_NODE_MESSAGE);
       }
-      const props = cloneJsonObject(value.props, `${path}.props`, ancestors);
+      segments.push('props');
+      const props = cloneJsonObject(value.props, rootPath, ancestors, segments);
+      segments.pop();
       const children = new Array<SceneNodeData>(value.children.length);
+      segments.push('children');
       for (let i = 0; i < value.children.length; i++) {
-        children[i] = cloneSceneNode(value.children[i], `${path}.children.${i}`, ancestors);
+        segments.push(i);
+        children[i] = cloneSceneNode(value.children[i], rootPath, ancestors, segments);
+        segments.pop();
       }
+      segments.pop();
       const inlineResult: InlineSceneNodeData = { type: value.type, id: value.id, props, children };
       if (value.script !== undefined) {
-        inlineResult.script = cloneNodeScript(value.script, `${path}.script`, ancestors);
+        segments.push('script');
+        inlineResult.script = cloneNodeScriptInner(value.script, rootPath, ancestors, segments);
+        segments.pop();
       }
       if (value.connections !== undefined) {
-        inlineResult.connections = cloneSignalConnections(value.connections, `${path}.connections`, ancestors);
+        segments.push('connections');
+        inlineResult.connections = cloneSignalConnections(value.connections, rootPath, ancestors, segments);
+        segments.pop();
       }
       return inlineResult;
     }
@@ -657,8 +894,9 @@ function cloneSceneNode(input: unknown, path: string, ancestors: Set<object>): S
     } catch (error) {
       throw new TypeError(INVALID_SCENE_NODE_MESSAGE, { cause: error });
     }
-    for (const key of Object.keys(value)) {
+    for (const key in value) {
       if (
+        globalThis.Object.hasOwn(value, key) &&
         key !== 'id' &&
         key !== 'scene' &&
         key !== 'props' &&
@@ -672,23 +910,39 @@ function cloneSceneNode(input: unknown, path: string, ancestors: Set<object>): S
     }
     const result: SceneInstanceData = { id: value.id, scene: value.scene };
     if (value.props !== undefined) {
-      result.props = cloneJsonObject(value.props, `${path}.props`, ancestors, INVALID_SCENE_NODE_MESSAGE);
+      segments.push('props');
+      result.props = cloneJsonObject(value.props, rootPath, ancestors, segments);
+      segments.pop();
     }
     if (value.overrides !== undefined) {
-      const overrides = readPlainObject(value.overrides, `${path}.overrides`, ancestors, INVALID_SCENE_NODE_MESSAGE);
+      segments.push('overrides');
+      const overrides = readPlainObject(
+        value.overrides,
+        rootPath,
+        ancestors,
+        segments,
+        INVALID_SCENE_NODE_MESSAGE,
+        false,
+      );
       ancestors.add(overrides);
       const clonedOverrides: Record<string, JsonObject> = {};
       try {
-        for (const targetPath of Object.keys(overrides)) {
+        for (const targetPath in overrides) {
+          if (!globalThis.Object.hasOwn(overrides, targetPath)) {
+            continue;
+          }
+          segments.push(targetPath);
           setJsonProperty(
             clonedOverrides,
             targetPath,
-            cloneJsonObject(overrides[targetPath], `${path}.overrides.${targetPath}`, ancestors),
+            cloneJsonObject(overrides[targetPath], rootPath, ancestors, segments),
           );
+          segments.pop();
         }
       } finally {
         ancestors.delete(overrides);
       }
+      segments.pop();
       result.overrides = clonedOverrides;
     }
     if (value.children !== undefined) {
@@ -696,16 +950,24 @@ function cloneSceneNode(input: unknown, path: string, ancestors: Set<object>): S
         throw new TypeError(INVALID_SCENE_NODE_MESSAGE);
       }
       const children = new Array<SceneNodeData>(value.children.length);
+      segments.push('children');
       for (let i = 0; i < value.children.length; i++) {
-        children[i] = cloneSceneNode(value.children[i], `${path}.children.${i}`, ancestors);
+        segments.push(i);
+        children[i] = cloneSceneNode(value.children[i], rootPath, ancestors, segments);
+        segments.pop();
       }
+      segments.pop();
       result.children = children;
     }
     if (value.script !== undefined) {
-      result.script = cloneNodeScript(value.script, `${path}.script`, ancestors);
+      segments.push('script');
+      result.script = cloneNodeScriptInner(value.script, rootPath, ancestors, segments);
+      segments.pop();
     }
     if (value.connections !== undefined) {
-      result.connections = cloneSignalConnections(value.connections, `${path}.connections`, ancestors);
+      segments.push('connections');
+      result.connections = cloneSignalConnections(value.connections, rootPath, ancestors, segments);
+      segments.pop();
     }
     return result;
   } finally {
@@ -714,11 +976,20 @@ function cloneSceneNode(input: unknown, path: string, ancestors: Set<object>): S
 }
 
 export function readSceneData(value: unknown): SceneNodeData {
-  return cloneSceneNode(value, '$', new Set<object>());
+  return cloneSceneNode(value, '$', new Set<object>(), []);
 }
 
 export function copyJson(value: unknown, path: string): JsonValue {
-  return cloneJsonValue(value, path);
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new TypeError(`${path}: expected a JSON value.`);
+    }
+    return value;
+  }
+  return cloneJsonContainer(value, path, new Set<object>(), []);
 }
 
 function collectRefs(node: SceneNodeData, scenes?: Set<string>, scripts?: Set<string>): void {
@@ -790,8 +1061,8 @@ export function jsonEqual(left: JsonValue | undefined, right: JsonValue | undefi
   if (typeof left !== 'object' || left === null || typeof right !== 'object' || right === null) {
     return false;
   }
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) {
       return false;
     }
     for (let i = 0; i < left.length; i++) {
@@ -800,6 +1071,9 @@ export function jsonEqual(left: JsonValue | undefined, right: JsonValue | undefi
       }
     }
     return true;
+  }
+  if (Array.isArray(right)) {
+    return false;
   }
   let leftCount = 0;
   for (const key in left) {
@@ -820,7 +1094,7 @@ export function jsonEqual(left: JsonValue | undefined, right: JsonValue | undefi
       }
     }
   }
-  return rightCount === leftCount;
+  return true;
 }
 
 export function signalConnectionEqual(left: SignalConnectionData, right: SignalConnectionData): boolean {

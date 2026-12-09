@@ -1,4 +1,4 @@
-import { Node } from './node.ts';
+import { Node, VISIBILITY_ACTIONS } from './node.ts';
 import { Prop } from '../script/props.ts';
 import { defineSignal } from '../signal/signal.ts';
 import type { ReadonlySignal } from '../signal/signal.ts';
@@ -45,29 +45,7 @@ export class Control extends Node.make({
     mouseEntered: defineSignal<[]>({ description: 'Emitted when the pointer enters the control bounds.' }),
     mouseExited: defineSignal<[]>({ description: 'Emitted when the pointer leaves the control bounds.' }),
   },
-  actions: {
-    show: {
-      params: [],
-      description: 'Set visible to true.',
-      invoke(target) {
-        target.visible = true;
-      },
-    },
-    hide: {
-      params: [],
-      description: 'Set visible to false.',
-      invoke(target) {
-        target.visible = false;
-      },
-    },
-    toggleVisible: {
-      params: [],
-      description: 'Toggle visible between true and false.',
-      invoke(target) {
-        target.visible = !target.visible;
-      },
-    },
-  },
+  actions: VISIBILITY_ACTIONS,
 }) {
   get resized(): ReadonlySignal<[]> {
     const self: Control = this;

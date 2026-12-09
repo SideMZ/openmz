@@ -12,6 +12,7 @@ import type { AnyNodeScriptDef } from '../script/script.ts';
 import { loadBitmap } from './bitmap.ts';
 import {
   createResourceBase,
+  DEFAULT_RESOURCE_BASE,
   normalizeResourceDir,
   resolveRelativeUrl,
   resolveResourceUri,
@@ -94,8 +95,21 @@ function isSpritesheetData(value: unknown): value is SpritesheetData {
   return Guard.IsString(value.meta.image) && value.meta.image.length > 0;
 }
 
+const MAX_RESOLVED_URI_CACHE = 2048;
 const loadedScenes = new Map<string, SceneNodeData>();
 const registeredScenes = new Map<string, SceneNodeData>();
+const immutableTemplates = new WeakSet<SceneNodeData>();
+type SceneDependencies = ReturnType<typeof collectSceneDependencies>;
+const cachedTemplateDependencies = new WeakMap<SceneNodeData, SceneDependencies>();
+
+function getTemplateDependencies(template: SceneNodeData): SceneDependencies {
+  let deps = cachedTemplateDependencies.get(template);
+  if (!deps) {
+    deps = collectSceneDependencies(template);
+    cachedTemplateDependencies.set(template, deps);
+  }
+  return deps;
+}
 
 /** @internal Read-only access to a cached scene template without cloning. */
 export function peekSceneTemplate(uri: string): SceneNodeData | undefined {
@@ -103,7 +117,8 @@ export function peekSceneTemplate(uri: string): SceneNodeData | undefined {
 }
 
 export class ResourceManager {
-  static #resourceBase = createResourceBase('');
+  static #resourceBase = DEFAULT_RESOURCE_BASE;
+  static readonly #resolvedUris = new Map<string, string>();
   static #cacheGeneration = 0;
   static #preloadVersion = 0;
   static #reloadSeq = 0;
@@ -131,6 +146,7 @@ export class ResourceManager {
     const nextBase = createResourceBase(value);
     if (nextBase.baseDir !== this.#resourceBase.baseDir) {
       this.#resourceBase = nextBase;
+      this.#resolvedUris.clear();
       this.#cacheGeneration++;
       this.#invalidatePreloadedScenes();
       this.#loadedScenes.clear();
@@ -151,7 +167,19 @@ export class ResourceManager {
 
   static resolve(uri: string, resourceDir?: string): string {
     if (resourceDir === undefined || resourceDir === this.#resourceBase.baseDir) {
-      return resolveResourceUriWithBase(uri, this.#resourceBase);
+      const cached = this.#resolvedUris.get(uri);
+      if (cached !== undefined) {
+        return cached;
+      }
+      const resolved = resolveResourceUriWithBase(uri, this.#resourceBase);
+      if (this.#resolvedUris.size >= MAX_RESOLVED_URI_CACHE) {
+        const oldest = this.#resolvedUris.keys().next().value;
+        if (oldest !== undefined) {
+          this.#resolvedUris.delete(oldest);
+        }
+      }
+      this.#resolvedUris.set(uri, resolved);
+      return resolved;
     }
     return resolveResourceUri(uri, resourceDir);
   }
@@ -218,9 +246,8 @@ export class ResourceManager {
   }
 
   static async loadScript(uri: string, options?: LoadResourceOptions): Promise<AnyNodeScriptDef> {
-    const resolved = this.resolve(uri);
     if (!options?.reload) {
-      const cached = this.getScript(uri);
+      const cached = this.#loadedScripts.get(uri) ?? (isScriptUri(uri) ? this.#registeredScripts.get(uri) : undefined);
       if (cached) {
         return cached;
       }
@@ -229,6 +256,7 @@ export class ResourceManager {
         return pending;
       }
     }
+    const resolved = this.resolve(uri);
 
     const href =
       typeof location !== 'undefined' && typeof location.href === 'string'
@@ -267,6 +295,7 @@ export class ResourceManager {
   static registerScene(uri: string, data: unknown): SceneNodeData {
     validateResourceUri(uri);
     const parsed = readSceneData(data);
+    immutableTemplates.add(parsed);
     this.#invalidatePreloadedScenes();
     this.#pendingScenes.delete(uri);
     this.#loadedScenes.delete(uri);
@@ -275,7 +304,7 @@ export class ResourceManager {
   }
 
   static getScene(uri: string): SceneNodeData | undefined {
-    const data = this.#loadedScenes.get(uri) ?? this.#registeredScenes.get(uri);
+    const data = peekSceneTemplate(uri);
     return data ? cloneSceneDataFast(data) : undefined;
   }
 
@@ -311,7 +340,7 @@ export class ResourceManager {
     options: LoadResourceOptions | undefined,
     preload: boolean,
   ): Promise<SceneNodeData> {
-    const cached = options?.reload ? undefined : (this.#loadedScenes.get(uri) ?? this.#registeredScenes.get(uri));
+    const cached = options?.reload ? undefined : peekSceneTemplate(uri);
     if (cached) {
       if (preload && !this.#preloadedScenes.has(uri)) {
         const version = this.#preloadVersion;
@@ -319,10 +348,7 @@ export class ResourceManager {
         if (pendingRefs) {
           await pendingRefs;
         }
-        if (
-          version === this.#preloadVersion &&
-          (this.#loadedScenes.get(uri) === cached || this.#registeredScenes.get(uri) === cached)
-        ) {
+        if (version === this.#preloadVersion && peekSceneTemplate(uri) === cached) {
           this.#preloadedScenes.add(uri);
         }
       }
@@ -339,6 +365,7 @@ export class ResourceManager {
     }
     try {
       const data = await task;
+      immutableTemplates.add(data);
       const version = this.#preloadVersion;
       if (preload && (this.#pendingScenes.get(uri) === task || this.#loadedScenes.get(uri) === data)) {
         const pendingRefs = this.preloadSceneRefsIfNeeded(data, uri, options);
@@ -369,7 +396,7 @@ export class ResourceManager {
     rootUri?: string,
     options?: LoadResourceOptions,
   ): Promise<void> | undefined {
-    const refs = collectSceneDependencies(data);
+    const refs = immutableTemplates.has(data) ? getTemplateDependencies(data) : collectSceneDependencies(data);
     if (refs.scenes.length || refs.scripts.length) {
       return this.#preloadDependencies(refs, rootUri, options);
     }
@@ -399,13 +426,13 @@ export class ResourceManager {
         if (!dependencies.has(ref)) {
           dependencies.set(ref, undefined);
           tasks.push(
-            this.#loadTemplate(ref, options, false).then((childData) =>
-              visit(collectSceneDependencies(childData), ref),
-            ),
+            this.#loadTemplate(ref, options, false).then((childData) => visit(getTemplateDependencies(childData), ref)),
           );
         }
       }
-      await Promise.all(tasks);
+      if (tasks.length > 0) {
+        await Promise.all(tasks);
+      }
     };
 
     await visit(root, rootUri);
@@ -560,6 +587,7 @@ export class ResourceManager {
     for (const entry of this.#loadedTextures.values()) {
       entry.dispose();
     }
+    this.#resolvedUris.clear();
     this.#invalidatePreloadedScenes();
     this.#clearSceneEntries();
     this.#clearScriptEntries();

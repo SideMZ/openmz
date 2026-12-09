@@ -1,20 +1,21 @@
-import { createSignal } from './signal.ts';
+import { createSignal, EMIT_SIGNAL_ARGS } from './signal.ts';
 import type { NodeSignals, ReadonlySignal, Signal, SignalConnectOptions, SignalDef, SignalListener } from './signal.ts';
 
 export type DynamicSignalListener = {
   bivarianceHack(...args: Array<unknown>): void;
 }['bivarianceHack'];
 
-export type DynamicSignalEmitter = {
-  bivarianceHack(...args: Array<unknown>): void;
+export type DynamicSignalArgsEmitter = {
+  bivarianceHack(args: Array<unknown>): void;
 }['bivarianceHack'];
 
 export interface SignalChannel {
   connect(listener: DynamicSignalListener, options?: SignalConnectOptions): () => void;
   disconnect(listener: DynamicSignalListener): boolean;
+  waitFor(): Promise<Array<unknown>>;
   readonly hasConnections: () => boolean;
   readonly meta?: unknown;
-  readonly emit: DynamicSignalEmitter;
+  readonly [EMIT_SIGNAL_ARGS]: DynamicSignalArgsEmitter;
   readonly clear: () => void;
 }
 
@@ -23,9 +24,14 @@ export interface SignalHubHost {
   readonly id: string;
   hasDeclaredSignal(name: string): boolean;
   getDeclaredSignalMeta(name: string): SignalDef | undefined;
-  getDeclaredSignalDefs(): Array<[string, SignalDef]>;
+  getDeclaredSignalDefs(): Record<string, SignalDef>;
   onUserSignalCleared(name: string): void;
-  createBuiltinChannel?(name: string): SignalChannel | undefined;
+  createBuiltinChannel(name: string): SignalChannel | undefined;
+}
+
+interface UserSignalRecord {
+  readonly meta: SignalDef;
+  active: boolean;
 }
 
 /**
@@ -34,7 +40,7 @@ export interface SignalHubHost {
 export class NodeSignalHub {
   readonly #host: SignalHubHost;
   readonly #channels = new Map<string, SignalChannel>();
-  readonly #userSignals = new Map<string, SignalDef>();
+  readonly #userSignals = new Map<string, UserSignalRecord>();
   readonly #readonlySignals = new Map<string, ReadonlySignal<Array<unknown>>>();
 
   constructor(host: SignalHubHost) {
@@ -46,7 +52,7 @@ export class NodeSignalHub {
   }
 
   hasUserSignal(name: string): boolean {
-    return typeof name === 'string' && this.#userSignals.has(name);
+    return this.#userSignals.has(name);
   }
 
   addUserSignal<Args extends Array<unknown> = Array<unknown>>(
@@ -60,13 +66,12 @@ export class NodeSignalHub {
       throw new TypeError(`${this.#host.type} "${this.#host.id}": signal "${name}" already exists.`);
     }
     const meta: SignalDef<Args> = Object.freeze({ ...def });
-    this.#userSignals.set(name, meta);
-    this.#readonlySignals.delete(name);
+    const record: UserSignalRecord = { meta, active: true };
+    this.#userSignals.set(name, record);
 
     const signal = createSignal<Args>(meta);
-    const isActive = () => this.#userSignals.get(name) === meta;
     const clear = (): void => {
-      if (!isActive()) {
+      if (!record.active) {
         return;
       }
       this.#host.onUserSignalCleared(name);
@@ -76,7 +81,7 @@ export class NodeSignalHub {
     this.#channels.set(name, signal);
 
     const assertActive = (): void => {
-      if (!isActive()) {
+      if (!record.active) {
         throw new TypeError(`${this.#host.type} "${this.#host.id}": unknown signal "${name}".`);
       }
     };
@@ -86,15 +91,15 @@ export class NodeSignalHub {
         assertActive();
         return signal.connect(listener, options);
       },
-      disconnect: (listener: SignalListener<Args>) => isActive() && signal.disconnect(listener),
+      disconnect: (listener: SignalListener<Args>) => record.active && signal.disconnect(listener),
       waitFor: () => {
         assertActive();
         return signal.waitFor();
       },
-      hasConnections: () => isActive() && signal.hasConnections(),
+      hasConnections: () => record.active && signal.hasConnections(),
       emit: (...args: Args) => {
         assertActive();
-        signal.emit(...args);
+        signal[EMIT_SIGNAL_ARGS](args);
       },
       clear,
       meta: signal.meta,
@@ -102,9 +107,11 @@ export class NodeSignalHub {
   }
 
   removeUserSignal(name: string): boolean {
-    if (typeof name !== 'string' || !this.#userSignals.has(name)) {
+    const record = this.#userSignals.get(name);
+    if (!record) {
       return false;
     }
+    record.active = false;
     this.#userSignals.delete(name);
     this.#readonlySignals.delete(name);
     this.#channels.get(name)?.clear();
@@ -114,40 +121,39 @@ export class NodeSignalHub {
   }
 
   getSignalDefs(): NodeSignals {
-    const entries = this.#host.getDeclaredSignalDefs();
-    for (const entry of this.#userSignals) {
-      entries.push(entry);
+    const defs = this.#host.getDeclaredSignalDefs();
+    for (const [name, record] of this.#userSignals) {
+      if (name === '__proto__') {
+        Object.defineProperty(defs, name, {
+          value: record.meta,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      } else {
+        defs[name] = record.meta;
+      }
     }
-    return Object.fromEntries(entries);
+    return defs;
   }
 
-  #getOrCreateReadonlyView(name: string): ReadonlySignal<Array<unknown>> {
-    let view = this.#readonlySignals.get(name);
-    if (!view) {
-      const meta =
-        this.#channels.get(name)?.meta ?? this.#userSignals.get(name) ?? this.#host.getDeclaredSignalMeta(name);
-      view = Object.freeze({
-        connect: (listener: SignalListener<Array<unknown>>, options?: SignalConnectOptions) =>
-          this.connect(name, listener, options),
-        disconnect: (listener: SignalListener<Array<unknown>>) => this.disconnect(name, listener),
-        waitFor: () => this.waitFor<Array<unknown>>(name),
-        hasConnections: () => this.#channels.get(name)?.hasConnections() ?? false,
-        meta,
-      });
-      this.#readonlySignals.set(name, view);
-    }
+  #createReadonlyView(name: string): ReadonlySignal<Array<unknown>> {
+    const meta = this.#channels.get(name)?.meta ?? this.#host.getDeclaredSignalMeta(name);
+    const view = Object.freeze({
+      connect: (listener: SignalListener<Array<unknown>>, options?: SignalConnectOptions) =>
+        this.connect(name, listener, options),
+      disconnect: (listener: SignalListener<Array<unknown>>) => this.disconnect(name, listener),
+      waitFor: () => this.waitFor<Array<unknown>>(name),
+      hasConnections: () => this.#channels.get(name)?.hasConnections() ?? false,
+      meta,
+    });
+    this.#readonlySignals.set(name, view);
     return view;
   }
 
   getReadonlySignal<Args extends Array<unknown>>(name: string): ReadonlySignal<Args> {
-    const cached = this.#readonlySignals.get(name);
-    if (cached) {
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Signal payload tuple is statically bound per name by Node.
-      return cached as ReadonlySignal<Args>;
-    }
-    this.#assertSignal(name);
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Signal payload tuple is statically bound per name by Node.
-    return this.#getOrCreateReadonlyView(name) as ReadonlySignal<Args>;
+    return this.getDynamicSignal(name) as ReadonlySignal<Args>;
   }
 
   getDynamicSignal(name: string): ReadonlySignal<Array<unknown>> {
@@ -156,11 +162,12 @@ export class NodeSignalHub {
       return cached;
     }
     this.#assertSignal(name);
-    return this.#getOrCreateReadonlyView(name);
+    return this.#createReadonlyView(name);
   }
 
-  hasChannelListeners(name: string): boolean {
-    return this.#channels.get(name)?.hasConnections() ?? false;
+  getListeningChannel(name: string): SignalChannel | undefined {
+    const channel = this.#channels.get(name);
+    return channel?.hasConnections() ? channel : undefined;
   }
 
   invalidateCachedSignals(signalNames: Iterable<string>): void {
@@ -173,7 +180,7 @@ export class NodeSignalHub {
     let channel = this.#channels.get(name);
     if (!channel) {
       this.#assertSignal(name);
-      channel = this.#getOrCreateChannel(name);
+      channel = this.#createChannel(name);
     }
     return channel.connect(listener, options);
   }
@@ -187,31 +194,27 @@ export class NodeSignalHub {
     return false;
   }
 
-  emit(name: string, ...args: Array<unknown>): void {
+  emitArgs(name: string, args: Array<unknown>): void {
     const channel = this.#channels.get(name);
     if (channel) {
-      channel.emit(...args);
+      channel[EMIT_SIGNAL_ARGS](args);
       return;
     }
     this.#assertSignal(name);
   }
 
-  emitIfPresent(name: string, ...args: Array<unknown>): void {
-    this.#channels.get(name)?.emit(...args);
+  emitIfPresentArgs(name: string, args: Array<unknown>): void {
+    this.#channels.get(name)?.[EMIT_SIGNAL_ARGS](args);
   }
 
   waitFor<Args extends Array<unknown>>(name: string): Promise<Args> {
     let channel = this.#channels.get(name);
     if (!channel) {
       this.#assertSignal(name);
-      channel = this.#getOrCreateChannel(name);
+      channel = this.#createChannel(name);
     }
-    return new Promise<Args>((resolve) => {
-      const listener: SignalListener<Args> = (...args) => {
-        resolve(args);
-      };
-      channel.connect(listener, { oneShot: true });
-    });
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Signal payload tuple is statically bound per name by Node.
+    return channel.waitFor() as Promise<Args>;
   }
 
   cleanupDetachedScriptSignals(signalNames: Iterable<string>): void {
@@ -230,16 +233,10 @@ export class NodeSignalHub {
     }
   }
 
-  #getOrCreateChannel(name: string): SignalChannel {
-    let channel = this.#channels.get(name);
-    if (!channel) {
-      channel = this.#host.createBuiltinChannel?.(name);
-      if (!channel) {
-        const meta = this.#userSignals.get(name) ?? this.#host.getDeclaredSignalMeta(name);
-        channel = createSignal<Array<unknown>>(meta);
-      }
-      this.#channels.set(name, channel);
-    }
+  #createChannel(name: string): SignalChannel {
+    const channel =
+      this.#host.createBuiltinChannel(name) ?? createSignal<Array<unknown>>(this.#host.getDeclaredSignalMeta(name));
+    this.#channels.set(name, channel);
     return channel;
   }
 }

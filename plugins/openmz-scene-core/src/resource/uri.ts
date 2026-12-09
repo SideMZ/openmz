@@ -18,7 +18,6 @@ function isFastPathChar(code: number): boolean {
     (code >= 97 && code <= 122) || // a-z
     (code >= 65 && code <= 90) || // A-Z
     (code >= 48 && code <= 57) || // 0-9
-    code === 47 || // /
     code === 46 || // .
     code === 45 || // -
     code === 95 || // _
@@ -126,13 +125,21 @@ function fromVirtualUrl(url: URL, leadingSlash: boolean): string {
   return leadingSlash ? `/${relative}` : relative;
 }
 
+export const DEFAULT_RESOURCE_BASE: ResourceBase = {
+  baseDir: '',
+  leadingSlash: false,
+  baseUrl: RESOURCE_ROOT,
+  basePrefix: '',
+};
+
 export function createResourceBase(resourceDir: string): ResourceBase {
   const baseDir = normalizeResourceDir(resourceDir);
+  if (baseDir === '') {
+    return DEFAULT_RESOURCE_BASE;
+  }
   const leadingSlash = baseDir.startsWith('/');
   const baseUrl =
-    !baseDir || baseDir === '/'
-      ? RESOURCE_ROOT
-      : new URL(`./${leadingSlash ? baseDir.slice(1) : baseDir}/`, RESOURCE_ROOT);
+    baseDir === '/' ? RESOURCE_ROOT : new URL(`./${leadingSlash ? baseDir.slice(1) : baseDir}/`, RESOURCE_ROOT);
   const basePrefix = fromVirtualUrl(baseUrl, leadingSlash);
   return { baseDir, leadingSlash, baseUrl, basePrefix };
 }
@@ -161,23 +168,17 @@ export function resolveResourceUriWithBase(uri: string, base: ResourceBase): str
   return fromVirtualUrl(resolved, base.leadingSlash);
 }
 
-const DEFAULT_RESOURCE_BASE: ResourceBase = {
-  baseDir: '',
-  leadingSlash: false,
-  baseUrl: RESOURCE_ROOT,
-  basePrefix: '',
-};
-
 export function resolveResourceUri(uri: string, resourceDir = ''): string {
   const base = resourceDir === '' ? DEFAULT_RESOURCE_BASE : createResourceBase(resourceDir);
   return resolveResourceUriWithBase(uri, base);
 }
 
 export function resolveRelativeUrl(baseUrl: string, relativePath: string): string {
-  if (!Guard.IsString(relativePath) || !relativePath.trim()) {
+  const trimmed = Guard.IsString(relativePath) ? relativePath.trim() : '';
+  if (!trimmed) {
     throw new TypeError('Expected a non-empty relative resource path.');
   }
-  const cleaned = relativePath.trim().replaceAll('\\', '/');
+  const cleaned = trimmed.replaceAll('\\', '/');
   if (cleaned.startsWith('/') || cleaned.includes('?') || cleaned.includes('#')) {
     throw new TypeError(`Invalid relative resource path "${relativePath}".`);
   }

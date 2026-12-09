@@ -72,6 +72,8 @@ export function defineScript<
   return def;
 }
 
+const SCRIPT_HOOKS = ['setup', 'onEnterTree', 'onReady', 'onUpdate', 'onExitTree'] as const;
+
 function formatContext(context: string | ReadonlyArray<string | number>): string {
   return typeof context === 'string' ? context : context.join('');
 }
@@ -93,7 +95,7 @@ function validateNodeScriptDefImpl(value: unknown, context: string | ReadonlyArr
       throw new TypeError(`${formatContext(context)}: script signals must be a signal definition record.`);
     }
   }
-  for (const hook of ['setup', 'onEnterTree', 'onReady', 'onUpdate', 'onExitTree'] as const) {
+  for (const hook of SCRIPT_HOOKS) {
     if (value[hook] !== undefined && typeof value[hook] !== 'function') {
       throw new TypeError(`${formatContext(context)}: script ${hook} must be a function.`);
     }
@@ -126,64 +128,33 @@ export function validateNodeScriptDefAtPath(
 interface CompiledScriptProp {
   readonly index: number;
   readonly key: string;
-  readonly defaultValue: JsonValue;
-  readonly skipDefaultClone: boolean;
   readonly validator: ResolvedPropValidator;
 }
 
 interface CompiledScriptProps {
   readonly entries: ReadonlyArray<CompiledScriptProp>;
   readonly byKey: ReadonlyMap<string, CompiledScriptProp>;
-  readonly PropsHolder?: new (slots: Array<JsonValue>) => JsonObject;
+  readonly defaultValues: ReadonlyArray<JsonValue>;
+  readonly mutableIndices: ReadonlyArray<number>;
+  readonly createPropsProxy?: (slots: Array<JsonValue>, source: string) => JsonObject;
 }
 
 const EMPTY_SCRIPT_PROPS: CompiledScriptProps = {
   entries: [],
   byKey: new Map(),
+  defaultValues: [],
+  mutableIndices: [],
 };
 
-const EMPTY_PROPS_PROXY: JsonObject = new Proxy<JsonObject>(Object.freeze({}), {
-  get() {
-    return undefined;
-  },
+const emptyPropsTarget: JsonObject = {};
+Object.setPrototypeOf(emptyPropsTarget, null);
+Object.freeze(emptyPropsTarget);
+
+const EMPTY_PROPS_PROXY: JsonObject = new Proxy<JsonObject>(emptyPropsTarget, {
   set(_target, prop) {
     throw new TypeError(`script: property "${String(prop)}" is not declared in script props.`);
   },
-  has() {
-    return false;
-  },
-  ownKeys() {
-    return [];
-  },
-  getOwnPropertyDescriptor() {
-    return undefined;
-  },
-  defineProperty() {
-    return false;
-  },
-  deleteProperty() {
-    return false;
-  },
-  setPrototypeOf() {
-    return false;
-  },
-  preventExtensions() {
-    return false;
-  },
 });
-
-const SLOTS_SYMBOL = Symbol('scriptPropSlots');
-const holderSources = new WeakMap<object, string>();
-
-const SCRIPT_PROPS_PROXY_HANDLER: ProxyHandler<JsonObject> = {
-  set(target, prop, value) {
-    if (typeof prop === 'string' && Reflect.set(target, prop, value, target)) {
-      return true;
-    }
-    const source = holderSources.get(target) ?? '';
-    throw new TypeError(`script("${source}"): property "${String(prop)}" is not declared in script props.`);
-  },
-};
 
 const compiledScriptPropsCache = new WeakMap<NodeExports, CompiledScriptProps>();
 
@@ -200,41 +171,59 @@ function compileScriptProps(propSchemas: NodeExports | undefined, source: string
     compiledScriptPropsCache.set(propSchemas, EMPTY_SCRIPT_PROPS);
     return EMPTY_SCRIPT_PROPS;
   }
-  const entries: Array<CompiledScriptProp> = [];
+  const entries = new Array<CompiledScriptProp>(rawEntries.length);
   const byKey = new Map<string, CompiledScriptProp>();
-  const ownerLabel = `script(${source})`;
+  const defaultValues = new Array<JsonValue>(rawEntries.length);
+  const mutableIndices: Array<number> = [];
+  const compileOwnerLabel = `script(${source})`;
 
   class ScriptPropsHolder {
     [key: string]: JsonValue;
-    declare readonly [SLOTS_SYMBOL]: Array<JsonValue>;
+    readonly #slots: Array<JsonValue>;
+    readonly #source: string;
 
-    constructor(slots: Array<JsonValue>) {
-      Object.defineProperty(this, SLOTS_SYMBOL, { value: slots });
+    constructor(slots: Array<JsonValue>, instanceSource: string) {
+      this.#slots = slots;
+      this.#source = instanceSource;
       Object.defineProperties(this, descriptors);
       Object.preventExtensions(this);
     }
+
+    static readonly proxyHandler: ProxyHandler<ScriptPropsHolder> = {
+      get(target, prop) {
+        return typeof prop === 'string' ? target[prop] : undefined;
+      },
+      set(target, prop, value) {
+        if (typeof prop === 'string' && Reflect.set(target, prop, value, target)) {
+          return true;
+        }
+        throw new TypeError(`script("${target.#source}"): property "${String(prop)}" is not declared in script props.`);
+      },
+    };
 
     static createDescriptors(): PropertyDescriptorMap {
       const map: PropertyDescriptorMap = {};
       for (let index = 0; index < rawEntries.length; index++) {
         const [key, schema] = rawEntries[index];
-        const defaultValue = cloneExportDefault(schema, key, ownerLabel);
         const validator = resolvePropValidator(schema);
+        const defaultValue = cloneExportDefault(schema, key, compileOwnerLabel, validator);
+        defaultValues[index] = defaultValue;
+        if (defaultValue !== null && typeof defaultValue === 'object' && !validator.immutable) {
+          mutableIndices.push(index);
+        }
         const compiled: CompiledScriptProp = {
           index,
           key,
-          defaultValue,
-          skipDefaultClone: defaultValue === null || typeof defaultValue !== 'object' || validator.immutable,
           validator,
         };
-        entries.push(compiled);
+        entries[index] = compiled;
         byKey.set(key, compiled);
 
         function get(this: ScriptPropsHolder): JsonValue {
-          return this[SLOTS_SYMBOL][index];
+          return this.#slots[index];
         }
         function set(this: ScriptPropsHolder, rawValue: unknown): void {
-          this[SLOTS_SYMBOL][index] = validator.validate(rawValue, key, ownerLabel);
+          this.#slots[index] = validator.validate(rawValue, key, `script(${this.#source})`);
         }
         Object.defineProperty(map, key, {
           enumerable: true,
@@ -257,65 +246,48 @@ function compileScriptProps(propSchemas: NodeExports | undefined, source: string
   const compiledProps: CompiledScriptProps = {
     entries,
     byKey,
-    PropsHolder: ScriptPropsHolder,
+    defaultValues,
+    mutableIndices,
+    createPropsProxy: (slots, instanceSource) =>
+      new Proxy(new ScriptPropsHolder(slots, instanceSource), ScriptPropsHolder.proxyHandler),
   };
   compiledScriptPropsCache.set(propSchemas, compiledProps);
   return compiledProps;
 }
 
-export interface NodeScriptHostBridge {
-  readonly node: Node;
-  emitDynamic(signalName: string, ...args: Array<unknown>): void;
-  connectDynamic(
-    source: Node,
-    signalName: string,
-    listener: SignalListener<Array<unknown>>,
-    options?: SignalConnectOptions,
-  ): () => void;
-}
-
 export class NodeScriptAttachment {
   readonly source: string;
   readonly def: AnyNodeScriptDef;
-  readonly #bridge: NodeScriptHostBridge;
+  readonly #node: Node;
   readonly #compiledProps: CompiledScriptProps;
   readonly #slots?: Array<JsonValue>;
   readonly #propsProxy: JsonObject;
   #cleanups?: Set<() => void>;
-  readonly #state: NodeScriptState;
   readonly #ctx: NodeScriptContext<Node, JsonObject, NodeScriptState>;
   #disposed = false;
 
-  constructor(
-    source: string,
-    def: AnyNodeScriptDef,
-    bridge: NodeScriptHostBridge,
-    initialProps?: JsonObject,
-    cloneNonFresh = false,
-  ) {
+  constructor(source: string, def: AnyNodeScriptDef, node: Node, initialProps?: JsonObject, cloneNonFresh = false) {
     this.source = source;
     this.def = def;
-    this.#bridge = bridge;
+    this.#node = node;
     const compiledProps = compileScriptProps(def.props, source);
     this.#compiledProps = compiledProps;
 
-    const entries = compiledProps.entries;
-    if (entries.length > 0 && compiledProps.PropsHolder) {
-      const slots = new Array<JsonValue>(entries.length);
-      for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i];
-        slots[i] = entry.skipDefaultClone ? entry.defaultValue : cloneJsonFast(entry.defaultValue);
+    if (compiledProps.createPropsProxy) {
+      const slots = compiledProps.defaultValues.slice();
+      const mutableIndices = compiledProps.mutableIndices;
+      for (let i = 0; i < mutableIndices.length; i++) {
+        const index = mutableIndices[i];
+        slots[index] = cloneJsonFast(slots[index]);
       }
       this.#slots = slots;
-      const holder = new compiledProps.PropsHolder(slots);
-      holderSources.set(holder, source);
-      this.#propsProxy = new Proxy(holder, SCRIPT_PROPS_PROXY_HANDLER);
+      this.#propsProxy = compiledProps.createPropsProxy(slots, source);
     } else {
       this.#propsProxy = EMPTY_PROPS_PROXY;
     }
 
     if (initialProps) {
-      this.applyProps(initialProps, `script("${source}").props`, cloneNonFresh);
+      this.applyProps(initialProps, cloneNonFresh);
     }
 
     const connect = (
@@ -324,12 +296,11 @@ export class NodeScriptAttachment {
       listener: SignalListener<Array<unknown>>,
       options?: SignalConnectOptions,
     ): (() => void) => {
-      const targetNode =
-        typeof sourceNodeOrPath === 'string' ? this.#bridge.node.getNode(sourceNodeOrPath) : sourceNodeOrPath;
+      const targetNode = typeof sourceNodeOrPath === 'string' ? this.#node.getNode(sourceNodeOrPath) : sourceNodeOrPath;
       if (!targetNode) {
         throw new TypeError(`script("${this.source}"): signal source "${String(sourceNodeOrPath)}" not found.`);
       }
-      const unbind = this.#bridge.connectDynamic(targetNode, signal, listener, options);
+      const unbind = targetNode.connectDynamic(signal, listener, options);
       const cleanups = (this.#cleanups ??= new Set());
       cleanups.add(unbind);
       return () => {
@@ -339,36 +310,39 @@ export class NodeScriptAttachment {
       };
     };
 
-    const getNode = (path: string) => this.#bridge.node.getNode(path);
-    const emitSignal = (name: string, ...args: Array<unknown>) => this.#bridge.emitDynamic(name, ...args);
+    const getNode = (path: string) => this.#node.getNode(path);
+    const emitSignal = (name: string, ...args: Array<unknown>) => this.#node.emitDynamic(name, ...args);
 
     if (this.def.setup) {
       const setupCtx: NodeScriptContext<Node, JsonObject, undefined> = Object.freeze({
-        node: this.#bridge.node,
+        node: this.#node,
         props: this.#propsProxy,
         state: undefined,
         getNode,
         emitSignal,
         connect,
       });
+      let state: NodeScriptState;
       try {
-        this.#state = this.def.setup(setupCtx);
+        state = this.def.setup(setupCtx);
       } catch (error) {
         this.dispose();
         throw error;
       }
-      this.#ctx = Object.freeze({
-        node: this.#bridge.node,
-        props: this.#propsProxy,
-        state: this.#state,
-        getNode,
-        emitSignal,
-        connect,
-      });
+      this.#ctx =
+        state === undefined
+          ? setupCtx
+          : Object.freeze({
+              node: this.#node,
+              props: this.#propsProxy,
+              state,
+              getNode,
+              emitSignal,
+              connect,
+            });
     } else {
-      this.#state = undefined;
       this.#ctx = Object.freeze({
-        node: this.#bridge.node,
+        node: this.#node,
         props: this.#propsProxy,
         state: undefined,
         getNode,
@@ -382,20 +356,31 @@ export class NodeScriptAttachment {
     return this.#propsProxy;
   }
 
-  applyProps(props: JsonObject, path: string, cloneNonFresh = false): void {
+  applyProps(props: JsonObject, cloneNonFresh = false): void {
     const byKey = this.#compiledProps.byKey;
     const slots = this.#slots;
-    for (const key of Object.keys(props)) {
-      const compiled = byKey.get(key);
-      if (!compiled || !slots) {
-        throw new TypeError(`${path}.${key}: not declared by script "${this.source}".`);
+    if (!slots) {
+      for (const key in props) {
+        if (globalThis.Object.hasOwn(props, key)) {
+          throw new TypeError(`script("${this.source}").props.${key}: not declared by script "${this.source}".`);
+        }
       }
-      const validated = compiled.validator.validate(props[key], key, `script(${this.source})`);
-      const stored =
+      return;
+    }
+    let ownerLabel: string | undefined;
+    for (const key in props) {
+      if (!globalThis.Object.hasOwn(props, key)) {
+        continue;
+      }
+      const compiled = byKey.get(key);
+      if (!compiled) {
+        throw new TypeError(`script("${this.source}").props.${key}: not declared by script "${this.source}".`);
+      }
+      const validated = compiled.validator.validate(props[key], key, (ownerLabel ??= `script(${this.source})`));
+      slots[compiled.index] =
         cloneNonFresh && !compiled.validator.returnsFreshObject && validated !== null && typeof validated === 'object'
           ? cloneJsonFast(validated)
           : validated;
-      slots[compiled.index] = stored;
     }
   }
 
@@ -419,7 +404,7 @@ export class NodeScriptAttachment {
       return result;
     }
     const entries = this.#compiledProps.entries;
-    const ownerLabel = `script(${this.source})`;
+    let ownerLabel: string | undefined;
     for (let i = 0; i < entries.length; i++) {
       const { key, validator } = entries[i];
       const current = slots[i];
@@ -427,7 +412,8 @@ export class NodeScriptAttachment {
         setJsonProperty(result, key, current);
         continue;
       }
-      setJsonProperty(result, key, validator.serializeValue(current, key, ownerLabel, `${this.source}.props.${key}`));
+      const owner = (ownerLabel ??= `script(${this.source})`);
+      setJsonProperty(result, key, validator.serializeValue(current, key, owner, `${this.source}.props.${key}`));
     }
     return result;
   }
@@ -447,12 +433,13 @@ export class NodeScriptAttachment {
     return Boolean(this.def.actions && globalThis.Object.hasOwn(this.def.actions, name));
   }
 
-  invokeAction(name: string, ...args: Array<unknown>): void {
-    const handler = this.def.actions?.[name];
-    if (!handler) {
-      throw new TypeError(`script("${this.source}"): unknown action "${name}".`);
+  tryInvokeAction(name: string, args: ReadonlyArray<unknown>): boolean {
+    const actions = this.def.actions;
+    if (!actions || !globalThis.Object.hasOwn(actions, name)) {
+      return false;
     }
-    handler(this.#ctx, ...args);
+    actions[name](this.#ctx, ...args);
+    return true;
   }
 
   onEnterTree(): void {

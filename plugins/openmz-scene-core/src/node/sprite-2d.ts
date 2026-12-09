@@ -46,10 +46,10 @@ export class Sprite2D extends Node.make({
           if (typeof value === 'string') {
             return value;
           }
-          if (typeof value !== 'number' || !Number.isFinite(value) || Math.trunc(value) !== value) {
+          if (typeof value !== 'number' || !Number.isInteger(value)) {
             throw new TypeError(`${nodeType}.${propertyName} must be a non-negative integer or string.`);
           }
-          if (value < 0 || !Number.isSafeInteger(value)) {
+          if (value < 0 || value > Number.MAX_SAFE_INTEGER) {
             throw new RangeError(`${nodeType}.${propertyName} must be a non-negative integer or string.`);
           }
           return value;

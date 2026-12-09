@@ -20,29 +20,8 @@ interface NodePropertyDescriptor {
   readonly set?: (this: Node, value: unknown) => void;
 }
 
-interface GeneratedPropMeta {
-  readonly schema: TSchema;
-  readonly primitive: boolean;
-  readonly returnsFreshObject: boolean;
-  readonly immutable: boolean;
-}
-
-interface CachedAccessor {
-  readonly getter?: (this: Node) => JsonValue;
-  readonly getterMeta?: GeneratedPropMeta;
-  readonly setter?: (this: Node, value: unknown) => void;
-  readonly setterMeta?: GeneratedPropMeta;
-}
-
-export interface GeneratedReadResult {
-  readonly value: JsonValue;
-  readonly primitive: boolean;
-  readonly immutable: boolean;
-}
-
 export interface CompiledExportEntry {
   readonly key: string;
-  readonly schema: TSchema;
   readonly validator: ResolvedPropValidator;
   readonly getter?: (this: Node) => JsonValue;
   readonly setter?: (this: Node, value: unknown) => void;
@@ -54,9 +33,8 @@ export interface CompiledExportPlan {
   readonly byKey: ReadonlyMap<string, CompiledExportEntry>;
 }
 
-const generatedSetters = new WeakMap<object, GeneratedPropMeta>();
-const generatedGetters = new WeakMap<object, GeneratedPropMeta>();
-const accessorCache = new WeakMap<object, Map<string, CachedAccessor | null>>();
+const generatedSetters = new WeakMap<object, TSchema>();
+const generatedGetters = new WeakMap<object, TSchema>();
 const exportPlanCache = new WeakMap<object, CompiledExportPlan>();
 
 function findPrototypeDescriptor(startProto: unknown, key: string): NodePropertyDescriptor | undefined {
@@ -68,39 +46,6 @@ function findPrototypeDescriptor(startProto: unknown, key: string): NodeProperty
     current = Object.getPrototypeOf(current);
   }
   return undefined;
-}
-
-function resolveCachedAccessor(node: Node, key: string): CachedAccessor | null {
-  const proto: unknown = Object.getPrototypeOf(node);
-  if (proto === null || typeof proto !== 'object') {
-    return null;
-  }
-  let byKey = accessorCache.get(proto);
-  if (byKey) {
-    const cached = byKey.get(key);
-    if (cached !== undefined) {
-      return cached;
-    }
-  }
-  const descriptor = findPrototypeDescriptor(proto, key);
-  let found: CachedAccessor | null = null;
-  if (descriptor) {
-    const { get, set } = descriptor;
-    const getterMeta = get ? generatedGetters.get(get) : undefined;
-    const setterMeta = set ? generatedSetters.get(set) : undefined;
-    found = {
-      getter: getterMeta ? get : undefined,
-      getterMeta,
-      setter: set,
-      setterMeta,
-    };
-  }
-  if (!byKey) {
-    byKey = new Map();
-    accessorCache.set(proto, byKey);
-  }
-  byKey.set(key, found);
-  return found;
 }
 
 /** @internal Return a cached per-prototype/constructor export plan for serialization and prop application. */
@@ -124,14 +69,11 @@ export function getCompiledExportPlan(ctor: NodeConstructor, node: Node): Compil
     const descriptor = findPrototypeDescriptor(validProto, key);
     const get = descriptor?.get;
     const set = descriptor?.set;
-    const getterMeta = get ? generatedGetters.get(get) : undefined;
-    const setterMeta = set ? generatedSetters.get(set) : undefined;
     const entry: CompiledExportEntry = {
       key,
-      schema,
       validator,
-      getter: getterMeta?.schema === schema ? get : undefined,
-      setter: setterMeta?.schema === schema ? set : undefined,
+      getter: get && generatedGetters.get(get) === schema ? get : undefined,
+      setter: set && generatedSetters.get(set) === schema ? set : undefined,
     };
     entries[i] = entry;
     byKey.set(key, entry);
@@ -143,61 +85,17 @@ export function getCompiledExportPlan(ctor: NodeConstructor, node: Node): Compil
   return plan;
 }
 
-/** @internal Read a validated generated slot directly when `node[key]` matches `schema`. */
-export function readGeneratedExportValue(node: Node, key: string, schema: TSchema): GeneratedReadResult | undefined {
-  if (globalThis.Object.hasOwn(node, key)) {
-    return undefined;
+export function writeExportedValue(node: Node, key: string, value: unknown): boolean {
+  const entry = getCompiledExportPlan(node.getNodeConstructor(), node).byKey.get(key);
+  if (!entry) {
+    return false;
   }
-  const accessor = resolveCachedAccessor(node, key);
-  if (!accessor?.getter || !accessor.getterMeta || accessor.getterMeta.schema !== schema) {
-    return undefined;
-  }
-  return {
-    value: accessor.getter.call(node),
-    primitive: accessor.getterMeta.primitive,
-    immutable: accessor.getterMeta.immutable,
-  };
-}
-
-export function writeExportedValue(node: Node, key: string, schema: TSchema, value: unknown): boolean {
   // A handwritten export can shadow an inherited generated setter.
-  if (!globalThis.Object.hasOwn(node, key)) {
-    const accessor = resolveCachedAccessor(node, key);
-    if (accessor?.setter && accessor.setterMeta && accessor.setterMeta.schema === schema) {
-      accessor.setter.call(node, value);
-      return true;
-    }
+  if (entry.setter && !globalThis.Object.hasOwn(node, key)) {
+    entry.setter.call(node, value);
+    return true;
   }
-  const validator = resolvePropValidator(schema);
-  return Reflect.set(node, key, validator.validate(value, key, node.type));
-}
-
-/** @internal Write an already-parsed JsonValue, cloning mutable objects when reading from a shared template. */
-export function writeValidatedExportedValue(
-  node: Node,
-  key: string,
-  schema: TSchema,
-  value: JsonValue,
-  cloneNonFresh: boolean,
-): boolean {
-  if (!globalThis.Object.hasOwn(node, key)) {
-    const accessor = resolveCachedAccessor(node, key);
-    if (accessor?.setter && accessor.setterMeta && accessor.setterMeta.schema === schema) {
-      const nextInput =
-        cloneNonFresh && !accessor.setterMeta.returnsFreshObject && value !== null && typeof value === 'object'
-          ? cloneJsonFast(value)
-          : value;
-      accessor.setter.call(node, nextInput);
-      return true;
-    }
-  }
-  const validator = resolvePropValidator(schema);
-  const validated = validator.validate(value, key, node.type);
-  const finalValue =
-    cloneNonFresh && !validator.returnsFreshObject && validated !== null && typeof validated === 'object'
-      ? cloneJsonFast(validated)
-      : validated;
-  return Reflect.set(node, key, finalValue);
+  return Reflect.set(node, key, entry.validator.validate(value, key, node.type));
 }
 
 export const RESERVED_NODE_KEYS = new Set<string>([
@@ -383,11 +281,16 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
     return DefinedNode;
   }
 
-  const ownDefaults = ownEntries.map(([key, schema]) => {
-    const value = cloneExportDefault(schema, key, options.type);
+  const defaultValues = new Array<JsonValue>(slotCount);
+  const mutableIndices: Array<number> = [];
+  const validators = ownEntries.map(([key, schema], index) => {
     const validator = resolvePropValidator(schema);
-    const skipClone = value === null || typeof value !== 'object' || validator.immutable;
-    return [value, skipClone] as const;
+    const value = cloneExportDefault(schema, key, options.type, validator);
+    defaultValues[index] = value;
+    if (value !== null && typeof value === 'object' && !validator.immutable) {
+      mutableIndices.push(index);
+    }
+    return validator;
   });
 
   class DefinedNode extends BaseClass {
@@ -399,10 +302,10 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
 
     constructor(id: string) {
       super(id);
-      const values = new Array<JsonValue>(slotCount);
-      for (let i = 0; i < slotCount; i++) {
-        const [defaultValue, skipClone] = ownDefaults[i];
-        values[i] = skipClone ? defaultValue : cloneJsonFast(defaultValue);
+      const values = defaultValues.slice();
+      for (let i = 0; i < mutableIndices.length; i++) {
+        const index = mutableIndices[i];
+        values[index] = cloneJsonFast(values[index]);
       }
       this.#slots = values;
     }
@@ -410,22 +313,29 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
     static installAccessors(): void {
       for (let index = 0; index < ownEntries.length; index++) {
         const [key, schema] = ownEntries[index];
-        const { validate, primitive, returnsFreshObject, immutable } = resolvePropValidator(schema);
-        const meta: GeneratedPropMeta = { schema, primitive, returnsFreshObject, immutable };
+        const { validate, primitive } = validators[index];
         function get(this: DefinedNode): JsonValue {
           return this.#slots[index];
         }
-        function set(this: DefinedNode, rawValue: unknown): void {
-          const values = this.#slots;
-          const nextValue = validate(rawValue, key, this.type);
-          const currentValue = values[index];
-          if (primitive ? !Object.is(currentValue, nextValue) : !jsonEqual(currentValue, nextValue)) {
-            values[index] = nextValue;
-            emitNodePropertyChanged(this, key);
-          }
-        }
-        generatedGetters.set(get, meta);
-        generatedSetters.set(set, meta);
+        const set = primitive
+          ? function set(this: DefinedNode, rawValue: unknown): void {
+              const values = this.#slots;
+              const nextValue = validate(rawValue, key, this.type);
+              if (!Object.is(values[index], nextValue)) {
+                values[index] = nextValue;
+                emitNodePropertyChanged(this, key);
+              }
+            }
+          : function set(this: DefinedNode, rawValue: unknown): void {
+              const values = this.#slots;
+              const nextValue = validate(rawValue, key, this.type);
+              if (!jsonEqual(values[index], nextValue)) {
+                values[index] = nextValue;
+                emitNodePropertyChanged(this, key);
+              }
+            };
+        generatedGetters.set(get, schema);
+        generatedSetters.set(set, schema);
         Object.defineProperty(DefinedNode.prototype, key, {
           configurable: true,
           get,

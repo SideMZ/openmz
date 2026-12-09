@@ -57,26 +57,39 @@ export interface Signal<Args extends Array<unknown> = [], Meta = unknown> extend
   clear(this: void): void;
 }
 
+/** @internal */
+export const EMIT_SIGNAL_ARGS = Symbol('emitSignalArgs');
+
+/** @internal */
+export interface InternalSignal<Args extends Array<unknown> = [], Meta = unknown> extends Signal<Args, Meta> {
+  readonly [EMIT_SIGNAL_ARGS]: (this: void, args: Args) => void;
+}
+
 interface ListenerEntry<Args extends Array<unknown>> {
   readonly listener: SignalListener<Args>;
   oneShot: boolean;
   deferred: boolean;
+  active: boolean;
   cancelled: boolean;
 }
 
-const deferredQueue: Array<() => void> = [];
+const deferredQueue: Array<(() => void) | undefined> = [];
 let deferredHead = 0;
 let deferredScheduled = false;
 let flushDepth = 0;
 
 export function flushDeferredSignals(): void {
   deferredScheduled = false;
+  if (deferredHead >= deferredQueue.length) {
+    return;
+  }
   flushDepth++;
   try {
     while (deferredHead < deferredQueue.length) {
       const run = deferredQueue[deferredHead];
+      deferredQueue[deferredHead] = undefined;
       deferredHead++;
-      run();
+      run?.();
     }
   } finally {
     flushDepth--;
@@ -86,10 +99,8 @@ export function flushDeferredSignals(): void {
     } else if (flushDepth === 0) {
       deferredQueue.splice(0, deferredHead);
       deferredHead = 0;
-      if (!deferredScheduled) {
-        deferredScheduled = true;
-        queueMicrotask(flushDeferredSignals);
-      }
+      deferredScheduled = true;
+      queueMicrotask(flushDeferredSignals);
     }
   }
 }
@@ -102,77 +113,92 @@ function enqueueDeferred(run: () => void): void {
   }
 }
 
-export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(meta?: Meta): Signal<Args, Meta> {
+export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(
+  meta?: Meta,
+): InternalSignal<Args, Meta> {
   let single: ListenerEntry<Args> | undefined;
   let entries: Map<SignalListener<Args>, ListenerEntry<Args>> | undefined;
+  let cachedEntries: Array<ListenerEntry<Args>> | undefined;
   let pendingOneShots: Map<SignalListener<Args>, Set<ListenerEntry<Args>>> | undefined;
 
   let clearGeneration = 0;
 
-  function demoteEntries(): void {
-    if (!entries) {
-      return;
+  function demoteEntries(map: Map<SignalListener<Args>, ListenerEntry<Args>>): void {
+    for (const remaining of map.values()) {
+      single = remaining;
+      break;
     }
-    if (entries.size === 1) {
-      for (const remaining of entries.values()) {
-        single = remaining;
-        break;
-      }
-      entries = undefined;
-    } else if (entries.size === 0) {
-      entries = undefined;
-    }
+    entries = undefined;
+    cachedEntries = undefined;
   }
 
-  function removePendingOneShot(entry: ListenerEntry<Args>): void {
-    const set = pendingOneShots?.get(entry.listener);
+  function removePendingOneShot(
+    map: Map<SignalListener<Args>, Set<ListenerEntry<Args>>>,
+    entry: ListenerEntry<Args>,
+  ): void {
+    const set = map.get(entry.listener);
     if (set) {
       set.delete(entry);
       if (set.size === 0) {
-        pendingOneShots?.delete(entry.listener);
+        map.delete(entry.listener);
+        if (map.size === 0) {
+          pendingOneShots = undefined;
+        }
       }
     }
   }
 
   function unbindEntry(entry: ListenerEntry<Args>): void {
     entry.cancelled = true;
-    if (single === entry) {
-      single = undefined;
-    } else if (entries && entries.get(entry.listener) === entry) {
-      entries.delete(entry.listener);
-      if (entries.size <= 1) {
-        demoteEntries();
+    if (entry.active) {
+      entry.active = false;
+      if (single === entry) {
+        single = undefined;
+      } else if (entries && entries.get(entry.listener) === entry) {
+        entries.delete(entry.listener);
+        cachedEntries = undefined;
+        if (entries.size === 1) {
+          demoteEntries(entries);
+        }
       }
     }
     if (pendingOneShots) {
-      removePendingOneShot(entry);
+      removePendingOneShot(pendingOneShots, entry);
     }
   }
 
   function disconnect(listener: SignalListener<Args>): boolean {
     let removed = false;
     if (single && single.listener === listener) {
+      single.active = false;
       single.cancelled = true;
       single = undefined;
       removed = true;
     } else if (entries) {
       const entry = entries.get(listener);
       if (entry) {
+        entry.active = false;
         entry.cancelled = true;
         entries.delete(listener);
-        if (entries.size <= 1) {
-          demoteEntries();
+        cachedEntries = undefined;
+        if (entries.size === 1) {
+          demoteEntries(entries);
         }
         removed = true;
       }
     }
-    const pending = pendingOneShots?.get(listener);
-    if (pending) {
-      for (const pendingEntry of pending) {
-        pendingEntry.cancelled = true;
+    if (pendingOneShots) {
+      const pending = pendingOneShots.get(listener);
+      if (pending) {
+        for (const pendingEntry of pending) {
+          pendingEntry.cancelled = true;
+        }
+        pendingOneShots.delete(listener);
+        if (pendingOneShots.size === 0) {
+          pendingOneShots = undefined;
+        }
+        removed = true;
       }
-      pendingOneShots?.delete(listener);
-      removed = true;
     }
     return removed;
   }
@@ -188,8 +214,9 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
         existing.deferred = deferred;
         entry = existing;
       } else {
-        entry = { listener, oneShot, deferred, cancelled: false };
+        entry = { listener, oneShot, deferred, active: true, cancelled: false };
         entries.set(listener, entry);
+        cachedEntries = undefined;
       }
     } else if (single) {
       if (single.listener === listener) {
@@ -197,14 +224,14 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
         single.deferred = deferred;
         entry = single;
       } else {
-        entries = new Map([
-          [single.listener, single],
-          [listener, (entry = { listener, oneShot, deferred, cancelled: false })],
-        ]);
+        entries = new Map();
+        entries.set(single.listener, single);
+        entries.set(listener, (entry = { listener, oneShot, deferred, active: true, cancelled: false }));
         single = undefined;
+        cachedEntries = undefined;
       }
     } else {
-      entry = { listener, oneShot, deferred, cancelled: false };
+      entry = { listener, oneShot, deferred, active: true, cancelled: false };
       single = entry;
     }
     const boundEntry = entry;
@@ -228,7 +255,7 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
     return single !== undefined || entries !== undefined;
   }
 
-  function emit(...args: Args): void {
+  function emitArgs(args: Args): void {
     if (single) {
       deliver(single, args);
       return;
@@ -236,22 +263,33 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
     if (!entries) {
       return;
     }
-    const snapshot = [...entries.values()];
-    for (const entry of snapshot) {
-      if (single === entry || entries?.get(entry.listener) === entry) {
+    const snapshot = (cachedEntries ??= Array.from(entries.values()));
+    const generation = clearGeneration;
+    for (let i = 0; i < snapshot.length; i++) {
+      if (generation !== clearGeneration) {
+        break;
+      }
+      const entry = snapshot[i];
+      if (entry.active) {
         deliver(entry, args);
       }
     }
   }
 
+  function emit(...args: Args): void {
+    emitArgs(args);
+  }
+
   function deliver(entry: ListenerEntry<Args>, args: Args): void {
     if (entry.oneShot) {
+      entry.active = false;
       if (single === entry) {
         single = undefined;
       } else if (entries) {
         entries.delete(entry.listener);
-        if (entries.size <= 1) {
-          demoteEntries();
+        cachedEntries = undefined;
+        if (entries.size === 1) {
+          demoteEntries(entries);
         }
       }
     }
@@ -268,7 +306,7 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
       }
       enqueueDeferred(() => {
         if (entry.oneShot && pendingOneShots) {
-          removePendingOneShot(entry);
+          removePendingOneShot(pendingOneShots, entry);
         }
         if (!entry.cancelled && generation === clearGeneration) {
           entry.listener(...args);
@@ -281,24 +319,10 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
 
   function clear(): void {
     clearGeneration++;
-    if (single) {
-      single.cancelled = true;
-      single = undefined;
-    }
-    if (entries) {
-      for (const entry of entries.values()) {
-        entry.cancelled = true;
-      }
-      entries = undefined;
-    }
-    if (pendingOneShots) {
-      for (const set of pendingOneShots.values()) {
-        for (const entry of set) {
-          entry.cancelled = true;
-        }
-      }
-      pendingOneShots.clear();
-    }
+    single = undefined;
+    entries = undefined;
+    cachedEntries = undefined;
+    pendingOneShots = undefined;
   }
 
   return Object.freeze({
@@ -309,6 +333,7 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(m
     emit,
     clear,
     meta,
+    [EMIT_SIGNAL_ARGS]: emitArgs,
   });
 }
 

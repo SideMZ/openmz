@@ -44,7 +44,7 @@ interface HostConsumerSlot {
   bindNode(spatial: HostSpatialEntry): void;
   releaseNode(spatial: HostSpatialEntry): void;
   releaseAll(): void;
-  matchesProperty(property: string): boolean;
+  readonly properties?: ReadonlySet<string>;
 }
 
 function compareSpatialIndex(a: HostSpatialEntry, b: HostSpatialEntry): number {
@@ -90,6 +90,7 @@ export class SceneTree2DHost {
   #changedRootChild?: Node;
   readonly #dirtySubtrees = new Set<HostSpatialEntry>();
   #scratchSubtrees: Array<HostSpatialEntry> = [];
+  #propertyConsumerCount = 0;
 
   private constructor(root: Node) {
     this.#root = root;
@@ -111,8 +112,11 @@ export class SceneTree2DHost {
           this.#dirtySubtrees.add(spatial);
           return;
         }
+        if (this.#propertyConsumerCount === 0) {
+          return;
+        }
         for (const consumer of this.#consumers) {
-          if (!consumer.dirtyAll && consumer.matchesProperty(property)) {
+          if (!consumer.dirtyAll && consumer.properties?.has(property)) {
             consumer.dirtySubtrees.add(spatial);
           }
         }
@@ -129,7 +133,12 @@ export class SceneTree2DHost {
   }
 
   attach(consumer: HostConsumerSlot): void {
-    this.#consumers.add(consumer);
+    if (!this.#consumers.has(consumer)) {
+      this.#consumers.add(consumer);
+      if (consumer.properties) {
+        this.#propertyConsumerCount++;
+      }
+    }
     for (const spatial of this.#transforms) {
       consumer.bindNode(spatial);
     }
@@ -139,7 +148,9 @@ export class SceneTree2DHost {
   }
 
   detach(consumer: HostConsumerSlot): void {
-    this.#consumers.delete(consumer);
+    if (this.#consumers.delete(consumer) && consumer.properties) {
+      this.#propertyConsumerCount--;
+    }
     let releaseError: unknown;
     let hasError = false;
     try {
@@ -176,65 +187,51 @@ export class SceneTree2DHost {
       }
     }
 
-    if (this.#dirtySubtrees.size === 1) {
-      const [single] = this.#dirtySubtrees;
-      this.#dirtySubtrees.clear();
-      this.#updateSpatialRange(single.index, single.subtreeEnd);
-    } else if (this.#dirtySubtrees.size > 1) {
-      const pending = drainSortedSpatials(this.#dirtySubtrees, this.#scratchSubtrees);
-      this.#scratchSubtrees = [];
-      try {
-        // Preorder ranges are either disjoint or nested. An updated ancestor covers its descendants.
-        let updatedEnd = 0;
-        for (let i = 0; i < pending.length; i++) {
-          const { index, subtreeEnd } = pending[i];
-          if (index < updatedEnd) {
-            continue;
-          }
-          updatedEnd = subtreeEnd;
-          this.#updateSpatialRange(index, subtreeEnd);
-        }
-      } finally {
-        pending.length = 0;
-        this.#scratchSubtrees = pending;
-      }
+    if (this.#dirtySubtrees.size > 0) {
+      this.#drainDirtySubtrees(this.#dirtySubtrees);
     }
 
     for (const consumer of this.#consumers) {
-      if (consumer.dirtySubtrees.size === 0) {
-        continue;
+      if (consumer.dirtySubtrees.size > 0) {
+        this.#drainDirtySubtrees(consumer.dirtySubtrees, consumer);
       }
-      if (consumer.dirtyAll) {
-        consumer.dirtySubtrees.clear();
-        continue;
-      }
-      const transforms = this.#transforms;
-      if (consumer.dirtySubtrees.size === 1) {
-        const [single] = consumer.dirtySubtrees;
-        consumer.dirtySubtrees.clear();
-        for (let i = single.index; i < single.subtreeEnd; i++) {
-          consumer.markDirty(transforms[i]);
+    }
+  }
+
+  #applyDirtyRange(start: number, end: number, consumer?: HostConsumerSlot): void {
+    if (!consumer) {
+      this.#updateSpatialRange(start, end);
+      return;
+    }
+    const transforms = this.#transforms;
+    for (let i = start; i < end; i++) {
+      consumer.markDirty(transforms[i]);
+    }
+  }
+
+  #drainDirtySubtrees(dirtySubtrees: Set<HostSpatialEntry>, consumer?: HostConsumerSlot): void {
+    if (dirtySubtrees.size === 1) {
+      const [single] = dirtySubtrees;
+      dirtySubtrees.clear();
+      this.#applyDirtyRange(single.index, single.subtreeEnd, consumer);
+      return;
+    }
+    const pending = drainSortedSpatials(dirtySubtrees, this.#scratchSubtrees);
+    this.#scratchSubtrees = [];
+    try {
+      // Preorder ranges are either disjoint or nested. An updated ancestor covers its descendants.
+      let updatedEnd = 0;
+      for (let i = 0; i < pending.length; i++) {
+        const { index, subtreeEnd } = pending[i];
+        if (index < updatedEnd) {
+          continue;
         }
-        continue;
+        updatedEnd = subtreeEnd;
+        this.#applyDirtyRange(index, subtreeEnd, consumer);
       }
-      const pending = drainSortedSpatials(consumer.dirtySubtrees, this.#scratchSubtrees);
-      this.#scratchSubtrees = [];
-      try {
-        let updatedEnd = 0;
-        for (let i = 0; i < pending.length; i++) {
-          const { index, subtreeEnd } = pending[i];
-          if (index < updatedEnd) {
-            continue;
-          }
-          updatedEnd = subtreeEnd;
-          for (let j = index; j < subtreeEnd; j++) {
-            consumer.markDirty(transforms[j]);
-          }
-        }
-      } finally {
-        pending.length = 0;
-        this.#scratchSubtrees = pending;
-      }
+    } finally {
+      pending.length = 0;
+      this.#scratchSubtrees = pending;
     }
   }
 
@@ -312,7 +309,7 @@ export class SceneTree2DHost {
     }
   }
 
-  #visit(node: Node, parent?: HostSpatialEntry): void {
+  #visit(node: Node, parent?: HostSpatialEntry, parentDirty = false): void {
     let entry = this.#entries.get(node);
     if (!entry) {
       addNodeInternalObserver(node, this.#observer);
@@ -328,7 +325,7 @@ export class SceneTree2DHost {
     // oxlint-disable-next-line @nkzw/no-instanceof -- Logical groups inherit their nearest spatial ancestor.
     if (!(node instanceof Node2D)) {
       for (const child of getNodeChildrenInternal(node)) {
-        this.#visit(child, parent);
+        this.#visit(child, parent, parentDirty);
       }
       return;
     }
@@ -348,6 +345,7 @@ export class SceneTree2DHost {
       subtreeEnd: 0,
     };
     const parentChanged = hadSpatial && spatial.parent !== parent;
+    const selfDirty = !hadSpatial || parentChanged;
     const prevIndex = spatial.index;
     const nextIndex = this.#transforms.length;
     spatial.parent = parent;
@@ -361,14 +359,17 @@ export class SceneTree2DHost {
       }
     }
 
+    if (selfDirty && !parentDirty) {
+      this.#dirtySubtrees.add(spatial);
+    }
+    const childDirty = parentDirty || selfDirty || (this.#dirtySubtrees.size > 0 && this.#dirtySubtrees.has(spatial));
+
     for (const child of getNodeChildrenInternal(node)) {
-      this.#visit(child, spatial);
+      this.#visit(child, spatial, childDirty);
     }
     spatial.subtreeEnd = this.#transforms.length;
 
-    if (!hadSpatial || parentChanged) {
-      this.#dirtySubtrees.add(spatial);
-    } else if (prevIndex !== nextIndex) {
+    if (!selfDirty && !parentDirty && prevIndex !== nextIndex) {
       spatial.treeOrder = nextIndex;
       this.#markOrderDirtyForConsumers(spatial);
     }
@@ -487,7 +488,7 @@ export class SceneTree2D<T> {
           throw new AggregateError(errors, 'Failed to release one or more SceneTree2D views.');
         }
       },
-      matchesProperty: (property) => this.#view.properties?.has(property) ?? false,
+      properties: view.properties,
     };
   }
 
@@ -560,7 +561,6 @@ export class SceneTree2D<T> {
           changedEntries.clear();
         }
       } else {
-        dirtyEntries.clear();
         for (let i = 0; i < spatials.length; i++) {
           this.#view.update(values[i], spatials[i], dirtyAll);
         }

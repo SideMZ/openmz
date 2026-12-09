@@ -1,4 +1,4 @@
-import { Node } from './node.ts';
+import { Node, VISIBILITY_ACTIONS } from './node.ts';
 import { Prop } from '../script/props.ts';
 
 export const NODE_2D_RENDER_LAYERS = ['inherit', 'below', 'same', 'above'] as const;
@@ -16,36 +16,28 @@ export class Node2D extends Node.make({
     zAsRelative: Prop.bool({ default: true, group: 'Ordering' }),
     ySort: Prop.bool({ default: false, group: 'Ordering' }),
   },
-  actions: {
-    show: {
-      params: [],
-      description: 'Set visible to true.',
-      invoke(target) {
-        target.visible = true;
-      },
-    },
-    hide: {
-      params: [],
-      description: 'Set visible to false.',
-      invoke(target) {
-        target.visible = false;
-      },
-    },
-    toggleVisible: {
-      params: [],
-      description: 'Toggle visible between true and false.',
-      invoke(target) {
-        target.visible = !target.visible;
-      },
-    },
-  },
+  actions: VISIBILITY_ACTIONS,
 }) {
   get worldX(): number {
-    return this.#worldCoordinate('x');
+    let position = this.x;
+    for (let ancestor = this.parent; ancestor; ancestor = ancestor.parent) {
+      // oxlint-disable-next-line @nkzw/no-instanceof -- Only spatial ancestors contribute coordinates.
+      if (ancestor instanceof Node2D) {
+        position += ancestor.x;
+      }
+    }
+    return position;
   }
 
   get worldY(): number {
-    return this.#worldCoordinate('y');
+    let position = this.y;
+    for (let ancestor = this.parent; ancestor; ancestor = ancestor.parent) {
+      // oxlint-disable-next-line @nkzw/no-instanceof -- Only spatial ancestors contribute coordinates.
+      if (ancestor instanceof Node2D) {
+        position += ancestor.y;
+      }
+    }
+    return position;
   }
 
   get worldVisible(): boolean {
@@ -102,16 +94,5 @@ export class Node2D extends Node.make({
       }
     }
     return false;
-  }
-
-  #worldCoordinate(axis: 'x' | 'y'): number {
-    let position = this[axis];
-    for (let ancestor = this.parent; ancestor; ancestor = ancestor.parent) {
-      // oxlint-disable-next-line @nkzw/no-instanceof -- Only spatial ancestors contribute coordinates.
-      if (ancestor instanceof Node2D) {
-        position += ancestor[axis];
-      }
-    }
-    return position;
   }
 }
