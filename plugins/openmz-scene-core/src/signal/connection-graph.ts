@@ -93,7 +93,7 @@ function createConnectionListener(
  * Manages declarative signal-to-action connections owned by or bound to a `Node`.
  */
 export class NodeConnectionGraph {
-  static cleanupBrokenInSubtree(root: Node): void {
+  static cleanupBrokenInSubtree(root: Node): Array<unknown> | undefined {
     const mayVisitMultiple = getNodeChildrenInternal(root).length > 0;
     let checked: Set<ActiveConnectionRecord> | undefined;
     const scratchStart = brokenConnectionScratch.length;
@@ -133,17 +133,23 @@ export class NodeConnectionGraph {
         }
       }
     };
+    let errors: Array<unknown> | undefined;
     try {
       visit(root);
       for (let i = scratchStart; i < brokenConnectionScratch.length; i++) {
         const record = brokenConnectionScratch[i];
         if (!record.detached) {
-          record.unbind();
+          try {
+            record.unbind();
+          } catch (error) {
+            (errors ??= []).push(error);
+          }
         }
       }
     } finally {
       brokenConnectionScratch.length = scratchStart;
     }
+    return errors;
   }
 
   readonly #host: ConnectionGraphHost;

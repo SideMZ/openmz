@@ -163,7 +163,7 @@ Nodes support attaching custom behavior via `script: { source, props? }`, exposi
   - `res://` ESM modules: referenced in JSON as `{ "source": "res://scripts/secret-door.js", "props": { ... } }`, automatically preloaded via native `import()` during `loadScene()` / `preloadSceneRefs()` and map load/save restoration (compatible with NW.js `chrome-extension://` same-origin relative imports).
 - **Script Definition**: `defineScript({ target?, props?, signals?, setup?(ctx), onEnterTree?(ctx), onReady?(ctx), onUpdate?(ctx, dt), onExitTree?(ctx), actions? })`.
   - `props` reuse `Prop` / TypeBox schemas, validating values automatically and persisting with scenes and save files;
-  - `setup(ctx)` returns per-instance runtime state `ctx.state` (not persisted in saves);
+  - Loading a save restores children before running `setup(ctx)` to rebuild each instance’s `ctx.state`. Reuse persistent children by ID to retain their saved properties, for example `ctx.getNode('label') ?? ctx.node.addChild(new Node2D('label'))`.
   - Subscriptions created via `ctx.connect(...)` are automatically cleaned up on `detachScript()`;
   - Script-declared `signals` and `actions` plug directly into the `connections` lookup chain.
 

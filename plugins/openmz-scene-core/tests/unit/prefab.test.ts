@@ -90,6 +90,27 @@ describe('reusable scenes / prefabs', () => {
     expect(template.props.material.textures.base).toBe('oak');
   });
 
+  it('waits for dependencies when a public load joins a nested template read', async () => {
+    const scene = new Game_SceneCore();
+    const outer = 'res://outer.json';
+    const middle = 'res://middle.json';
+    const leaf = 'res://leaf.json';
+    scene.registerScene(outer, { id: 'outer', scene: middle });
+    const missing = new Error('missing leaf');
+    const read = vi.spyOn(ResourceManager, 'loadJson').mockImplementation(async (uri) => {
+      if (uri === middle) {
+        return { id: 'middle', scene: leaf };
+      }
+      throw missing;
+    });
+    const results = await Promise.allSettled([scene.loadScene(outer), scene.loadScene(middle)]);
+    expect(results).toEqual(Array.from({ length: 2 }, () => ({ status: 'rejected', reason: missing })));
+    expect(read.mock.calls.filter(([uri]) => uri === middle)).toHaveLength(1);
+
+    read.mockResolvedValue({ type: 'Node2D', id: 'leaf', props: {}, children: [] });
+    expect((await scene.loadScene(middle)).instantiate().type).toBe('Node2D');
+  });
+
   it('runs inherited script setup once with the final props and preserves the alias baseline', () => {
     const scene = new Game_SceneCore();
     const labels: Array<string> = [];
@@ -97,7 +118,9 @@ describe('reusable scenes / prefabs', () => {
       props: { label: Prop.string({ default: 'unnamed' }), count: Prop.int({ default: 2 }) },
       setup(ctx) {
         labels.push(ctx.props.label);
-        ctx.node.addChild(new Node2D('label'));
+        if (!ctx.getNode('label')) {
+          ctx.node.addChild(new Node2D('label'));
+        }
         expect(ctx.getNode('extra')).toBeDefined();
         return undefined;
       },
@@ -135,7 +158,10 @@ describe('reusable scenes / prefabs', () => {
     const saved = scene.serialize(tracked, { preserveInstances: true });
     const restored = scene.instantiate(saved, { trackInstance: true });
     expect(scene.serialize(restored, { preserveInstances: true })).toEqual(saved);
-    expect(scene.serialize(restored)).toEqual(scene.serialize(tracked));
+    const expanded = scene.serialize(tracked);
+    expect(scene.serialize(restored)).toEqual(expanded);
+    scene.clearScenes();
+    expect(scene.serialize(scene.instantiate(expanded))).toEqual(expanded);
   });
 
   it('round-trips edits to prefab structure by expanding the edited instance', () => {

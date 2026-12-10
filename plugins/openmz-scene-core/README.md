@@ -163,7 +163,7 @@ declare module './surface' {
   - `res://` ESM 模块：JSON 写 `{ "source": "res://scripts/secret-door.js", "props": { ... } }`，在 `loadScene()` / `preloadSceneRefs()` 与地图加载/读档阶段自动通过原生 `import()` 预加载（兼容 NW.js `chrome-extension://` 同源相对导入）。
 - **脚本结构**：`defineScript({ target?, props?, signals?, setup?(ctx), onEnterTree?(ctx), onReady?(ctx), onExitTree?(ctx), actions? })`。
   - `props` 复用 `Prop` / TypeBox schema，自动校验并随场景和存档持久化；
-  - `setup(ctx)` 返回每实例独立的运行时状态 `ctx.state`（不进存档）；
+  - 读档时先恢复子节点，再运行 `setup(ctx)` 重建每实例的 `ctx.state`。脚本创建持久子节点时按 ID 复用已有节点，例如 `ctx.getNode('label') ?? ctx.node.addChild(new Node2D('label'))`，以保留存档中的属性。
   - `ctx.connect(...)` 建立的监听在 `detachScript()` 时自动清理；
   - 脚本声明的 `signals` / `actions` 直接接入 `connections` 查找链。
 

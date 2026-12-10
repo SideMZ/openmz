@@ -48,14 +48,6 @@ function isViewHook(value: unknown): value is ViewHook {
   return typeof value === 'function';
 }
 
-function getPrototypeObject(target: unknown): object | null {
-  if (target === null || target === undefined) {
-    return null;
-  }
-  const proto: unknown = Object.getPrototypeOf(target);
-  return typeof proto === 'object' || typeof proto === 'function' ? proto : null;
-}
-
 export class NodeViewRegistry {
   readonly #hooks = new WeakMap<object, Map<string, Array<ViewHook>>>();
   #resolvedCache = new WeakMap<object, Map<string, ReadonlyArray<ViewHook>>>();
@@ -74,7 +66,7 @@ export class NodeViewRegistry {
   }
 
   #collect(node: Node, channel: string): ReadonlyArray<ViewHook> {
-    const nodeProto = getPrototypeObject(node);
+    const nodeProto = Reflect.getPrototypeOf(node);
     if (nodeProto !== null) {
       const cached = this.#resolvedCache.get(nodeProto)?.get(channel);
       if (cached !== undefined) {
@@ -83,7 +75,7 @@ export class NodeViewRegistry {
     }
     assertChannel(channel, 'Cannot bind node view');
     const hooks: Array<ViewHook> = [];
-    for (let proto: object | null = nodeProto; proto !== null; proto = getPrototypeObject(proto)) {
+    for (let proto: object | null = nodeProto; proto !== null; proto = Reflect.getPrototypeOf(proto)) {
       const own = this.#hooks.get(proto)?.get(channel);
       if (own) {
         hooks.unshift(...own);
@@ -115,7 +107,7 @@ export class NodeViewRegistry {
 export function validateNodeRegistration(node: NodeConstructor): void {
   const chain: Array<object> = [];
   let hasExtensions = false;
-  for (let proto: object | null = node.prototype; proto !== null; proto = getPrototypeObject(proto)) {
+  for (let proto: object | null = node.prototype; proto !== null; proto = Reflect.getPrototypeOf(proto)) {
     chain.push(proto);
     if (!hasExtensions && extensionMembers.has(proto)) {
       hasExtensions = true;

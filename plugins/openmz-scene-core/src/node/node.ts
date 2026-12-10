@@ -177,7 +177,7 @@ const readonlyChildren: ProxyHandler<Array<Node>> = {
   preventExtensions: () => false,
 };
 
-type TreeChange = { notify: () => void; sync: () => void };
+type TreeChange = { notify: () => void; sync: () => void; connectionErrors?: Array<unknown> };
 let pendingChanges: Array<TreeChange> | undefined;
 
 // Deliver nested edits to all subscribers in order before running lifecycle hooks.
@@ -191,6 +191,11 @@ function publishChange(change: TreeChange): void {
   let errors: Array<unknown> | undefined;
   try {
     for (const entry of changes) {
+      if (entry.connectionErrors) {
+        for (const error of entry.connectionErrors) {
+          (errors ??= []).push(error);
+        }
+      }
       try {
         entry.notify();
       } catch (error) {
@@ -952,24 +957,16 @@ export class Node {
     }
     // Static leaves/subtrees need no tick. Snapshot from the first updater-bearing branch:
     // its hooks can move siblings or install an onUpdate on a later leaf.
-    const children = this.#children;
-    if (!children) {
-      return;
-    }
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- The subtree count above includes an updating descendant.
+    const children = this.#children!;
     const count = children.length;
     let first = 0;
-    while (first < count) {
+    while (children[first].#subtreeUpdateCount === 0) {
       const child = children[first];
-      if (child.#subtreeUpdateCount > 0) {
-        break;
-      }
       if ((child.#flags & FLAG_IN_TREE) !== 0) {
         child.#lastUpdateTick = tick;
       }
       first++;
-    }
-    if (first >= count) {
-      return;
     }
     if (first === count - 1) {
       const child = children[first];
@@ -1138,19 +1135,21 @@ export class Node {
     if (child.#subtreeUpdateCount > 0) {
       this.#adjustSubtreeUpdateCount(-child.#subtreeUpdateCount);
     }
+    let connectionErrors: Array<unknown> | undefined;
     const childConnections = child.#subtreeConnectionCount;
     if (childConnections > 0) {
       this.#adjustSubtreeConnectionCount(-childConnections);
-      NodeConnectionGraph.cleanupBrokenInSubtree(child);
+      connectionErrors = NodeConnectionGraph.cleanupBrokenInSubtree(child);
     }
     this.#notifyChildrenChanged(child);
-    if (!pendingChanges && !this.#childRemovedSignal?.hasConnections()) {
+    if (!pendingChanges && !connectionErrors && !this.#childRemovedSignal?.hasConnections()) {
       if ((child.#flags & FLAG_IN_TREE) !== 0) {
         child.#syncTree();
       }
       return;
     }
     publishChange({
+      connectionErrors,
       notify: () => this.#childRemovedSignal?.emit(child),
       sync: () => child.#syncTree(),
     });

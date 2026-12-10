@@ -373,7 +373,9 @@ export class ResourceManager {
       const data = await task;
       immutableTemplates.add(data);
       const version = this.#preloadVersion;
-      if (preload && this.#pendingScenes.get(uri) === task) {
+      // A nested reader can already have published this same raw template.
+      const shouldPreload = preload && (this.#pendingScenes.get(uri) === task || this.#loadedScenes.get(uri) === data);
+      if (shouldPreload) {
         const pendingRefs = this.preloadSceneRefsIfNeeded(data, uri, options);
         if (pendingRefs) {
           await pendingRefs;
@@ -382,7 +384,7 @@ export class ResourceManager {
       if (this.#pendingScenes.get(uri) === task) {
         this.#loadedScenes.set(uri, data);
       }
-      if (preload && version === this.#preloadVersion && this.#loadedScenes.get(uri) === data) {
+      if (shouldPreload && version === this.#preloadVersion && this.#loadedScenes.get(uri) === data) {
         this.#preloadedScenes.add(uri);
       }
       return data;

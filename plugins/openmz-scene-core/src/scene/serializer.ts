@@ -92,6 +92,19 @@ interface PendingRootScript {
   afterSetup?: Array<() => void>;
 }
 
+function handleMissingOverride(
+  options: InstantiateOptions,
+  path: string,
+  scene: string,
+  context: ReadonlyArray<string | number>,
+): void {
+  if (typeof options.onMissingOverride === 'function') {
+    options.onMissingOverride(path, scene);
+  } else if (options.onMissingOverride !== 'ignore') {
+    throw new TypeError(`${context.join('')}: target node not found in scene "${scene}".`);
+  }
+}
+
 function diffProps(current: JsonObject, base: JsonObject): JsonObject | undefined {
   let diff: JsonObject | undefined;
   for (const key of Object.keys(current)) {
@@ -499,28 +512,22 @@ export class SceneSerializer {
         const overrideProps = data.overrides[targetPath];
         validateOverridePath(targetPath, pathSegments);
         const target = root.getNode(targetPath);
-        if (!target) {
+        if (target) {
+          this.#applyProps(target, target.getNodeConstructor(), overrideProps, pathSegments, fromReadOnlyTemplate);
+        } else if (merge && baseScript && !data.children?.some((child) => child.id === targetPath.split('/', 1)[0])) {
+          // Script-created descendants become available when the merged root script runs setup.
           const context = pathSegments.slice();
-          const resolveOverride = () => {
+          (merge.afterSetup ??= []).push(() => {
             const generated = root.getNode(targetPath);
             if (generated) {
               this.#applyProps(generated, generated.getNodeConstructor(), overrideProps, context, fromReadOnlyTemplate);
-            } else if (typeof options.onMissingOverride === 'function') {
-              options.onMissingOverride(targetPath, data.scene);
-            } else if (options.onMissingOverride !== 'ignore') {
-              throw new TypeError(`${context.join('')}: target node not found in scene "${data.scene}".`);
+            } else {
+              handleMissingOverride(options, targetPath, data.scene, context);
             }
-          };
-          if (merge && baseScript && !data.children?.some((child) => child.id === targetPath.split('/', 1)[0])) {
-            // Script-created descendants become available when the merged root script runs setup.
-            (merge.afterSetup ??= []).push(resolveOverride);
-          } else {
-            resolveOverride();
-          }
-          pathSegments.length -= 3;
-          continue;
+          });
+        } else {
+          handleMissingOverride(options, targetPath, data.scene, pathSegments);
         }
-        this.#applyProps(target, target.getNodeConstructor(), overrideProps, pathSegments, fromReadOnlyTemplate);
         pathSegments.length -= 3;
       }
     }

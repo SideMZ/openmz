@@ -100,6 +100,36 @@ describe('scene node tree', () => {
     expect(events).toEqual(['second', 'enter:second', 'ready:second']);
   });
 
+  it('finishes disconnecting, releasing and exiting a removed child when connection callbacks throw', () => {
+    const root = new Node2D('root');
+    const child = root.addChild(new Node2D('child'));
+    const update = vi.fn();
+    const exit = vi.fn();
+    child.onUpdate = update;
+    child.onExitTree = exit;
+    root.activateTree();
+    const released = vi.fn();
+    const view = new SceneTree2D({ bind: (node) => node.id, release: released, update() {} });
+    view.sync(root);
+    for (const action of ['hide', 'show']) {
+      root.connectAction({ from: 'child', signal: 'propertyChanged', to: '.', action });
+    }
+    root.connectionsChanged.connect(() => {
+      throw new Error('connection callback');
+    });
+    const removed = vi.fn();
+    root.childRemoved.connect(removed);
+    expect(() => root.removeChild(child)).toThrow(AggregateError);
+    expect(root.connections).toHaveLength(0);
+    expect(removed).toHaveBeenCalledExactlyOnceWith(child);
+    expect(exit).toHaveBeenCalledOnce();
+    child.updateTree(1);
+    expect(update).not.toHaveBeenCalled();
+    view.sync(root);
+    expect(released).toHaveBeenCalledExactlyOnceWith('child');
+    view.clear();
+  });
+
   it('activates a preassembled subtree explicitly and readies each node only once', () => {
     const events: Array<string> = [];
     const root = tracedNode('root', events);
@@ -304,6 +334,53 @@ describe('scene node tree', () => {
 
     treeA.clear();
     treeB.clear();
+  });
+
+  it('appends inside logical groups in preorder without revisiting unrelated branches', () => {
+    const root = new Node2D('root');
+    root.x = 10;
+    const groups = root.addChild(new Node('groups'));
+    const first = groups.addChild(new Node('first'));
+    const second = groups.addChild(new Node('second'));
+    const tail = root.addChild(new Node2D('tail'));
+    const view = new SceneTree2D({ bind: (node) => node, release() {}, update() {} });
+    view.sync(root);
+    const tailChildren = vi.spyOn(tail, GET_CHILDREN_INTERNAL);
+    first.addChild(new Node2D('a')).addChild(new Node2D('b'));
+    view.sync(root);
+    second.addChild(new Node2D('c'));
+    second.addChild(new Node2D('d'));
+    view.sync(root);
+    const host = SceneTree2DHost.forRoot(root);
+    expect(host.transforms.map((entry) => [entry.node.id, entry.subtreeEnd, entry.worldX])).toEqual([
+      ['root', 6, 10],
+      ['a', 3, 10],
+      ['b', 3, 10],
+      ['c', 4, 10],
+      ['d', 5, 10],
+      ['tail', 6, 10],
+    ]);
+    expect(tailChildren).not.toHaveBeenCalled();
+    view.clear();
+  });
+
+  it('updates overlapping spatial and ordering changes once and filters order-only notifications', () => {
+    const root = new Node2D('root');
+    const branch = root.addChild(new Node2D('branch'));
+    const leaf = branch.addChild(new Node2D('leaf'));
+    root.addChild(new Node2D('sibling'));
+    const update = vi.fn<(id: string) => void>();
+    const view = new SceneTree2D({ trackRenderOrder: false, bind: (node) => node.id, release() {}, update });
+    view.sync(root);
+    const leafX = vi.spyOn(leaf, 'x', 'get');
+    root.zIndex = 1;
+    branch.x = 2;
+    update.mockClear();
+    view.sync(root);
+    expect(leafX).toHaveBeenCalledOnce();
+    expect(update.mock.calls.map(([id]) => id)).toEqual(['branch', 'leaf']);
+    expect(SceneTree2DHost.forRoot(root).transforms.map((entry) => entry.worldZIndex)).toEqual([1, 1, 1, 1]);
+    view.clear();
   });
 
   it('updates only actually dirty nodes on disjoint edits without touching unchanged middle siblings', () => {

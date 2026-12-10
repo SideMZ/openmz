@@ -66,6 +66,21 @@ function drainSortedSpatials(source: Set<HostSpatialEntry>, target: Array<HostSp
   return target;
 }
 
+function drainSubtreeRoots(source: Set<HostSpatialEntry>, scratch: Array<HostSpatialEntry>): Array<HostSpatialEntry> {
+  const sorted = drainSortedSpatials(source, scratch);
+  // Preorder ranges are either disjoint or nested.
+  let end = 0;
+  let count = 0;
+  for (const entry of sorted) {
+    if (entry.index >= end) {
+      sorted[count++] = entry;
+      end = entry.subtreeEnd;
+    }
+  }
+  sorted.length = count;
+  return sorted;
+}
+
 const SPATIAL_PROPS = new Set(['x', 'y', 'visible']);
 const RENDER_ORDER_PROPS = new Set(['renderLayer', 'zIndex', 'zAsRelative', 'ySort']);
 const hostByRoot = new WeakMap<Node, SceneTree2DHost>();
@@ -95,7 +110,7 @@ export class SceneTree2DHost {
   #treeChanged = true;
   #pendingChange?: { readonly parent: Node; readonly children: Array<Node> };
   readonly #dirtyRenderOrder = new Set<HostSpatialEntry>();
-  readonly #dirtySubtrees = new Set<HostSpatialEntry>();
+  #dirtySubtrees = new Set<HostSpatialEntry>();
   #scratchSubtrees: Array<HostSpatialEntry> = [];
   #propertyConsumerCount = 0;
 
@@ -204,33 +219,41 @@ export class SceneTree2DHost {
       }
     }
 
-    if (this.#dirtySubtrees.size > 0) {
-      this.#drainDirtySubtrees(this.#dirtySubtrees, false);
+    if (this.#dirtyRenderOrder.size === 0) {
+      if (this.#dirtySubtrees.size > 0) {
+        this.#drainDirtySubtrees(this.#dirtySubtrees, false);
+      }
+      return;
     }
-    if (this.#dirtyRenderOrder.size > 0) {
+    if (this.#dirtySubtrees.size === 0) {
       this.#drainDirtySubtrees(this.#dirtyRenderOrder, true);
+      return;
     }
+    // Visit the union once. Spatial changes also notify consumers that ignore ordering.
+    const spatialChanges = this.#dirtySubtrees;
+    this.#dirtySubtrees = new Set();
+    for (const entry of spatialChanges) {
+      this.#dirtyRenderOrder.add(entry);
+    }
+    this.#drainDirtySubtrees(this.#dirtyRenderOrder, true, spatialChanges);
   }
 
-  #drainDirtySubtrees(dirtySubtrees: Set<HostSpatialEntry>, renderOrderOnly: boolean): void {
+  #drainDirtySubtrees(
+    dirtySubtrees: Set<HostSpatialEntry>,
+    renderOrderOnly: boolean,
+    spatialChanges?: ReadonlySet<HostSpatialEntry>,
+  ): void {
     if (dirtySubtrees.size === 1) {
       const [single] = dirtySubtrees;
       dirtySubtrees.clear();
-      this.#updateSpatialRange(single.index, single.subtreeEnd, renderOrderOnly);
+      this.#updateSpatialRange(single.index, single.subtreeEnd, renderOrderOnly, spatialChanges);
       return;
     }
-    const pending = drainSortedSpatials(dirtySubtrees, this.#scratchSubtrees);
+    const pending = drainSubtreeRoots(dirtySubtrees, this.#scratchSubtrees);
     this.#scratchSubtrees = [];
     try {
-      // Preorder ranges are either disjoint or nested. An updated ancestor covers its descendants.
-      let updatedEnd = 0;
-      for (let i = 0; i < pending.length; i++) {
-        const { index, subtreeEnd } = pending[i];
-        if (index < updatedEnd) {
-          continue;
-        }
-        updatedEnd = subtreeEnd;
-        this.#updateSpatialRange(index, subtreeEnd, renderOrderOnly);
+      for (const { index, subtreeEnd } of pending) {
+        this.#updateSpatialRange(index, subtreeEnd, renderOrderOnly, spatialChanges);
       }
     } finally {
       pending.length = 0;
@@ -238,10 +261,19 @@ export class SceneTree2DHost {
     }
   }
 
-  #updateSpatialRange(start: number, end: number, renderOrderOnly: boolean): void {
+  #updateSpatialRange(
+    start: number,
+    end: number,
+    renderOrderOnly: boolean,
+    spatialChanges?: ReadonlySet<HostSpatialEntry>,
+  ): void {
     const transforms = this.#transforms;
+    let spatialEnd = renderOrderOnly ? start : end;
     for (let i = start; i < end; i++) {
       const transform = transforms[i];
+      if (i >= spatialEnd && spatialChanges?.has(transform)) {
+        spatialEnd = transform.subtreeEnd;
+      }
       const { node, parent } = transform;
       const renderLayer = node.renderLayer;
       transform.worldX = (parent?.worldX ?? 0) + node.x;
@@ -261,7 +293,7 @@ export class SceneTree2DHost {
       transform.worldYSort = transform.sortWorldY !== undefined;
       transform.treeOrder = i;
       for (const consumer of this.#consumers) {
-        if (!renderOrderOnly || consumer.trackRenderOrder) {
+        if (i < spatialEnd || consumer.trackRenderOrder) {
           consumer.markDirty(transform);
         }
       }
@@ -332,6 +364,23 @@ export class SceneTree2DHost {
     spatial.subtreeEnd = baseOffset + inserted.length;
   }
 
+  // Spatial siblings already know their entire range. Only logical groups need a look inside.
+  #precedingSpatialEnd(siblings: ReadonlyArray<Node>, before: number): number | undefined {
+    for (let i = before - 1; i >= 0; i--) {
+      const sibling = siblings[i];
+      const spatial = this.#entries.get(sibling)?.spatial;
+      if (spatial) {
+        return spatial.subtreeEnd;
+      }
+      const children = getNodeChildrenInternal(sibling);
+      const end = this.#precedingSpatialEnd(children, children.length);
+      if (end !== undefined) {
+        return end;
+      }
+    }
+    return undefined;
+  }
+
   #syncIncremental(parent: Node, changed: ReadonlyArray<Node>): boolean {
     const child = changed[0];
     const parentEntry = this.#entries.get(parent);
@@ -378,9 +427,6 @@ export class SceneTree2DHost {
       return true;
     }
 
-    if (parent !== this.#root && !parentEntry.spatial) {
-      return false;
-    }
     const siblings = getNodeChildrenInternal(parent);
     const start = siblings.length - changed.length;
     for (let i = 0; i < changed.length; i++) {
@@ -388,9 +434,23 @@ export class SceneTree2DHost {
         return false;
       }
     }
-    const parentSpatial = parentEntry.spatial;
+    let parentSpatial = parentEntry.spatial;
     const transforms = this.#transforms;
-    const insertAt = parentSpatial ? parentSpatial.subtreeEnd : transforms.length;
+    let insertAt = parentSpatial?.subtreeEnd ?? transforms.length;
+    if (!parentSpatial && parent !== this.#root) {
+      let precedingEnd = this.#precedingSpatialEnd(siblings, start);
+      let group = parent;
+      while (!parentSpatial && group !== this.#root && group.parent) {
+        const ancestor = group.parent;
+        if (precedingEnd === undefined) {
+          const peers = getNodeChildrenInternal(ancestor);
+          precedingEnd = this.#precedingSpatialEnd(peers, peers.indexOf(group));
+        }
+        parentSpatial = this.#entries.get(ancestor)?.spatial;
+        group = ancestor;
+      }
+      insertAt = precedingEnd ?? (parentSpatial ? parentSpatial.index + 1 : 0);
+    }
     const inserted: Array<HostSpatialEntry> = [];
     for (const added of changed) {
       this.#visitIncremental(added, parentSpatial, insertAt, inserted, false);
@@ -665,12 +725,13 @@ export class SceneTree2D<T> {
     const dirtySubtrees = this.#slot.subtree?.pending;
     if (dirtySubtrees?.size) {
       const transforms = host.transforms;
-      for (const rootEntry of dirtySubtrees) {
-        for (let i = rootEntry.index; i < rootEntry.subtreeEnd; i++) {
+      const roots = drainSubtreeRoots(dirtySubtrees, this.#scratchDirtyEntries);
+      for (const { index, subtreeEnd } of roots) {
+        for (let i = index; i < subtreeEnd; i++) {
           this.#slot.markDirty(transforms[i]);
         }
       }
-      dirtySubtrees.clear();
+      roots.length = 0;
     }
 
     const dirtyAll = this.#slot.dirtyAll;
