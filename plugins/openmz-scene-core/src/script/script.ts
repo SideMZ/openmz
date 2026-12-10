@@ -2,6 +2,7 @@ import { Guard } from 'typebox/guard';
 import type { Node, NodeConstructor } from '../node/node.ts';
 import { cloneJsonFast, jsonEqual, setJsonProperty } from '../schema/schema.ts';
 import type { JsonObject, JsonValue, NodeScriptData } from '../schema/schema.ts';
+import { ON_SIGNAL_FINISHED } from '../signal/signal.ts';
 import type { NodeSignals, SignalConnectOptions, SignalListener } from '../signal/signal.ts';
 import { cloneExportDefault, resolvePropValidator } from './props.ts';
 import type { ExportedProps, NodeExports, ResolvedPropValidator } from './props.ts';
@@ -272,6 +273,23 @@ function compileScriptProps(propSchemas: NodeExports | undefined, source: string
   return compiledProps;
 }
 
+/** Snapshot template props for editor diffs without running user setup. */
+export function snapshotScriptData(script: NodeScriptData, def: AnyNodeScriptDef): NodeScriptData {
+  const { entries, defaultValues } = compileScriptProps(def.props, script.source);
+  if (!entries.length) {
+    return { source: script.source };
+  }
+  const props: JsonObject = {};
+  for (const { key, index, validator } of entries) {
+    const value =
+      script.props && globalThis.Object.hasOwn(script.props, key)
+        ? validator.validate(cloneJsonFast(script.props[key]), key, `script(${script.source})`)
+        : defaultValues[index];
+    setJsonProperty(props, key, cloneJsonFast(value));
+  }
+  return { source: script.source, props };
+}
+
 export class NodeScriptAttachment {
   readonly source: string;
   readonly def: AnyNodeScriptDef;
@@ -317,8 +335,13 @@ export class NodeScriptAttachment {
       if (!targetNode) {
         throw new TypeError(`script("${this.source}"): signal source "${String(sourceNodeOrPath)}" not found.`);
       }
-      const unbind = targetNode.connectDynamic(signal, listener, options);
       const cleanups = (this.#cleanups ??= new Set());
+      const unbind = targetNode.connectDynamic(signal, listener, {
+        ...options,
+        [ON_SIGNAL_FINISHED]: () => {
+          cleanups.delete(unbind);
+        },
+      });
       cleanups.add(unbind);
       return () => {
         if (this.#cleanups?.delete(unbind)) {

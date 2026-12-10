@@ -31,7 +31,7 @@ import type {
   SignalConnectionData,
 } from '../schema/schema.ts';
 import { getCompiledExportPlan } from '../script/define-node.ts';
-import { validateNodeScriptDefAtPath } from '../script/script.ts';
+import { snapshotScriptData, validateNodeScriptDefAtPath } from '../script/script.ts';
 import type { AnyNodeScriptDef } from '../script/script.ts';
 import type { NodeRegistry } from './registry.ts';
 
@@ -82,12 +82,15 @@ interface PendingConnectionBatch {
   readonly node: Node;
   readonly connections: ReadonlyArray<SignalConnectionData>;
   readonly pathSegments: ReadonlyArray<string | number>;
-  readonly trusted: boolean;
   readonly clone: boolean;
 }
 
 const EMPTY_INSTANTIATE_OPTIONS: InstantiateOptions = Object.freeze({});
-const templateHasConnectionsCache = new WeakMap<SceneNodeData, boolean>();
+interface PendingRootScript {
+  readonly source: string;
+  script?: NodeScriptData;
+  afterSetup?: Array<() => void>;
+}
 
 function diffProps(current: JsonObject, base: JsonObject): JsonObject | undefined {
   let diff: JsonObject | undefined;
@@ -99,29 +102,6 @@ function diffProps(current: JsonObject, base: JsonObject): JsonObject | undefine
     }
   }
   return diff;
-}
-
-function hasAnyConnections(node: SceneNodeData): boolean {
-  if (node.connections && node.connections.length > 0) {
-    return true;
-  }
-  if (node.children) {
-    for (let i = 0; i < node.children.length; i++) {
-      if (hasAnyConnections(node.children[i])) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function hasAnyConnectionsCached(node: SceneNodeData): boolean {
-  let cached = templateHasConnectionsCache.get(node);
-  if (cached === undefined) {
-    cached = hasAnyConnections(node);
-    templateHasConnectionsCache.set(node, cached);
-  }
-  return cached;
 }
 
 export class PackedScene {
@@ -249,6 +229,20 @@ export class SceneSerializer {
     }
   }
 
+  #resolveScript(
+    script: NodeScriptData,
+    pathSegments: ReadonlyArray<string | number>,
+    options: InstantiateOptions,
+  ): AnyNodeScriptDef {
+    const def = options.resolveScript ? options.resolveScript(script.source) : ResourceManager.getScript(script.source);
+    if (!def) {
+      throw new TypeError(
+        `${pathSegments.join('')}: script "${script.source}" is not loaded. Call loadScript() or registerScript() first.`,
+      );
+    }
+    return options.resolveScript ? validateNodeScriptDefAtPath(def, pathSegments) : def;
+  }
+
   #applyScript(
     node: Node,
     script: NodeScriptData,
@@ -257,13 +251,7 @@ export class SceneSerializer {
     cloneNonFresh: boolean,
     baseScriptProps?: JsonObject,
   ): void {
-    const def = options.resolveScript ? options.resolveScript(script.source) : ResourceManager.getScript(script.source);
-    if (!def) {
-      throw new TypeError(
-        `${pathSegments.join('')}: script "${script.source}" is not loaded. Call loadScript() or registerScript() first.`,
-      );
-    }
-    const validated = options.resolveScript ? validateNodeScriptDefAtPath(def, pathSegments) : def;
+    const validated = this.#resolveScript(script, pathSegments, options);
     const existingProps =
       baseScriptProps ?? (node.scriptSource === script.source ? getValidatedNodeScriptProps(node) : undefined);
     const mergedProps = existingProps ? { ...existingProps, ...script.props } : script.props;
@@ -274,17 +262,12 @@ export class SceneSerializer {
     node: Node,
     connections: ReadonlyArray<SignalConnectionData>,
     pathSegments: ReadonlyArray<string | number>,
-    trusted: boolean,
     clone: boolean,
   ): void {
     for (let i = 0; i < connections.length; i++) {
       const connection = connections[i];
       try {
-        if (trusted) {
-          connectValidatedNodeAction(node, clone ? copyValidatedConnection(connection) : connection);
-        } else {
-          node.connectAction(connection);
-        }
+        connectValidatedNodeAction(node, clone ? copyValidatedConnection(connection) : connection);
       } catch (error) {
         if (error instanceof TypeError) {
           throw new TypeError(`${pathSegments.join('')}.connections[${i}]: ${error.message}`, { cause: error });
@@ -333,20 +316,28 @@ export class SceneSerializer {
     return this.#collectProps(node, false, base);
   }
 
-  #snapshotOwnedDescendants(root: Node): Map<Node, OwnedNodeSnapshot> {
+  #snapshotOwnedDescendants(
+    root: Node,
+    beforeSetup?: ReadonlyMap<Node, OwnedNodeSnapshot>,
+    extraChildren?: ReadonlySet<Node>,
+  ): Map<Node, OwnedNodeSnapshot> {
     const ownedNodes = new Map<Node, OwnedNodeSnapshot>();
     const visit = (parent: Node, prefix: string): void => {
       const children = getNodeChildrenInternal(parent);
       for (let index = 0; index < children.length; index++) {
         const child = children[index];
+        if (extraChildren?.has(child)) {
+          continue;
+        }
+        const previous = beforeSetup?.get(child);
         const relPath = prefix ? `${prefix}/${child.id}` : child.id;
         ownedNodes.set(child, {
           path: relPath,
           parent,
           index,
           childCount: getNodeChildrenInternal(child).length,
-          baseProps: this.#serializeProps(child, true),
-          script: child.getScriptData(),
+          baseProps: previous?.baseProps ?? this.#serializeProps(child, true),
+          script: previous ? previous.script : child.getScriptData(),
           connections: child.connections,
         });
         visit(child, relPath);
@@ -364,17 +355,9 @@ export class SceneSerializer {
   instantiateParsed(data: SceneNodeData, options?: InstantiateOptions): Node {
     const pendingConnections: Array<PendingConnectionBatch> = [];
     const pathSegments: Array<string | number> = ['$'];
-    const root = this.#restore(
-      data,
-      pathSegments,
-      options ?? EMPTY_INSTANTIATE_OPTIONS,
-      [],
-      pendingConnections,
-      false,
-      true,
-    );
+    const root = this.#restore(data, pathSegments, options ?? EMPTY_INSTANTIATE_OPTIONS, [], pendingConnections, false);
     for (const entry of pendingConnections) {
-      this.#applyConnections(entry.node, entry.connections, entry.pathSegments, entry.trusted, entry.clone);
+      this.#applyConnections(entry.node, entry.connections, entry.pathSegments, entry.clone);
     }
     return root;
   }
@@ -386,8 +369,7 @@ export class SceneSerializer {
     stack: Array<string>,
     pendingConnections: Array<PendingConnectionBatch>,
     fromReadOnlyTemplate: boolean,
-    trustedData: boolean,
-    skipRootScript = false,
+    deferredScript?: PendingRootScript,
     overrideId?: string,
   ): Node {
     if (isSceneInstanceData(data)) {
@@ -398,7 +380,7 @@ export class SceneSerializer {
         stack,
         pendingConnections,
         fromReadOnlyTemplate,
-        trustedData,
+        deferredScript,
         overrideId,
       );
     }
@@ -411,19 +393,13 @@ export class SceneSerializer {
     for (let i = 0; i < data.children.length; i++) {
       pathSegments.push('.children[', i, ']');
       node.addChild(
-        this.#restore(
-          data.children[i],
-          pathSegments,
-          options,
-          stack,
-          pendingConnections,
-          fromReadOnlyTemplate,
-          trustedData,
-        ),
+        this.#restore(data.children[i], pathSegments, options, stack, pendingConnections, fromReadOnlyTemplate),
       );
       pathSegments.length -= 3;
     }
-    if (data.script && !skipRootScript) {
+    if (data.script && deferredScript?.source === data.script.source) {
+      deferredScript.script = data.script;
+    } else if (data.script) {
       pathSegments.push('.script');
       this.#applyScript(node, data.script, pathSegments, options, fromReadOnlyTemplate);
       pathSegments.pop();
@@ -433,7 +409,6 @@ export class SceneSerializer {
         node,
         connections: data.connections,
         pathSegments: pathSegments.slice(),
-        trusted: trustedData,
         clone: fromReadOnlyTemplate,
       });
     }
@@ -447,7 +422,7 @@ export class SceneSerializer {
     stack: Array<string>,
     pendingConnections: Array<PendingConnectionBatch>,
     fromReadOnlyTemplate: boolean,
-    trustedData: boolean,
+    deferredScript?: PendingRootScript,
     overrideId?: string,
   ): Node {
     if (stack.includes(data.scene)) {
@@ -455,21 +430,20 @@ export class SceneSerializer {
         `${pathSegments.join('')}: circular scene reference "${[...stack, data.scene].join(' -> ')}".`,
       );
     }
-    const templateFromCache = !options.resolveScene;
-    const template = options.resolveScene ? options.resolveScene(data.scene) : peekSceneTemplate(data.scene);
-    if (!template) {
+    const resolved = options.resolveScene ? options.resolveScene(data.scene) : peekSceneTemplate(data.scene);
+    if (!resolved) {
       throw new TypeError(
         `${pathSegments.join('')}: scene "${data.scene}" is not loaded. Call loadScene() or registerScene() first.`,
       );
     }
+    const template = options.resolveScene ? readSceneData(resolved) : resolved;
     const nodeId = overrideId ?? data.id;
-    const deferredBaseScript =
-      !options.trackInstance &&
-      data.script &&
-      !isSceneInstanceData(template) &&
-      template.script?.source === data.script.source &&
-      !(templateFromCache ? hasAnyConnectionsCached(template) : hasAnyConnections(template))
-        ? template.script
+    // A chain of aliases can override the same root script. Only its outermost owner runs setup.
+    const forward = deferredScript && (!data.script || deferredScript.source === data.script.source);
+    const merge: PendingRootScript | undefined = forward
+      ? deferredScript
+      : data.script
+        ? { source: data.script.source }
         : undefined;
     const instanceConnections: Array<PendingConnectionBatch> = [];
     pathSegments.push('<', data.scene, '>');
@@ -482,29 +456,35 @@ export class SceneSerializer {
         options,
         stack,
         instanceConnections,
-        templateFromCache,
-        templateFromCache,
-        Boolean(deferredBaseScript),
+        !options.resolveScene,
+        merge,
         nodeId,
       );
     } finally {
       stack.pop();
     }
     pathSegments.length -= 3;
-    for (const entry of instanceConnections) {
-      this.#applyConnections(entry.node, entry.connections, entry.pathSegments, entry.trusted, entry.clone);
+    const baseScript = merge?.script;
+    if (!baseScript) {
+      for (const entry of instanceConnections) {
+        this.#applyConnections(entry.node, entry.connections, entry.pathSegments, entry.clone);
+      }
     }
 
-    if (options.trackInstance) {
-      this.#instances.set(root, {
-        scene: data.scene,
-        baseProps: this.#serializeProps(root, true),
-        baseScript: root.getScriptData(),
-        baseConnections: root.connections,
-        ownedNodes: this.#snapshotOwnedDescendants(root),
-      });
-    } else {
-      this.#instances.set(root, data.scene);
+    const record =
+      options.trackInstance && overrideId === undefined
+        ? {
+            scene: data.scene,
+            baseProps: this.#serializeProps(root, true),
+            baseScript: baseScript
+              ? snapshotScriptData(baseScript, this.#resolveScript(baseScript, pathSegments, options))
+              : root.getScriptData(),
+            baseConnections: root.connections,
+            ownedNodes: this.#snapshotOwnedDescendants(root),
+          }
+        : undefined;
+    if (overrideId === undefined) {
+      this.#instances.set(root, record ?? data.scene);
     }
 
     if (data.props) {
@@ -512,19 +492,30 @@ export class SceneSerializer {
       this.#applyProps(root, root.getNodeConstructor(), data.props, pathSegments, fromReadOnlyTemplate);
       pathSegments.pop();
     }
+    const inheritedOverrides = merge?.afterSetup?.length ?? 0;
     if (data.overrides) {
-      const onMissing = options.onMissingOverride ?? 'throw';
       for (const targetPath of Object.keys(data.overrides)) {
         pathSegments.push('.overrides["', targetPath, '"]');
         const overrideProps = data.overrides[targetPath];
         validateOverridePath(targetPath, pathSegments);
         const target = root.getNode(targetPath);
         if (!target) {
-          if (onMissing === 'throw') {
-            throw new TypeError(`${pathSegments.join('')}: target node not found in scene "${data.scene}".`);
-          }
-          if (typeof onMissing === 'function') {
-            onMissing(targetPath, data.scene);
+          const context = pathSegments.slice();
+          const resolveOverride = () => {
+            const generated = root.getNode(targetPath);
+            if (generated) {
+              this.#applyProps(generated, generated.getNodeConstructor(), overrideProps, context, fromReadOnlyTemplate);
+            } else if (typeof options.onMissingOverride === 'function') {
+              options.onMissingOverride(targetPath, data.scene);
+            } else if (options.onMissingOverride !== 'ignore') {
+              throw new TypeError(`${context.join('')}: target node not found in scene "${data.scene}".`);
+            }
+          };
+          if (merge && baseScript && !data.children?.some((child) => child.id === targetPath.split('/', 1)[0])) {
+            // Script-created descendants become available when the merged root script runs setup.
+            (merge.afterSetup ??= []).push(resolveOverride);
+          } else {
+            resolveOverride();
           }
           pathSegments.length -= 3;
           continue;
@@ -533,41 +524,67 @@ export class SceneSerializer {
         pathSegments.length -= 3;
       }
     }
+    const extraChildren = record && baseScript && data.children?.length ? new Set<Node>() : undefined;
     if (data.children) {
       for (let i = 0; i < data.children.length; i++) {
         pathSegments.push('.children[', i, ']');
-        root.addChild(
-          this.#restore(
-            data.children[i],
-            pathSegments,
-            options,
-            stack,
-            pendingConnections,
-            fromReadOnlyTemplate,
-            trustedData,
-          ),
+        const child = this.#restore(
+          data.children[i],
+          pathSegments,
+          options,
+          stack,
+          pendingConnections,
+          fromReadOnlyTemplate,
         );
+        root.addChild(child);
+        extraChildren?.add(child);
         pathSegments.length -= 3;
       }
     }
-    if (data.script) {
+    if (forward && merge) {
+      if (data.script) {
+        merge.script = baseScript
+          ? { source: data.script.source, props: { ...baseScript.props, ...data.script.props } }
+          : data.script;
+      }
+      if (baseScript) {
+        for (const entry of instanceConnections) {
+          pendingConnections.push(entry);
+        }
+      }
+    } else if (data.script) {
       pathSegments.push('.script');
       this.#applyScript(
         root,
         data.script,
         pathSegments,
         options,
-        fromReadOnlyTemplate || Boolean(deferredBaseScript && templateFromCache),
-        deferredBaseScript?.props,
+        fromReadOnlyTemplate || Boolean(baseScript),
+        baseScript?.props,
       );
       pathSegments.pop();
+      if (baseScript) {
+        for (const entry of instanceConnections) {
+          this.#applyConnections(entry.node, entry.connections, entry.pathSegments, entry.clone);
+        }
+        const overrides = merge?.afterSetup ?? [];
+        for (let i = 0; i < inheritedOverrides; i++) {
+          overrides[i]();
+        }
+        if (record) {
+          record.baseConnections = root.connections;
+          record.ownedNodes = this.#snapshotOwnedDescendants(root, record.ownedNodes, extraChildren);
+        }
+        for (let i = inheritedOverrides; i < overrides.length; i++) {
+          overrides[i]();
+        }
+      }
     }
     if (data.connections && data.connections.length > 0) {
       pendingConnections.push({
         node: root,
         connections: data.connections,
         pathSegments: pathSegments.slice(),
-        trusted: trustedData,
         clone: fromReadOnlyTemplate,
       });
     }

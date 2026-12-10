@@ -60,6 +60,84 @@ afterEach(() => {
 });
 
 describe('reusable scenes / prefabs', () => {
+  it('isolates loaded scene data and custom resolver templates from callers and other instances', async () => {
+    const scene = new Game_SceneCore();
+    const uri = 'res://surface.json';
+    const Surface = Node.make({
+      type: 'Surface',
+      exports: { material: Prop.meta(material2DSchema, { default: { textures: {} } }) },
+    });
+    scene.register(Surface);
+    const template = {
+      type: 'Surface',
+      id: 'surface',
+      children: [],
+      props: { material: { textures: { base: 'oak' } } },
+    };
+    scene.registerScene(uri, template);
+    for (const data of [await ResourceManager.loadSceneData(uri), await ResourceManager.loadOptionalSceneData(uri)]) {
+      assert.isDefined(data);
+      data.id = 'edited';
+    }
+    expect(scene.getScene(uri)?.id).toBe('surface');
+    const resolver = { resolveScene: () => template };
+    const first = scene.instantiate({ id: 'a', scene: uri }, resolver);
+    const second = scene.instantiate({ id: 'b', scene: uri }, resolver);
+    assert.instanceOf(first, Surface);
+    assert.instanceOf(second, Surface);
+    first.material.textures.base = 'pine';
+    expect(second.material.textures.base).toBe('oak');
+    expect(template.props.material.textures.base).toBe('oak');
+  });
+
+  it('runs inherited script setup once with the final props and preserves the alias baseline', () => {
+    const scene = new Game_SceneCore();
+    const labels: Array<string> = [];
+    const script = defineScript({
+      props: { label: Prop.string({ default: 'unnamed' }), count: Prop.int({ default: 2 }) },
+      setup(ctx) {
+        labels.push(ctx.props.label);
+        ctx.node.addChild(new Node2D('label'));
+        expect(ctx.getNode('extra')).toBeDefined();
+        return undefined;
+      },
+      actions: { ping() {} },
+    });
+    scene.registerScript('ui', script);
+    scene.registerScene('res://base.json', {
+      type: 'Node',
+      id: 'view',
+      props: {},
+      children: [],
+      script: { source: 'ui' },
+      connections: [{ from: 'label', signal: 'propertyChanged', to: '.', action: 'ping' }],
+    });
+    scene.registerScene('res://alias.json', {
+      id: 'alias',
+      scene: 'res://base.json',
+      script: { source: 'ui', props: { label: 'alias' } },
+    });
+    const data = {
+      id: 'view',
+      scene: 'res://alias.json',
+      script: { source: 'ui', props: { label: 'custom' } },
+      children: [{ id: 'extra', type: 'Node', props: {}, children: [] }],
+    };
+    const tracked = scene.instantiate(data, { trackInstance: true });
+    const live = scene.instantiate(data);
+    expect(labels).toEqual(['custom', 'custom']);
+    expect(scene.serialize(tracked)).toEqual(scene.serialize(live));
+    expect(tracked.connections).toHaveLength(1);
+    expect(scene.serialize(tracked, { preserveInstances: true })).toEqual(data);
+    const label = tracked.getNode('label');
+    assert.instanceOf(label, Node2D);
+    label.x = 14;
+    const saved = scene.serialize(tracked, { preserveInstances: true });
+    const restored = scene.instantiate(saved, { trackInstance: true });
+    expect(scene.serialize(restored, { preserveInstances: true })).toEqual(saved);
+    expect(scene.serialize(restored)).toEqual(scene.serialize(tracked));
+  });
+
   it('round-trips edits to prefab structure by expanding the edited instance', () => {
     const scene = createSceneCore();
     const uri = 'res://oak.json';

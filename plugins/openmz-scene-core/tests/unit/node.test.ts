@@ -79,11 +79,25 @@ describe('scene node tree', () => {
     root.addChild(new Node2D('bad'));
     root.addChild(new Node2D('later'));
     expect(() => bad.sync(root)).toThrow('bad view');
-    // Confirm the spy actively observes full rebuilds when tail fast-path cannot apply.
-    expect(reads).toHaveBeenCalledTimes(1);
+    expect(reads).not.toHaveBeenCalled();
     good.sync(root);
     expect(updates.mock.calls.map(([id]) => id)).toEqual(['bad', 'later']);
     good.clear();
+  });
+
+  it('delivers queued additions before ready even when an earlier notification fails', () => {
+    const root = new Node('root');
+    const events: Array<string> = [];
+    root.activateTree();
+    root.childAdded.connect((child) => {
+      if (child.id === 'first') {
+        root.addChild(tracedNode('second', events));
+        throw new Error('listener failed');
+      }
+      events.push(child.id);
+    });
+    expect(() => root.addChild(new Node('first'))).toThrow('listener failed');
+    expect(events).toEqual(['second', 'enter:second', 'ready:second']);
   });
 
   it('activates a preassembled subtree explicitly and readies each node only once', () => {

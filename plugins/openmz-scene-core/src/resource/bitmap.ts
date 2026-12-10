@@ -28,8 +28,14 @@ export function installBitmapLoading(): void {
   };
 }
 
+export function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException('Resource load aborted.', 'AbortError');
+  }
+}
+
 export function loadBitmap(url: string, signal: AbortSignal): Promise<Bitmap> {
-  signal.throwIfAborted();
+  throwIfAborted(signal);
   const bitmap = ImageManager.loadBitmapFromUrl(url);
   if (bitmap.isReady()) {
     return Promise.resolve(bitmap);

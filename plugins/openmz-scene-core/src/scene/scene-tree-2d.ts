@@ -22,6 +22,8 @@ interface TreeView<T> {
   /** Changes to these properties also affect bindings on descendant nodes. */
   subtreeProperties?: ReadonlySet<string>;
   trackOrder?: boolean;
+  /** Receive updates for renderLayer, zIndex, zAsRelative and ySort changes. */
+  trackRenderOrder?: boolean;
 }
 
 interface HostSpatialEntry extends WorldTransform {
@@ -39,6 +41,7 @@ interface HostNodeEntry {
 
 interface HostConsumerSlot {
   readonly trackOrder: boolean;
+  readonly trackRenderOrder: boolean;
   dirtyAll: boolean;
   dirtyEntries: Set<HostSpatialEntry>;
   markDirty(spatial: HostSpatialEntry): void;
@@ -63,7 +66,8 @@ function drainSortedSpatials(source: Set<HostSpatialEntry>, target: Array<HostSp
   return target;
 }
 
-const SPATIAL_PROPS = new Set<string>(['x', 'y', 'visible', 'renderLayer', 'zIndex', 'zAsRelative', 'ySort']);
+const SPATIAL_PROPS = new Set(['x', 'y', 'visible']);
+const RENDER_ORDER_PROPS = new Set(['renderLayer', 'zIndex', 'zAsRelative', 'ySort']);
 const hostByRoot = new WeakMap<Node, SceneTree2DHost>();
 
 /**
@@ -89,7 +93,8 @@ export class SceneTree2DHost {
   #epoch = 0;
   #layoutRevision = 0;
   #treeChanged = true;
-  #pendingChange?: { readonly parent: Node; readonly child: Node };
+  #pendingChange?: { readonly parent: Node; readonly children: Array<Node> };
+  readonly #dirtyRenderOrder = new Set<HostSpatialEntry>();
   readonly #dirtySubtrees = new Set<HostSpatialEntry>();
   #scratchSubtrees: Array<HostSpatialEntry> = [];
   #propertyConsumerCount = 0;
@@ -98,7 +103,13 @@ export class SceneTree2DHost {
     this.#root = root;
     this.#observer = {
       onChildrenChanged: (node, child) => {
-        this.#pendingChange = this.#treeChanged ? undefined : { parent: node, child };
+        if (!this.#treeChanged) {
+          this.#pendingChange = { parent: node, children: [child] };
+        } else if (this.#pendingChange?.parent === node && child.parent === node) {
+          this.#pendingChange.children.push(child);
+        } else {
+          this.#pendingChange = undefined;
+        }
         this.#treeChanged = true;
       },
       onPropertyChanged: (node, property) => {
@@ -108,6 +119,10 @@ export class SceneTree2DHost {
         }
         if (SPATIAL_PROPS.has(property)) {
           this.#dirtySubtrees.add(spatial);
+          return;
+        }
+        if (RENDER_ORDER_PROPS.has(property)) {
+          this.#dirtyRenderOrder.add(spatial);
           return;
         }
         if (this.#propertyConsumerCount === 0) {
@@ -180,7 +195,7 @@ export class SceneTree2DHost {
       this.#treeChanged = false;
       const change = this.#pendingChange;
       this.#pendingChange = undefined;
-      if (!change || !this.#syncIncremental(change.parent, change.child)) {
+      if (!change || !this.#syncIncremental(change.parent, change.children)) {
         this.#epoch++;
         this.#transforms.length = 0;
         this.#visit(this.#root, undefined);
@@ -190,15 +205,18 @@ export class SceneTree2DHost {
     }
 
     if (this.#dirtySubtrees.size > 0) {
-      this.#drainDirtySubtrees(this.#dirtySubtrees);
+      this.#drainDirtySubtrees(this.#dirtySubtrees, false);
+    }
+    if (this.#dirtyRenderOrder.size > 0) {
+      this.#drainDirtySubtrees(this.#dirtyRenderOrder, true);
     }
   }
 
-  #drainDirtySubtrees(dirtySubtrees: Set<HostSpatialEntry>): void {
+  #drainDirtySubtrees(dirtySubtrees: Set<HostSpatialEntry>, renderOrderOnly: boolean): void {
     if (dirtySubtrees.size === 1) {
       const [single] = dirtySubtrees;
       dirtySubtrees.clear();
-      this.#updateSpatialRange(single.index, single.subtreeEnd);
+      this.#updateSpatialRange(single.index, single.subtreeEnd, renderOrderOnly);
       return;
     }
     const pending = drainSortedSpatials(dirtySubtrees, this.#scratchSubtrees);
@@ -212,7 +230,7 @@ export class SceneTree2DHost {
           continue;
         }
         updatedEnd = subtreeEnd;
-        this.#updateSpatialRange(index, subtreeEnd);
+        this.#updateSpatialRange(index, subtreeEnd, renderOrderOnly);
       }
     } finally {
       pending.length = 0;
@@ -220,7 +238,7 @@ export class SceneTree2DHost {
     }
   }
 
-  #updateSpatialRange(start: number, end: number): void {
+  #updateSpatialRange(start: number, end: number, renderOrderOnly: boolean): void {
     const transforms = this.#transforms;
     for (let i = start; i < end; i++) {
       const transform = transforms[i];
@@ -242,7 +260,11 @@ export class SceneTree2DHost {
       }
       transform.worldYSort = transform.sortWorldY !== undefined;
       transform.treeOrder = i;
-      this.#markEntryDirtyForConsumers(transform);
+      for (const consumer of this.#consumers) {
+        if (!renderOrderOnly || consumer.trackRenderOrder) {
+          consumer.markDirty(transform);
+        }
+      }
     }
   }
 
@@ -310,13 +332,14 @@ export class SceneTree2DHost {
     spatial.subtreeEnd = baseOffset + inserted.length;
   }
 
-  #syncIncremental(parent: Node, child: Node): boolean {
+  #syncIncremental(parent: Node, changed: ReadonlyArray<Node>): boolean {
+    const child = changed[0];
     const parentEntry = this.#entries.get(parent);
     if (!parentEntry) {
       return false;
     }
 
-    if (!child.parent) {
+    if (!child.parent && changed.length === 1) {
       const entry = this.#entries.get(child);
       if (!entry) {
         return false;
@@ -355,21 +378,23 @@ export class SceneTree2DHost {
       return true;
     }
 
-    if (child.parent !== parent || this.#entries.has(child)) {
-      return false;
-    }
     if (parent !== this.#root && !parentEntry.spatial) {
       return false;
     }
     const siblings = getNodeChildrenInternal(parent);
-    if (siblings[siblings.length - 1] !== child) {
-      return false;
+    const start = siblings.length - changed.length;
+    for (let i = 0; i < changed.length; i++) {
+      if (siblings[start + i] !== changed[i] || this.#entries.has(changed[i])) {
+        return false;
+      }
     }
     const parentSpatial = parentEntry.spatial;
     const transforms = this.#transforms;
     const insertAt = parentSpatial ? parentSpatial.subtreeEnd : transforms.length;
     const inserted: Array<HostSpatialEntry> = [];
-    this.#visitIncremental(child, parentSpatial, insertAt, inserted, false);
+    for (const added of changed) {
+      this.#visitIncremental(added, parentSpatial, insertAt, inserted, false);
+    }
     const addedCount = inserted.length;
     if (addedCount > 0) {
       if (insertAt === transforms.length) {
@@ -392,12 +417,6 @@ export class SceneTree2DHost {
       }
     }
     return true;
-  }
-
-  #markEntryDirtyForConsumers(spatial: HostSpatialEntry): void {
-    for (const consumer of this.#consumers) {
-      consumer.markDirty(spatial);
-    }
   }
 
   #markOrderDirtyForConsumers(spatial: HostSpatialEntry): void {
@@ -484,6 +503,7 @@ export class SceneTree2DHost {
       removeNodeInternalObserver(entry.node, this.#observer);
       if (entry.spatial) {
         this.#dirtySubtrees.delete(entry.spatial);
+        this.#dirtyRenderOrder.delete(entry.spatial);
         for (const consumer of this.#consumers) {
           consumer.dirtyEntries.delete(entry.spatial);
           consumer.subtree?.pending.delete(entry.spatial);
@@ -512,6 +532,7 @@ export class SceneTree2DHost {
     this.#layoutRevision++;
     this.#invalidate();
     this.#dirtySubtrees.clear();
+    this.#dirtyRenderOrder.clear();
   }
 }
 
@@ -534,6 +555,7 @@ export class SceneTree2D<T> {
     this.#view = view;
     this.#slot = {
       trackOrder: view.trackOrder ?? true,
+      trackRenderOrder: view.trackRenderOrder ?? true,
       dirtyAll: false,
       dirtyEntries: new Set(),
       markDirty: (spatial) => {

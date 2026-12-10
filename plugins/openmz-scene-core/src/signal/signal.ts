@@ -1,4 +1,8 @@
+/** @internal Release an attachment's cleanup when the subscription finishes. */
+export const ON_SIGNAL_FINISHED = Symbol('onSignalFinished');
+
 export interface SignalConnectOptions {
+  readonly [ON_SIGNAL_FINISHED]?: () => void;
   readonly oneShot?: boolean;
   readonly deferred?: boolean;
 }
@@ -71,6 +75,8 @@ interface ListenerEntry<Args extends Array<unknown>> {
   deferred: boolean;
   active: boolean;
   cancelled: boolean;
+  onFinished?: Array<() => void>;
+  pendingDeliveries?: number;
 }
 
 const deferredQueue: Array<(() => void) | undefined> = [];
@@ -121,7 +127,18 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(
   let cachedEntries: Array<ListenerEntry<Args>> | undefined;
   let pendingOneShots: Map<SignalListener<Args>, Set<ListenerEntry<Args>>> | undefined;
 
+  let scopedEntries: Set<ListenerEntry<Args>> | undefined;
   let clearGeneration = 0;
+
+  function releaseScopes(entry: ListenerEntry<Args>): void {
+    if (entry.onFinished) {
+      for (const finish of entry.onFinished) {
+        finish();
+      }
+      entry.onFinished = undefined;
+      scopedEntries?.delete(entry);
+    }
+  }
 
   function demoteEntries(map: Map<SignalListener<Args>, ListenerEntry<Args>>): void {
     single = map.values().next().value;
@@ -146,6 +163,7 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(
   }
 
   function unbindEntry(entry: ListenerEntry<Args>): void {
+    releaseScopes(entry);
     entry.cancelled = true;
     if (entry.active) {
       entry.active = false;
@@ -167,6 +185,7 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(
   function disconnect(listener: SignalListener<Args>): boolean {
     let removed = false;
     if (single && single.listener === listener) {
+      releaseScopes(single);
       single.active = false;
       single.cancelled = true;
       single = undefined;
@@ -174,6 +193,7 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(
     } else if (entries) {
       const entry = entries.get(listener);
       if (entry) {
+        releaseScopes(entry);
         entry.active = false;
         entry.cancelled = true;
         entries.delete(listener);
@@ -188,6 +208,7 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(
       const pending = pendingOneShots.get(listener);
       if (pending) {
         for (const pendingEntry of pending) {
+          releaseScopes(pendingEntry);
           pendingEntry.cancelled = true;
         }
         pendingOneShots.delete(listener);
@@ -231,10 +252,12 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(
       entry = { listener, oneShot, deferred, active: true, cancelled: false };
       single = entry;
     }
-    const boundEntry = entry;
-    return () => {
-      unbindEntry(boundEntry);
-    };
+    const finish = options?.[ON_SIGNAL_FINISHED];
+    if (finish) {
+      (entry.onFinished ??= []).push(finish);
+      (scopedEntries ??= new Set()).add(entry);
+    }
+    return () => unbindEntry(entry);
   }
 
   function waitFor(): Promise<Args> {
@@ -290,6 +313,7 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(
         }
       }
     }
+    const consumed = entry.oneShot;
     if (entry.deferred) {
       const generation = clearGeneration;
       if (entry.oneShot) {
@@ -301,8 +325,13 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(
         }
         set.add(entry);
       }
+      entry.pendingDeliveries = (entry.pendingDeliveries ?? 0) + 1;
       enqueueDeferred(() => {
-        if (entry.oneShot && pendingOneShots) {
+        entry.pendingDeliveries = (entry.pendingDeliveries ?? 1) - 1;
+        if (!entry.active && entry.pendingDeliveries === 0) {
+          releaseScopes(entry);
+        }
+        if (consumed && pendingOneShots) {
           removePendingOneShot(pendingOneShots, entry);
         }
         if (!entry.cancelled && generation === clearGeneration) {
@@ -310,12 +339,20 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(
         }
       });
     } else {
+      if (consumed && !entry.pendingDeliveries) {
+        releaseScopes(entry);
+      }
       entry.listener(...args);
     }
   }
 
   function clear(): void {
     clearGeneration++;
+    if (scopedEntries) {
+      for (const entry of scopedEntries) {
+        releaseScopes(entry);
+      }
+    }
     single = undefined;
     entries = undefined;
     cachedEntries = undefined;

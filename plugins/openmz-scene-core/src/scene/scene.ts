@@ -1,6 +1,6 @@
 import type { TObject } from 'typebox';
 import type { Node, NodeConstructor } from '../node/node.ts';
-import { ResourceManager } from '../resource/manager.ts';
+import { LOAD_SCENE_TEMPLATE, ResourceManager } from '../resource/manager.ts';
 import type { LoadResourceOptions } from '../resource/manager.ts';
 import type { ExpandedSceneNodeData, SceneNodeData } from '../schema/schema.ts';
 import type { AnyNodeScriptDef } from '../script/script.ts';
@@ -75,13 +75,19 @@ export class Game_SceneCore {
   }
 
   async loadScene(uri: string, options?: LoadSceneOptions): Promise<PackedScene> {
-    const data = await ResourceManager.loadSceneData(uri, options);
+    const data = await ResourceManager[LOAD_SCENE_TEMPLATE](uri, options);
     return new PackedScene(this.serializer, uri, data);
   }
 
   async loadOptionalScene(uri: string, options?: LoadSceneOptions): Promise<PackedScene | undefined> {
-    const data = await ResourceManager.loadOptionalSceneData(uri, options);
-    return data ? new PackedScene(this.serializer, uri, data) : undefined;
+    try {
+      return await this.loadScene(uri, options);
+    } catch (error) {
+      if (ResourceManager.isNotFoundError(error) && error.uri === uri) {
+        return undefined;
+      }
+      throw error;
+    }
   }
 
   preloadSceneRefs(data: SceneNodeData, rootUri?: string, options?: LoadSceneOptions): Promise<void> {

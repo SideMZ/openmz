@@ -19,6 +19,8 @@ describe('offline scene data', () => {
         amount: Prop.number({ default: 0, normalize }),
         step: Prop.int({ default: 0, multipleOf: 2 }),
         rate: Prop.number({ default: 0, multipleOf: 0.25 }),
+        whole: Prop.number({ default: 0, multipleOf: 1 }),
+        tenth: Prop.number({ default: 0, multipleOf: 0.1 }),
       },
     });
     const scene = new Game_SceneCore();
@@ -38,6 +40,14 @@ describe('offline scene data', () => {
     }).toThrow(RangeError);
     node.rate = 0.75;
     expect(node.rate).toBe(0.75);
+    expect(() => {
+      node.whole = 1e12 + 0.5;
+    }).toThrow(RangeError);
+    expect(() => {
+      node.rate = 1e12 + 0.125;
+    }).toThrow(RangeError);
+    node.tenth = 0.3;
+    expect(node.tenth).toBe(0.3);
   });
 
   it('derives world pixels and visibility through logical groups, including after moving and reparenting', () => {

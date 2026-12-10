@@ -132,6 +132,14 @@ describe('MapCollisionWorld', () => {
     const probe = createRectShape(90, 90, 110, 110);
     expect(world.queryColliders(probe)).toEqual([body]);
 
+    const shapes = vi.spyOn(RectShape2D.prototype, 'getWorldShapes');
+    prop.zIndex++;
+    prop.ySort = true;
+    prop.renderLayer = 'above';
+    world.sync();
+    expect(shapes).not.toHaveBeenCalled();
+    shapes.mockRestore();
+
     // Move parent node -> collider world bounds update incrementally.
     prop.x = 300;
     expect(world.queryColliders(probe)).toEqual([]);

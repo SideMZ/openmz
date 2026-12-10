@@ -35,6 +35,17 @@ it('round-trips scene data with the APIs available in NW.js 0.51.0', async () =>
       TextEncoder,
       TextDecoder,
       structuredClone: undefined,
+      AbortController: class {
+        signal = { aborted: false };
+      },
+      PIXI: {
+        Texture: class {
+          constructor(options: { source: { once(): void } }) {
+            Object.assign(this, options);
+          }
+        },
+      },
+      ImageManager: { loadBitmapFromUrl: () => ({ isReady: () => true, textureSource: { once() {} } }) },
       PluginManager: { parameters: () => ({}) },
       Bitmap: { prototype: { _onError() {}, destroy() {} } },
     });
@@ -54,6 +65,9 @@ it('round-trips scene data with the APIs available in NW.js 0.51.0', async () =>
       context,
     );
     expect(x).toBe(-0);
+    await expect(runInContext("ResourceManager.loadTexture('res://img/tree.png')", context)).resolves.toHaveProperty(
+      'source',
+    );
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }

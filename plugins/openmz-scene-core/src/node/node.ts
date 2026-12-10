@@ -191,10 +191,12 @@ function publishChange(change: TreeChange): void {
   let errors: Array<unknown> | undefined;
   try {
     for (const entry of changes) {
-      entry.notify();
+      try {
+        entry.notify();
+      } catch (error) {
+        (errors ??= []).push(error);
+      }
     }
-  } catch (error) {
-    (errors ??= []).push(error);
   } finally {
     pendingChanges = undefined;
     for (const entry of changes) {
@@ -1123,16 +1125,15 @@ export class Node {
     if (child.#parent !== this) {
       return;
     }
-    const children = this.#children;
-    if (children) {
-      const index = children.indexOf(child);
-      if (index === children.length - 1) {
-        children.pop();
-      } else {
-        children.splice(index, 1);
-      }
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- #insertChild installs both collections before assigning #parent.
+    const children = this.#children!;
+    if (children[children.length - 1] === child) {
+      children.pop();
+    } else {
+      children.splice(children.indexOf(child), 1);
     }
-    this.#childrenById?.delete(child.id);
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- A parented child is present in the same parent's ID index.
+    this.#childrenById!.delete(child.id);
     child.#parent = undefined;
     if (child.#subtreeUpdateCount > 0) {
       this.#adjustSubtreeUpdateCount(-child.#subtreeUpdateCount);
@@ -1220,11 +1221,14 @@ export class Node {
     }
     if (active) {
       this.#flags |= FLAG_IN_TREE;
+      const enteringScript = this.#script;
       this.onEnterTree?.();
       if ((this.#flags & FLAG_IN_TREE) === 0) {
         return;
       }
-      this.#script?.onEnterTree();
+      if (this.#script === enteringScript) {
+        enteringScript?.onEnterTree();
+      }
       if ((this.#flags & FLAG_IN_TREE) === 0) {
         return;
       }

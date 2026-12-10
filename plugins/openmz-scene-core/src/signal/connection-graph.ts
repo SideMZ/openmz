@@ -52,7 +52,6 @@ export interface ConnectionGraphHost {
   onConnectionsChanged(kind: ConnectionChangeKind, connection?: SignalConnectionData): void;
 }
 
-let activeConnectionCount = 0;
 const brokenConnectionScratch: Array<ActiveConnectionRecord> = [];
 
 function isBrokenConnection(record: ActiveConnectionRecord): boolean {
@@ -95,9 +94,6 @@ function createConnectionListener(
  */
 export class NodeConnectionGraph {
   static cleanupBrokenInSubtree(root: Node): void {
-    if (activeConnectionCount === 0 || getNodeSubtreeConnectionCount(root) === 0) {
-      return;
-    }
     const mayVisitMultiple = getNodeChildrenInternal(root).length > 0;
     let checked: Set<ActiveConnectionRecord> | undefined;
     const scratchStart = brokenConnectionScratch.length;
@@ -128,9 +124,6 @@ export class NodeConnectionGraph {
             }
           }
         }
-      }
-      if (getNodeSubtreeConnectionCount(node) === 0) {
-        return;
       }
       const children = getNodeChildrenInternal(node);
       for (let i = 0; i < children.length; i++) {
@@ -391,7 +384,6 @@ export class NodeConnectionGraph {
       return false;
     }
     record.detached = true;
-    activeConnectionCount--;
     const owner = this.#host.node;
     const { source, target, sourceGraph, targetGraph } = record;
     adjustNodeSubtreeConnectionCount(owner, -1);
@@ -441,7 +433,6 @@ export class NodeConnectionGraph {
       },
     };
 
-    activeConnectionCount++;
     sourceGraph.#boundConnections.add(record);
     if (targetGraph !== sourceGraph) {
       targetGraph.#boundConnections.add(record);

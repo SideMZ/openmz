@@ -14,6 +14,7 @@ import {
   Prop,
   ResourceManager,
 } from '../../src/api.ts';
+import { flushDeferredSignals } from '../../src/signal/signal.ts';
 import type { JsonObject, SceneNodeData } from '../../src/api.ts';
 
 class SwitchNode extends Node.make({
@@ -45,6 +46,48 @@ describe('node scripts (script: { source, props? })', () => {
         rmSync(dir, { recursive: true, force: true });
       }
     }
+  });
+
+  it('enters a script attached by its node enter hook once per activation', () => {
+    const node = new Node('actor');
+    const enter = vi.fn();
+    node.onEnterTree = () => node.attachScript('replacement', { onEnterTree: enter });
+    node.activateTree();
+    node.deactivateTree();
+    node.activateTree();
+    expect(enter).toHaveBeenCalledTimes(2);
+  });
+
+  it('releases consumed script subscriptions while deferred ones can still be cancelled', () => {
+    const source = new Node('source');
+    const pulse = source.addUserSignal('pulse');
+    const host = new Node('host');
+    const listener = vi.fn();
+    const connect = source.connectDynamic.bind(source);
+    const cancel = vi.fn();
+    vi.spyOn(source, 'connectDynamic').mockImplementation((...args) => {
+      const unbind = connect(...args);
+      return () => {
+        cancel();
+        unbind();
+      };
+    });
+    host.attachScript('once', {
+      setup(ctx) {
+        for (let i = 0; i < 10; i++) {
+          ctx.connect(source, 'pulse', listener, { oneShot: true });
+          ctx.connect(source, 'pulse', listener, { oneShot: true });
+          pulse.emit();
+        }
+        ctx.connect(source, 'pulse', listener, { oneShot: true, deferred: true });
+        pulse.emit();
+      },
+    });
+    expect(listener).toHaveBeenCalledTimes(10);
+    host.detachScript();
+    flushDeferredSignals();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(listener).toHaveBeenCalledTimes(10);
   });
 
   it('unbinds listeners established before a script setup failure', () => {

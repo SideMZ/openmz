@@ -138,6 +138,8 @@ export class MapCollisionWorld {
   #cachedLoopOffsets: ReadonlyArray<{ readonly ox: number; readonly oy: number }> = ZERO_LOOP_OFFSETS;
   readonly #tree = new SceneTree2D<ShapeBinding>({
     properties: COLLISION_PROPS,
+    trackOrder: false,
+    trackRenderOrder: false,
     subtreeProperties: new Set(['disabled']),
     bind(node) {
       // oxlint-disable-next-line @nkzw/no-instanceof -- Only *Shape2D leaves enter the spatial hash.

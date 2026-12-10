@@ -301,14 +301,36 @@ function isMultipleOf(value: number, multipleOf: number): boolean {
   if (multipleOf === 0) {
     return value === 0;
   }
-  if (Number.isInteger(value) && Number.isInteger(multipleOf)) {
+  if (Number.isInteger(multipleOf)) {
     return value % multipleOf === 0;
   }
-  const quotient = value / multipleOf;
-  if (!Number.isFinite(quotient)) {
+  if (value % multipleOf === 0) {
+    return true;
+  }
+  if (!Number.isFinite(multipleOf)) {
     return false;
   }
-  return Math.abs(quotient - Math.round(quotient)) <= 1e-12 * Math.max(1, Math.abs(quotient));
+  // Allow roundoff in small decimal sums without accepting a fraction of a step at large magnitudes.
+  const quotient = value / multipleOf;
+  const roundoff = Math.abs(quotient) * Number.EPSILON;
+  if (roundoff <= 1e-12 && Math.round(quotient) !== 0 && Math.abs(quotient - Math.round(quotient)) <= roundoff) {
+    return true;
+  }
+  // Compare the decimal values described by the schema, including scientific notation.
+  return isDecimalMultiple(value, multipleOf);
+}
+
+function decimalParts(value: number): [bigint, number] {
+  const [mantissa, exponent] = Math.abs(value).toString().split('e');
+  const [whole, fraction = ''] = mantissa.split('.');
+  return [BigInt(whole + fraction), Number(exponent ?? 0) - fraction.length];
+}
+
+function isDecimalMultiple(value: number, step: number): boolean {
+  const [a, aExponent] = decimalParts(value);
+  const [b, bExponent] = decimalParts(step);
+  const scale = aExponent - bExponent;
+  return scale >= 0 ? (a * 10n ** BigInt(scale)) % b === 0n : a % (b * 10n ** BigInt(-scale)) === 0n;
 }
 
 function checkNumberRange(
@@ -509,7 +531,6 @@ export function cloneExportDefault(
 }
 
 interface CompiledObjectEntry {
-  readonly key: string;
   readonly validator: ResolvedPropValidator;
   readonly optional: boolean;
 }
@@ -746,7 +767,7 @@ export const Prop = {
       if (!validator.primitive && !validator.returnsFreshObject) {
         returnsFreshObject = false;
       }
-      byKey.set(key, { key, validator, optional });
+      byKey.set(key, { validator, optional });
     }
     const checkObject = (
       value: unknown,
@@ -771,11 +792,7 @@ export const Prop = {
         const next = forSerialize
           ? entry.validator.serializeValue(value[key], `${propertyName}.${key}`, nodeType, `${errorPath}.${key}`)
           : entry.validator.validate(value[key], `${propertyName}.${key}`, nodeType);
-        if (key === '__proto__') {
-          setJsonProperty(validated, key, next);
-        } else {
-          validated[key] = next;
-        }
+        setJsonProperty(validated, key, next);
       }
       if (requiredMatched < requiredCount) {
         throw new TypeError(`${nodeType}.${propertyName}: invalid value (Missing required property).`);

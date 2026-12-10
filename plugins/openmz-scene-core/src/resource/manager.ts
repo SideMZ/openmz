@@ -10,7 +10,7 @@ import {
 import type { JsonValue, SceneNodeData } from '../schema/schema.ts';
 import { validateNodeScriptDef } from '../script/script.ts';
 import type { AnyNodeScriptDef } from '../script/script.ts';
-import { loadBitmap } from './bitmap.ts';
+import { loadBitmap, throwIfAborted } from './bitmap.ts';
 import {
   createResourceBase,
   DEFAULT_RESOURCE_BASE,
@@ -64,7 +64,7 @@ async function fetchResource(url: string, uri: string, signal?: AbortSignal): Pr
   try {
     response = await fetch(url, signal ? { signal } : undefined);
   } catch (error) {
-    signal?.throwIfAborted();
+    throwIfAborted(signal);
     // Missing local files reject the request without an HTTP status.
     if (location.protocol === 'file:') {
       throw new ResourceNotFoundError(uri, url);
@@ -117,6 +117,9 @@ function getTemplateDependencies(template: SceneNodeData): SceneDependencies {
 export function peekSceneTemplate(uri: string): SceneNodeData | undefined {
   return loadedScenes.get(uri) ?? registeredScenes.get(uri);
 }
+
+/** @internal Read-only template access for PackedScene. */
+export const LOAD_SCENE_TEMPLATE = Symbol('loadSceneTemplate');
 
 export class ResourceManager {
   static #resourceBase = DEFAULT_RESOURCE_BASE;
@@ -322,8 +325,12 @@ export class ResourceManager {
     this.#pendingScenes.clear();
   }
 
-  static loadSceneData(uri: string, options?: LoadResourceOptions): Promise<SceneNodeData> {
+  static [LOAD_SCENE_TEMPLATE](uri: string, options?: LoadResourceOptions): Promise<SceneNodeData> {
     return this.#loadTemplate(uri, options, true);
+  }
+
+  static async loadSceneData(uri: string, options?: LoadResourceOptions): Promise<SceneNodeData> {
+    return cloneSceneDataFast(await this[LOAD_SCENE_TEMPLATE](uri, options));
   }
 
   static async loadOptionalSceneData(uri: string, options?: LoadResourceOptions): Promise<SceneNodeData | undefined> {
@@ -490,7 +497,7 @@ export class ResourceManager {
     }
     const controller = new AbortController();
     const promise = loadBitmap(url, controller.signal).then((bitmap) => {
-      controller.signal.throwIfAborted();
+      throwIfAborted(controller.signal);
       const source = bitmap.textureSource;
       if (!source || source.destroyed) {
         throw new DOMException(`Bitmap "${url}" was destroyed.`, 'AbortError');
@@ -536,13 +543,13 @@ export class ResourceManager {
     const { signal } = controller;
     const promise = (async () => {
       const raw: unknown = JSON.parse(await readText(url, uri, signal));
-      signal.throwIfAborted();
+      throwIfAborted(signal);
       if (!isSpritesheetData(raw)) {
         throw new TypeError(`Resource "${uri}" (${url}) is not a PixiJS spritesheet.`);
       }
       const imageUrl = resolveRelativeUrl(url, raw.meta.image);
       const bitmap = await loadBitmap(imageUrl, signal);
-      signal.throwIfAborted();
+      throwIfAborted(signal);
       const source = bitmap.textureSource;
       if (!source || source.destroyed) {
         throw new DOMException(`Bitmap "${imageUrl}" was destroyed.`, 'AbortError');
@@ -552,7 +559,7 @@ export class ResourceManager {
       const sheet = new PIXI.Spritesheet({ texture: source, data });
       try {
         await sheet.parse();
-        signal.throwIfAborted();
+        throwIfAborted(signal);
         if (source.destroyed) {
           throw new DOMException(`Bitmap "${imageUrl}" was destroyed.`, 'AbortError');
         }
