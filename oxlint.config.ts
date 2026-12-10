@@ -84,5 +84,16 @@ export default defineConfig({
       files: ['packages/core/src/environment.d.ts'],
       rules: { 'quality/no-object-parameters': 'off' },
     },
+    {
+      files: ['plugins/**/*.ts'],
+      // NW.js 0.51.0 (Chromium 88) does not support Chrome 89+ APIs suggested by these rules.
+      rules: {
+        'prefer-object-has-own': 'off',
+        'unicorn/prefer-at': 'off',
+        'unicorn/prefer-import-meta-properties': 'off',
+        'unicorn/prefer-structured-clone': 'off',
+        'unicorn/prefer-top-level-await': 'off',
+      },
+    },
   ],
 });

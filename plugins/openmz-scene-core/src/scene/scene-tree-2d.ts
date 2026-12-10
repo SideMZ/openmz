@@ -353,7 +353,6 @@ export class SceneTree2DHost {
       return false;
     }
     const siblings = getNodeChildrenInternal(parent);
-    // oxlint-disable-next-line unicorn/prefer-at -- NW.js 0.51.0 (Chromium 88) does not support Array.prototype.at.
     if (siblings[siblings.length - 1] !== child) {
       return false;
     }
