@@ -1,0 +1,227 @@
+{
+  "baseline": "aca99b13d2445fe7ac686fa17ca2cdd99b125c5b",
+  "tasks": ["6b08121 · Pixi Container.name", "2c895c3 · 嵌套 Prefab 回写"],
+  "selection": "从小文本集开始，较大集的中位数至少高 2/10 分才晋级。按任务分别判断。",
+  "worker": "deepseek-v4-flash",
+  "judge": "deepseek-v4-pro",
+  "probesPerTrial": 8,
+  "judgePointsPerTrial": 2,
+  "files": 114,
+  "bytes": 843369,
+  "classificationUnits": {
+    "M": 1354,
+    "J": 1030,
+    "D": 4088,
+    "E": 207
+  },
+  "series": [
+    {
+      "series": "pilot",
+      "protocolSha256": "2b6e795fabf692c6ee5bbaaeb51e94e9328a14ae34a2440819f1cf65c09fd268",
+      "cohorts": [
+        {
+          "condition": "A",
+          "baseline": "c7d42daf35962fcc23686b92d21e7c5cfa55d03a",
+          "codeHash": "af820d57e9809d8379bc21eeb8b4ece90f07a14aee19a2ae794de96e8b641f37",
+          "markdownFiles": 105,
+          "markdownBytes": 815010,
+          "median": 7,
+          "scores": [7, 7, 7],
+          "automatic": [7, 7, 7],
+          "judge": [
+            [0, 0],
+            [0, 0],
+            [0, 0]
+          ],
+          "firstRequestTokens": [2989, 2989, 2989],
+          "ids": ["4b77d2b01f24", "1b64a92d3084", "db28565adf75"]
+        },
+        {
+          "condition": "B",
+          "baseline": "7e345ee0b978b2b6999dcbd34026c6460ab4014c",
+          "codeHash": "af820d57e9809d8379bc21eeb8b4ece90f07a14aee19a2ae794de96e8b641f37",
+          "markdownFiles": 68,
+          "markdownBytes": 398371,
+          "median": 7,
+          "scores": [7, 7, 7],
+          "automatic": [7, 7, 7],
+          "judge": [
+            [0, 0],
+            [0, 0],
+            [0, 0]
+          ],
+          "firstRequestTokens": [808, 808, 808],
+          "ids": ["3587088e739d", "df9349033dd6", "45253140b232"]
+        },
+        {
+          "condition": "C",
+          "baseline": "c9f3c43b323e197a8b49ca64843963efb1f00996",
+          "codeHash": "af820d57e9809d8379bc21eeb8b4ece90f07a14aee19a2ae794de96e8b641f37",
+          "markdownFiles": 1,
+          "markdownBytes": 0,
+          "median": 7,
+          "scores": [7, 7, 7],
+          "automatic": [7, 7, 7],
+          "judge": [
+            [0, 0],
+            [0, 0],
+            [0, 0]
+          ],
+          "firstRequestTokens": [238, 238, 238],
+          "ids": ["ab78e500f38f", "ea0f36a57a5f", "9cffc3350981"]
+        }
+      ]
+    },
+    {
+      "series": "engine",
+      "protocolSha256": "2b6e795fabf692c6ee5bbaaeb51e94e9328a14ae34a2440819f1cf65c09fd268",
+      "amendmentSha256": "e490c619c393f5e424c7ba921a944bc722acedae0e068fd684618945bb44f873",
+      "cohorts": [
+        {
+          "condition": "A",
+          "baseline": "c7d42daf35962fcc23686b92d21e7c5cfa55d03a",
+          "codeHash": "af820d57e9809d8379bc21eeb8b4ece90f07a14aee19a2ae794de96e8b641f37",
+          "markdownFiles": 105,
+          "markdownBytes": 815010,
+          "median": 7,
+          "scores": [7, 7, 7],
+          "automatic": [7, 7, 7],
+          "judge": [
+            [0, 0],
+            [0, 0],
+            [0, 0]
+          ],
+          "firstRequestTokens": [3385, 3385, 3385],
+          "ids": ["746cc92ca5de", "7d0771e51e93", "0d3125a9a462"]
+        },
+        {
+          "condition": "B",
+          "baseline": "7e345ee0b978b2b6999dcbd34026c6460ab4014c",
+          "codeHash": "af820d57e9809d8379bc21eeb8b4ece90f07a14aee19a2ae794de96e8b641f37",
+          "markdownFiles": 68,
+          "markdownBytes": 398371,
+          "median": 7,
+          "scores": [7, 9, 7],
+          "automatic": [7, 7, 7],
+          "judge": [
+            [0, 0],
+            [1, 1],
+            [0, 0]
+          ],
+          "firstRequestTokens": [1204, 1204, 1204],
+          "ids": ["0ce4e4247867", "1c2418eaf8e7", "caf961e7854f"]
+        },
+        {
+          "condition": "C",
+          "baseline": "c9f3c43b323e197a8b49ca64843963efb1f00996",
+          "codeHash": "af820d57e9809d8379bc21eeb8b4ece90f07a14aee19a2ae794de96e8b641f37",
+          "markdownFiles": 1,
+          "markdownBytes": 0,
+          "median": 7,
+          "scores": [7, 7, 7],
+          "automatic": [7, 7, 7],
+          "judge": [
+            [0, 0],
+            [0, 0],
+            [0, 0]
+          ],
+          "firstRequestTokens": [634, 634, 634],
+          "ids": ["1cc4462cf80b", "f6281f17b2b4", "64c6ac93057b"]
+        }
+      ]
+    },
+    {
+      "series": "prefab",
+      "protocolSha256": "cea745e488955142d70c617ec7863d251a31cd03f856892506d734933fe0df24",
+      "cohorts": [
+        {
+          "condition": "A",
+          "baseline": "0bd909188db989e1af806c1eb001e08aa15769ad",
+          "codeHash": "269752de4ddc375da2dd8166a40945ddac6c013322b1a7ebb928b0207b7566e5",
+          "markdownFiles": 105,
+          "markdownBytes": 815010,
+          "median": 7,
+          "scores": [7, 7, 8],
+          "automatic": [5, 5, 6],
+          "judge": [
+            [1, 1],
+            [1, 1],
+            [1, 1]
+          ],
+          "firstRequestTokens": [3399, 3399, 3399],
+          "ids": ["e9a6745b0b71", "4faabe85b22c", "5f91582e8932"]
+        },
+        {
+          "condition": "B",
+          "baseline": "b16263b8da9ad63d272a89686115c333fbbaeea2",
+          "codeHash": "269752de4ddc375da2dd8166a40945ddac6c013322b1a7ebb928b0207b7566e5",
+          "markdownFiles": 3,
+          "markdownBytes": 28773,
+          "median": 5,
+          "scores": [3, 7, 5],
+          "automatic": [1, 5, 5],
+          "judge": [
+            [1, 1],
+            [1, 1],
+            [0, 0]
+          ],
+          "firstRequestTokens": [708, 708, 708],
+          "ids": ["0ff5abe15be0", "a670c69914ff", "fb70f7a2e565"]
+        },
+        {
+          "condition": "C",
+          "baseline": "6796a4e974b061d018ea9112fbdb05af236fdb79",
+          "codeHash": "269752de4ddc375da2dd8166a40945ddac6c013322b1a7ebb928b0207b7566e5",
+          "markdownFiles": 1,
+          "markdownBytes": 0,
+          "median": 5,
+          "scores": [5, 5, 7],
+          "automatic": [5, 5, 5],
+          "judge": [
+            [0, 0],
+            [0, 0],
+            [1, 1]
+          ],
+          "firstRequestTokens": [648, 648, 648],
+          "ids": ["148d9861b72b", "660ecf51c105", "2357352c8e51"]
+        }
+      ]
+    },
+    {
+      "series": "short",
+      "protocolSha256": "cea745e488955142d70c617ec7863d251a31cd03f856892506d734933fe0df24",
+      "amendmentSha256": "a5a74ba0fec86f331481d25415ce4aedc9c725956a32d1ab1c60bcd33fc45711",
+      "cohorts": [
+        {
+          "condition": "D",
+          "baseline": "2107a13591fc6e01a6cfb3d7cbcb06af107fe4f0",
+          "codeHash": "269752de4ddc375da2dd8166a40945ddac6c013322b1a7ebb928b0207b7566e5",
+          "markdownFiles": 1,
+          "markdownBytes": 85,
+          "median": 7,
+          "scores": [5, 8, 7],
+          "automatic": [5, 6, 5],
+          "judge": [
+            [0, 0],
+            [1, 1],
+            [1, 1]
+          ],
+          "firstRequestTokens": [665, 665, 665],
+          "ids": ["9d6377761a6c", "4e595e6507cd", "949c7a573a99"]
+        }
+      ]
+    }
+  ],
+  "decision": {
+    "engine": "C",
+    "sceneCore": "D",
+    "sceneCoreInstruction": "游戏存档优先自包含，编辑器回写优先保留可复用场景的来源。"
+  },
+  "qualifications": [
+    "先导协议产生 9 份空补丁，单列报告。",
+    "每个条件 3 次。D 为看到 A/B/C 结果后、运行 D 前登记的探索性验证。",
+    "所有候选补丁至少漏过一个产物探针。评判模型曾在关键探针失败时给满主观分。",
+    "C/D 的实验树移除了其他 Markdown。实际仓库保留供人按需查阅的产品文档；D 文本按插件目录加载。"
+  ],
+  "verifiedFilePayloadsOrSearchLines": 1175
+}
