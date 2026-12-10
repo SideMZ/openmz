@@ -353,7 +353,8 @@ export class SceneTree2DHost {
       return false;
     }
     const siblings = getNodeChildrenInternal(parent);
-    if (siblings.at(-1) !== child) {
+    // oxlint-disable-next-line unicorn/prefer-at -- NW.js 0.51.0 (Chromium 88) does not support Array.prototype.at.
+    if (siblings[siblings.length - 1] !== child) {
       return false;
     }
     const parentSpatial = parentEntry.spatial;
@@ -452,7 +453,7 @@ export class SceneTree2DHost {
     if (selfDirty && !parentDirty) {
       this.#dirtySubtrees.add(spatial);
     }
-    const childDirty = parentDirty || selfDirty || (this.#dirtySubtrees.size > 0 && this.#dirtySubtrees.has(spatial));
+    const childDirty = parentDirty || selfDirty || this.#dirtySubtrees.has(spatial);
 
     for (const child of getNodeChildrenInternal(node)) {
       this.#visit(child, spatial, childDirty);

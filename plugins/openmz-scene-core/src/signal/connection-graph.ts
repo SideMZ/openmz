@@ -53,14 +53,12 @@ export interface ConnectionGraphHost {
 }
 
 let activeConnectionCount = 0;
+const brokenConnectionScratch: Array<ActiveConnectionRecord> = [];
 
-function unbindIfBrokenConnection(record: ActiveConnectionRecord): void {
-  if (
-    record.owner.getNode(record.data.from) !== record.source ||
-    record.owner.getNode(record.data.to) !== record.target
-  ) {
-    record.unbind();
-  }
+function isBrokenConnection(record: ActiveConnectionRecord): boolean {
+  return (
+    record.owner.getNode(record.data.from) !== record.source || record.owner.getNode(record.data.to) !== record.target
+  );
 }
 
 function createConnectionListener(
@@ -102,12 +100,15 @@ export class NodeConnectionGraph {
     }
     const mayVisitMultiple = getNodeChildrenInternal(root).length > 0;
     let checked: Set<ActiveConnectionRecord> | undefined;
+    const scratchStart = brokenConnectionScratch.length;
     const check = (record: ActiveConnectionRecord): void => {
       if (record.detached || checked?.has(record)) {
         return;
       }
-      unbindIfBrokenConnection(record);
-      if (mayVisitMultiple && !record.detached) {
+      if (isBrokenConnection(record)) {
+        brokenConnectionScratch.push(record);
+      }
+      if (mayVisitMultiple) {
         (checked ??= new Set()).add(record);
       }
     };
@@ -115,12 +116,13 @@ export class NodeConnectionGraph {
       const graph = getNodeConnectionGraphInternal(node);
       if (graph) {
         if (graph.#boundConnections.size > 0) {
-          for (const record of Array.from(graph.#boundConnections)) {
+          for (const record of graph.#boundConnections) {
             check(record);
           }
         }
         if (graph.#connections.length > 0) {
-          for (const record of graph.#connections.slice()) {
+          for (let i = 0; i < graph.#connections.length; i++) {
+            const record = graph.#connections[i];
             if (record.source !== node && record.target !== node) {
               check(record);
             }
@@ -138,7 +140,17 @@ export class NodeConnectionGraph {
         }
       }
     };
-    visit(root);
+    try {
+      visit(root);
+      for (let i = scratchStart; i < brokenConnectionScratch.length; i++) {
+        const record = brokenConnectionScratch[i];
+        if (!record.detached) {
+          record.unbind();
+        }
+      }
+    } finally {
+      brokenConnectionScratch.length = scratchStart;
+    }
   }
 
   readonly #host: ConnectionGraphHost;

@@ -91,10 +91,7 @@ const templateHasConnectionsCache = new WeakMap<SceneNodeData, boolean>();
 
 function diffProps(current: JsonObject, base: JsonObject): JsonObject | undefined {
   let diff: JsonObject | undefined;
-  for (const key in current) {
-    if (!globalThis.Object.hasOwn(current, key)) {
-      continue;
-    }
+  for (const key of Object.keys(current)) {
     const value = current[key];
     if (!globalThis.Object.hasOwn(base, key) || !jsonEqual(value, base[key])) {
       diff ??= {};
@@ -143,12 +140,12 @@ export class PackedScene {
   }
 
   instantiate(id?: string, options?: PackedInstantiateOptions): Node {
-    const resolvedId = id === undefined ? this.#data.id : id;
-    if (typeof resolvedId !== 'string') {
+    if (id !== undefined && typeof id !== 'string') {
       throw new TypeError(
         'Expected a scene node with string type/id, JSON object props and array children, or a scene instance with string id and res:// scene URI.',
       );
     }
+    const resolvedId = id ?? this.#data.id;
     if (
       !options ||
       (options.props === undefined &&
@@ -227,10 +224,7 @@ export class SceneSerializer {
   ): void {
     const plan = getCompiledExportPlan(ctor, node);
     const byKey = plan.byKey;
-    for (const key in props) {
-      if (!globalThis.Object.hasOwn(props, key)) {
-        continue;
-      }
+    for (const key of Object.keys(props)) {
       const entry = byKey.get(key);
       if (!entry) {
         throw new TypeError(`${pathSegments.join('')}.${key}: not exported by ${node.type} "${node.id}".`);

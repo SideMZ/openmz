@@ -377,18 +377,13 @@ export class NodeScriptAttachment {
     const byKey = this.#compiledProps.byKey;
     const slots = this.#slots;
     if (!slots) {
-      for (const key in props) {
-        if (globalThis.Object.hasOwn(props, key)) {
-          throw new TypeError(`script("${this.source}").props.${key}: not declared by script "${this.source}".`);
-        }
+      for (const key of Object.keys(props)) {
+        throw new TypeError(`script("${this.source}").props.${key}: not declared by script "${this.source}".`);
       }
       return;
     }
     let ownerLabel: string | undefined;
-    for (const key in props) {
-      if (!globalThis.Object.hasOwn(props, key)) {
-        continue;
-      }
+    for (const key of Object.keys(props)) {
       const compiled = byKey.get(key);
       if (!compiled) {
         throw new TypeError(`script("${this.source}").props.${key}: not declared by script "${this.source}".`);
@@ -455,13 +450,7 @@ export class NodeScriptAttachment {
     if (!expectedProps) {
       return false;
     }
-    let ownCount = 0;
-    for (const key in expectedProps) {
-      if (globalThis.Object.hasOwn(expectedProps, key)) {
-        ownCount++;
-      }
-    }
-    if (ownCount !== entries.length) {
+    if (Object.keys(expectedProps).length !== entries.length) {
       return false;
     }
     let ownerLabel: string | undefined;

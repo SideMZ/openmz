@@ -6,6 +6,10 @@ const RES_PREFIX = 'res://';
 const RES_PREFIX_LENGTH = RES_PREFIX.length;
 const notFoundErrors = new WeakSet<object>();
 
+export function isResourceUri(uri: string): boolean {
+  return uri.startsWith(RES_PREFIX);
+}
+
 export interface ResourceBase {
   readonly baseDir: string;
   readonly leadingSlash: boolean;

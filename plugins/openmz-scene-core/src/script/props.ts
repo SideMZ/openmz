@@ -319,13 +319,13 @@ function checkNumberRange(
   propertyName: string,
   nodeType: string,
 ): void {
-  if (min !== undefined && max !== undefined && (value < min || value > max)) {
-    throw new RangeError(`${nodeType}.${propertyName} must be between ${min} and ${max}.`);
-  }
-  if (min !== undefined && value < min) {
+  if (min !== undefined && max !== undefined) {
+    if (value < min || value > max) {
+      throw new RangeError(`${nodeType}.${propertyName} must be between ${min} and ${max}.`);
+    }
+  } else if (min !== undefined && value < min) {
     throw new RangeError(`${nodeType}.${propertyName} must be at least ${min}.`);
-  }
-  if (max !== undefined && value > max) {
+  } else if (max !== undefined && value > max) {
     throw new RangeError(`${nodeType}.${propertyName} must be at most ${max}.`);
   }
   if (multipleOf !== undefined && !isMultipleOf(value, multipleOf)) {
@@ -735,7 +735,6 @@ export const Prop = {
     const schema = Type.Object(properties, { additionalProperties: false });
     const byKey = new Map<string, CompiledObjectEntry>();
     let requiredCount = 0;
-    let hasProtoKey = false;
     let returnsFreshObject = true;
     for (const key of Object.keys(properties)) {
       const propSchema = properties[key];
@@ -743,9 +742,6 @@ export const Prop = {
       const optional = Guard.HasPropertyKey(propSchema, '~optional');
       if (!optional) {
         requiredCount++;
-      }
-      if (key === '__proto__') {
-        hasProtoKey = true;
       }
       if (!validator.primitive && !validator.returnsFreshObject) {
         returnsFreshObject = false;
@@ -764,10 +760,7 @@ export const Prop = {
       }
       const validated: JsonObject = {};
       let requiredMatched = 0;
-      for (const key in value) {
-        if (!globalThis.Object.hasOwn(value, key)) {
-          continue;
-        }
+      for (const key of Object.keys(value)) {
         const entry = byKey.get(key);
         if (!entry) {
           throw new TypeError(`${nodeType}.${propertyName}: invalid value (Unexpected property "${key}").`);
@@ -778,7 +771,7 @@ export const Prop = {
         const next = forSerialize
           ? entry.validator.serializeValue(value[key], `${propertyName}.${key}`, nodeType, `${errorPath}.${key}`)
           : entry.validator.validate(value[key], `${propertyName}.${key}`, nodeType);
-        if (hasProtoKey && key === '__proto__') {
+        if (key === '__proto__') {
           setJsonProperty(validated, key, next);
         } else {
           validated[key] = next;

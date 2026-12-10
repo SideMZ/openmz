@@ -124,10 +124,7 @@ export function createSignal<Args extends Array<unknown> = [], Meta = unknown>(
   let clearGeneration = 0;
 
   function demoteEntries(map: Map<SignalListener<Args>, ListenerEntry<Args>>): void {
-    for (const remaining of map.values()) {
-      single = remaining;
-      break;
-    }
+    single = map.values().next().value;
     entries = undefined;
     cachedEntries = undefined;
   }

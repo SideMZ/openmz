@@ -14,6 +14,7 @@ import { loadBitmap } from './bitmap.ts';
 import {
   createResourceBase,
   DEFAULT_RESOURCE_BASE,
+  isResourceUri,
   normalizeResourceDir,
   resolveRelativeUrl,
   resolveResourceUri,
@@ -599,7 +600,7 @@ export class ResourceManager {
       this.clear();
       return;
     }
-    if (isScriptUri(uri)) {
+    if (isResourceUri(uri)) {
       const url = this.resolve(uri);
       this.#pendingTextures.get(url)?.controller.abort();
       this.#pendingAtlases.get(url)?.controller.abort();

@@ -289,10 +289,7 @@ function checkContainersInner(
   let validJson = true;
   let addedToSeen = false;
   try {
-    for (const key in value) {
-      if (!globalThis.Object.hasOwn(value, key)) {
-        continue;
-      }
+    for (const key of Object.keys(value)) {
       const item: unknown = value[key];
       if (item === null || typeof item === 'boolean' || typeof item === 'string') {
         continue;
@@ -395,10 +392,7 @@ export function isJsonValue(value: unknown, ancestors?: Set<object>): value is J
   let seen = ancestors;
   let addedToSeen = false;
   try {
-    for (const key in value) {
-      if (!globalThis.Object.hasOwn(value, key)) {
-        continue;
-      }
+    for (const key of Object.keys(value)) {
       const item = value[key];
       if (item === null || typeof item === 'boolean' || typeof item === 'string') {
         continue;
@@ -482,10 +476,8 @@ function clonePlainJsonObject(
   ancestors?.add(value);
   const copy: JsonObject = {};
   try {
-    for (const key in value) {
-      if (globalThis.Object.hasOwn(value, key)) {
-        setJsonProperty(copy, key, cloneJsonItem(value[key], key, rootPath, ancestors, segments));
-      }
+    for (const key of Object.keys(value)) {
+      setJsonProperty(copy, key, cloneJsonItem(value[key], key, rootPath, ancestors, segments));
     }
   } finally {
     ancestors?.delete(value);
@@ -572,8 +564,8 @@ function cloneNodeScriptInner(
   segments: Array<string | number>,
 ): NodeScriptData {
   const value = readPlainObject(input, rootPath, ancestors, segments, INVALID_SCRIPT_MESSAGE, true);
-  for (const key in value) {
-    if (globalThis.Object.hasOwn(value, key) && key !== 'source' && key !== 'props') {
+  for (const key of Object.keys(value)) {
+    if (key !== 'source' && key !== 'props') {
       throw new TypeError(`${formatDotPath(rootPath, segments)}: ${INVALID_SCRIPT_MESSAGE}`);
     }
   }
@@ -647,10 +639,7 @@ function assertJsonContainer(
   }
   ancestors.add(value);
   try {
-    for (const key in value) {
-      if (!globalThis.Object.hasOwn(value, key)) {
-        continue;
-      }
+    for (const key of Object.keys(value)) {
       const item = value[key];
       if (item === null || typeof item === 'boolean' || typeof item === 'string') {
         continue;
@@ -688,9 +677,8 @@ function assertSignalConnectionBase(
   segments: Array<string | number> | undefined,
 ): asserts input is ValidatedSignalConnectionBase {
   const value = readPlainObject(input, rootPath, ancestors, segments, INVALID_CONNECTION_MESSAGE, true);
-  for (const key in value) {
+  for (const key of Object.keys(value)) {
     if (
-      globalThis.Object.hasOwn(value, key) &&
       key !== 'from' &&
       key !== 'signal' &&
       key !== 'to' &&
@@ -843,10 +831,7 @@ function cloneSceneNode(
   try {
     if (hasType) {
       let hasProps = false;
-      for (const key in value) {
-        if (!globalThis.Object.hasOwn(value, key)) {
-          continue;
-        }
+      for (const key of Object.keys(value)) {
         if (key === 'props') {
           hasProps = true;
         } else if (key !== 'type' && key !== 'id' && key !== 'children' && key !== 'script' && key !== 'connections') {
@@ -894,9 +879,8 @@ function cloneSceneNode(
     } catch (error) {
       throw new TypeError(INVALID_SCENE_NODE_MESSAGE, { cause: error });
     }
-    for (const key in value) {
+    for (const key of Object.keys(value)) {
       if (
-        globalThis.Object.hasOwn(value, key) &&
         key !== 'id' &&
         key !== 'scene' &&
         key !== 'props' &&
@@ -927,10 +911,7 @@ function cloneSceneNode(
       ancestors?.add(overrides);
       const clonedOverrides: Record<string, JsonObject> = {};
       try {
-        for (const targetPath in overrides) {
-          if (!globalThis.Object.hasOwn(overrides, targetPath)) {
-            continue;
-          }
+        for (const targetPath of Object.keys(overrides)) {
           segments.push(targetPath);
           setJsonProperty(
             clonedOverrides,

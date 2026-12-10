@@ -75,7 +75,7 @@ export class NodeViewRegistry {
 
   #collect(node: Node, channel: string): ReadonlyArray<ViewHook> {
     const nodeProto = getPrototypeObject(node);
-    if (nodeProto !== null && typeof channel === 'string') {
+    if (nodeProto !== null) {
       const cached = this.#resolvedCache.get(nodeProto)?.get(channel);
       if (cached !== undefined) {
         return cached;
@@ -263,11 +263,7 @@ function bindViewHooks(node: Node, channel: string, view: unknown, hooks: Readon
         return;
       }
       activeCleanup = undefined;
-      try {
-        fn();
-      } catch (error) {
-        throw new AggregateError([error], 'Failed to unbind node view.', { cause: error });
-      }
+      fn();
     };
   }
   let cleanups: Array<Unbind> | undefined;
