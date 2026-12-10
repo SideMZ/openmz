@@ -7,7 +7,6 @@
     "**/dist/**",
     "vendor/**",
     "packages/core/tests/plugin-compat/fixtures/**",
-    ".agents/**",
     ".codemod/**",
     ".planning/**",
     "pnpm-lock.yaml"

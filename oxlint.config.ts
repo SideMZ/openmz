@@ -10,7 +10,6 @@ export default defineConfig({
     '**/dist/**',
     'vendor/**',
     'packages/core/tests/plugin-compat/fixtures/**',
-    '.agents/**',
     '.codemod/**',
     '.planning/**',
   ],

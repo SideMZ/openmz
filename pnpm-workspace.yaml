@@ -27,10 +27,6 @@ permissions:
   '@cloudflare/oxlint-config':
     skills: false
   '@pixi/3d':
-    skills: true
+    skills: false
   pixi.js:
-    skills: true
-
-skills:
-  dirs:
-    - .agents/skills
+    skills: false
