@@ -173,11 +173,60 @@ test('defines Sprite_Name.prototype.name and Window_NameEdit.prototype.name over
   assert.equal(Object.hasOwn(context.PIXI.Container.prototype, 'name'), false);
   assert.equal(typeof Object.getOwnPropertyDescriptor(context.Sprite_Name.prototype, 'name')?.value, 'function');
   assert.equal(typeof Object.getOwnPropertyDescriptor(context.Window_NameEdit.prototype, 'name')?.value, 'function');
+  const names: unknown = runInNewContext(
+    `
+      const actor = Object.create(Sprite_Name.prototype);
+      actor.label = 'hud';
+      actor._battler = { name: () => 'Hero' };
+      const editor = Object.create(Window_NameEdit.prototype);
+      editor.label = 'dialog';
+      editor._name = 'New name';
+      [actor.name(), editor.name()].join('/');
+    `,
+    context,
+  );
+  assert.equal(names, 'Hero/New name');
+});
+
+test('loads configured plugins once after the last engine script', async () => {
+  const scripts: Array<{ src: string; onload: () => void }> = [];
+  const plugins = [{ name: 'Fixture', status: true, parameters: {} }];
+  const calls: Array<unknown> = [];
+  const source = await readFile(join(runtime.outDir, 'js/main.js'), 'utf8');
+  runInNewContext(source, {
+    document: {
+      currentScript: { src: 'js/main.js' },
+      createElement: () => ({ append() {} }),
+      body: {
+        append(element: { src: string; onload?: () => void }) {
+          if (element.onload) {
+            scripts.push({ src: element.src, onload: element.onload });
+          }
+        },
+      },
+    },
+    window: { addEventListener() {} },
+    XMLHttpRequest: class {
+      open() {}
+      send() {}
+    },
+    $plugins: plugins,
+    PluginManager: { setup: (list: unknown) => calls.push(list) },
+  });
+  assert.equal(scripts.at(-1)?.src, 'js/plugins.js');
+  for (const script of scripts) {
+    assert.equal(calls.length, 0);
+    script.onload();
+  }
+  assert.deepEqual(calls, [plugins]);
 });
 
 test('builds a complete prototype runtime', async () => {
   assert(runtime.files.includes('js/libs/pixi.js'));
-  assert(runtime.files.includes('js/libs/effekseer.wasm'));
+  assert.deepEqual(
+    await readFile(join(runtime.outDir, 'js/libs/effekseer.wasm')),
+    await readFile(new URL('../../../../vendor/js/libs/effekseer.wasm', import.meta.url)),
+  );
   assert(runtime.files.includes('js/openmz.json'));
   assert(!runtime.files.some((path) => path.startsWith('js/plugins')));
   for (const file of runtime.files.filter((path) => path.endsWith('.js'))) {
