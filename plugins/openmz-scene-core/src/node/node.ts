@@ -398,8 +398,6 @@ export class Node {
           break;
         }
         this.#observers = undefined;
-      } else if (this.#observers.size === 0) {
-        this.#observers = undefined;
       }
     }
   }

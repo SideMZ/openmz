@@ -625,11 +625,11 @@ export class SceneSerializer {
     }
 
     if (record.baseScript && !node.scriptSource) {
-      return this.#serializeInline(node, false);
+      return this.#serializeInline(node, true);
     }
     const extraConnections = getExtraNodePersistentConnections(node, record.baseConnections);
     if (!extraConnections) {
-      return this.#serializeInline(node, false);
+      return this.#serializeInline(node, true);
     }
 
     for (const [descendant, snapshot] of record.ownedNodes) {
@@ -640,12 +640,12 @@ export class SceneSerializer {
         descendant.scriptSource !== snapshot.script?.source ||
         !matchNodePersistentConnections(descendant, snapshot.connections)
       ) {
-        return this.#serializeInline(node, false);
+        return this.#serializeInline(node, true);
       }
     }
     for (const [descendant, snapshot] of record.ownedNodes) {
       if (snapshot.script && !matchesNodeScriptData(descendant, snapshot.script)) {
-        return this.#serializeInline(node, false);
+        return this.#serializeInline(node, true);
       }
     }
 

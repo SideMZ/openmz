@@ -564,4 +564,30 @@ describe('reusable scenes / prefabs', () => {
     // @ts-expect-error -- Verify runtime rejection for falsy invalid connections.
     expect(() => packed.instantiate('oak_1', { connections: '' })).toThrow(TypeError);
   });
+
+  it('preserves nested prefab instances when an outer tracked instance falls back to inline serialization', () => {
+    const scene = createSceneCore();
+    const uri = 'res://oak.json';
+    scene.registerScene(uri, oakPrefab);
+
+    const outer = scene.instantiate(
+      {
+        id: 'outer',
+        scene: uri,
+        children: [{ id: 'nested', scene: uri }],
+      },
+      { trackInstance: true },
+    );
+
+    // Mutate outer's owned structure so outer itself must expand inline.
+    const trunk = outer.getChild('trunk')!;
+    outer.removeChild(trunk);
+
+    const saved = scene.serialize(outer, { preserveInstances: true });
+    expect(isSceneInstanceData(saved)).toBe(false);
+    if (!isSceneInstanceData(saved)) {
+      expect(saved.children.map((child) => child.id)).toEqual(['collider', 'nested']);
+      expect(saved.children[1]).toEqual({ id: 'nested', scene: uri });
+    }
+  });
 });

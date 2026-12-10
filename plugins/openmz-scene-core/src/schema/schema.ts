@@ -1080,23 +1080,15 @@ export function jsonEqual(left: JsonValue | undefined, right: JsonValue | undefi
   if (Array.isArray(right)) {
     return false;
   }
-  let leftCount = 0;
-  for (const key in left) {
-    if (!globalThis.Object.hasOwn(left, key)) {
-      continue;
-    }
-    leftCount++;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) {
+    return false;
+  }
+  for (let i = 0; i < leftKeys.length; i++) {
+    const key = leftKeys[i];
     if (!globalThis.Object.hasOwn(right, key) || !jsonEqual(left[key], right[key])) {
       return false;
-    }
-  }
-  let rightCount = 0;
-  for (const key in right) {
-    if (globalThis.Object.hasOwn(right, key)) {
-      rightCount++;
-      if (rightCount > leftCount) {
-        return false;
-      }
     }
   }
   return true;
