@@ -38,7 +38,6 @@ function translateAabb(bounds: AABB, dx: number, dy: number): AABB {
 const COLLISION_PROPS = new Set([
   'layer',
   'mask',
-  'disabled',
   'width',
   'height',
   'radius',
@@ -139,6 +138,7 @@ export class MapCollisionWorld {
   #cachedLoopOffsets: ReadonlyArray<{ readonly ox: number; readonly oy: number }> = ZERO_LOOP_OFFSETS;
   readonly #tree = new SceneTree2D<ShapeBinding>({
     properties: COLLISION_PROPS,
+    subtreeProperties: new Set(['disabled']),
     bind(node) {
       // oxlint-disable-next-line @nkzw/no-instanceof -- Only *Shape2D leaves enter the spatial hash.
       if (!(node instanceof CollisionShapeNode2D)) {

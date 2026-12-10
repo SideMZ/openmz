@@ -19,6 +19,8 @@ interface TreeView<T> {
   release(value: T): void;
   update(value: T, transform: Readonly<WorldTransform>, changed: boolean): void;
   properties?: ReadonlySet<string>;
+  /** Changes to these properties also affect bindings on descendant nodes. */
+  subtreeProperties?: ReadonlySet<string>;
   trackOrder?: boolean;
 }
 
@@ -44,6 +46,7 @@ interface HostConsumerSlot {
   releaseNode(spatial: HostSpatialEntry): void;
   releaseAll(): void;
   readonly properties?: ReadonlySet<string>;
+  readonly subtree?: { properties: ReadonlySet<string>; pending: Set<HostSpatialEntry> };
 }
 
 function compareSpatialIndex(a: HostSpatialEntry, b: HostSpatialEntry): number {
@@ -111,7 +114,12 @@ export class SceneTree2DHost {
           return;
         }
         for (const consumer of this.#consumers) {
-          if (!consumer.dirtyAll && consumer.properties?.has(property)) {
+          if (consumer.dirtyAll) {
+            continue;
+          }
+          if (consumer.subtree?.properties.has(property)) {
+            consumer.subtree.pending.add(spatial);
+          } else if (consumer.properties?.has(property)) {
             consumer.markDirty(spatial);
           }
         }
@@ -130,7 +138,7 @@ export class SceneTree2DHost {
   attach(consumer: HostConsumerSlot): void {
     if (!this.#consumers.has(consumer)) {
       this.#consumers.add(consumer);
-      if (consumer.properties) {
+      if (consumer.properties || consumer.subtree) {
         this.#propertyConsumerCount++;
       }
     }
@@ -142,7 +150,7 @@ export class SceneTree2DHost {
   }
 
   detach(consumer: HostConsumerSlot): void {
-    if (this.#consumers.delete(consumer) && consumer.properties) {
+    if (this.#consumers.delete(consumer) && (consumer.properties || consumer.subtree)) {
       this.#propertyConsumerCount--;
     }
     let releaseError: unknown;
@@ -155,6 +163,7 @@ export class SceneTree2DHost {
     }
     consumer.dirtyAll = false;
     consumer.dirtyEntries.clear();
+    consumer.subtree?.pending.clear();
     if (this.#consumers.size === 0) {
       this.#disposeEntries();
       if (hostByRoot.get(this.#root) === this) {
@@ -477,6 +486,7 @@ export class SceneTree2DHost {
         this.#dirtySubtrees.delete(entry.spatial);
         for (const consumer of this.#consumers) {
           consumer.dirtyEntries.delete(entry.spatial);
+          consumer.subtree?.pending.delete(entry.spatial);
           try {
             consumer.releaseNode(entry.spatial);
           } catch (error) {
@@ -577,6 +587,7 @@ export class SceneTree2D<T> {
         }
       },
       properties: view.properties,
+      subtree: view.subtreeProperties ? { properties: view.subtreeProperties, pending: new Set() } : undefined,
     };
   }
 
@@ -626,6 +637,18 @@ export class SceneTree2D<T> {
       const { error } = this.#bindFailure;
       this.clear();
       throw error;
+    }
+
+    // Resolve preorder ranges after layout so edits and reparenting can share a sync.
+    const dirtySubtrees = this.#slot.subtree?.pending;
+    if (dirtySubtrees?.size) {
+      const transforms = host.transforms;
+      for (const rootEntry of dirtySubtrees) {
+        for (let i = rootEntry.index; i < rootEntry.subtreeEnd; i++) {
+          this.#slot.markDirty(transforms[i]);
+        }
+      }
+      dirtySubtrees.clear();
     }
 
     const dirtyAll = this.#slot.dirtyAll;

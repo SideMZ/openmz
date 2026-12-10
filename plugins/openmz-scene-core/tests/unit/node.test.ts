@@ -669,6 +669,17 @@ describe('scene node tree', () => {
     const root = new Sprite2D('root');
     const child = root.addChild(new Sprite2D('child'));
     const grandchild = child.addChild(new Sprite2D('grandchild'));
+    root.addChild(new Sprite2D('sibling'));
+
+    const descendantUpdates = vi.fn<(id: string) => void>();
+    const subtreeView = new SceneTree2D({
+      subtreeProperties: new Set(['opacity']),
+      bind: (node) => (node === child ? undefined : node.id),
+      release: () => {},
+      update: (id) => descendantUpdates(id),
+    });
+    subtreeView.sync(root);
+    descendantUpdates.mockClear();
 
     const updates = vi.fn<(id: string) => void>();
     const tree = new SceneTree2D({
@@ -692,7 +703,10 @@ describe('scene node tree', () => {
     tree.sync(root);
     expect(updates.mock.calls.map(([id]) => id)).toEqual(['child']);
     expect(grandchild.opacity).toBe(255);
+    subtreeView.sync(root);
+    expect(descendantUpdates.mock.calls).toEqual([['grandchild']]);
 
+    subtreeView.clear();
     tree.clear();
   });
 });
