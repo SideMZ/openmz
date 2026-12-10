@@ -22,6 +22,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+      - name: Check vanilla reference and generated files
+        run: |
+          test "$(git rev-parse HEAD:vendor/js)" = c5b3e7eca89fbc12c86d6adf2a2f0be3eaeac054
+          test -z "$(git ls-files -- ':(glob)**/dist/**')"
       - run: pnpm build
       - run: pnpm lint
       - run: pnpm format:check
