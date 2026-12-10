@@ -104,16 +104,18 @@ type SchemaMetaPatch = {
 };
 
 export interface PropRuntime {
-  readonly fastCheck?: (value: unknown, propertyName: string, nodeType: string) => JsonValue;
+  readonly fastCheck?: (value: unknown, propertyName: string, nodeType: string, normalized?: boolean) => JsonValue;
+  readonly customNormalized?: boolean;
   readonly serializeCheck?: (value: unknown, propertyName: string, nodeType: string, errorPath: string) => JsonValue;
-  readonly normalize?: (value: JsonValue) => JsonValue;
+  readonly normalize?: (value: JsonValue, normalized?: boolean) => JsonValue;
   readonly primitive?: boolean;
   readonly returnsFreshObject?: boolean;
   readonly immutable?: boolean;
 }
 
 export interface ResolvedPropValidator {
-  readonly validate: (value: unknown, propertyName: string, nodeType: string) => JsonValue;
+  readonly validate: (value: unknown, propertyName: string, nodeType: string, normalized?: boolean) => JsonValue;
+  readonly customNormalized: boolean;
   readonly serializeValue: (value: unknown, propertyName: string, nodeType: string, errorPath: string) => JsonValue;
   readonly primitive: boolean;
   readonly returnsFreshObject: boolean;
@@ -407,8 +409,8 @@ function finishProp(
         prevFastCheck ??
         ((value: unknown, propertyName: string, nodeType: string): JsonValue =>
           checkSchemaValue(schema, value, propertyName, nodeType));
-      fastCheck = (value: unknown, propertyName: string, nodeType: string): JsonValue => {
-        const checked = baseFastCheck(value, propertyName, nodeType);
+      fastCheck = (value: unknown, propertyName: string, nodeType: string, normalized?: boolean): JsonValue => {
+        const checked = baseFastCheck(value, propertyName, nodeType, normalized);
         customValidate(checked, propertyName, nodeType);
         return checked;
       };
@@ -416,7 +418,7 @@ function finishProp(
         prevSerializeCheck ??
         (prevFastCheck
           ? baseRuntime?.primitive
-            ? prevFastCheck
+            ? (value: unknown, propertyName: string, nodeType: string) => prevFastCheck(value, propertyName, nodeType)
             : (value: unknown, propertyName: string, nodeType: string, errorPath: string): JsonValue =>
                 prevFastCheck(copyJson(value, errorPath), propertyName, nodeType)
           : (value: unknown, propertyName: string, nodeType: string, errorPath: string): JsonValue =>
@@ -428,27 +430,24 @@ function finishProp(
       };
     }
     const normalize = customNormalize
-      ? prevNormalize
-        ? (value: JsonValue): JsonValue => {
-            const normalized = customNormalize(prevNormalize(value));
-            if (!isJsonValue(normalized)) {
-              throw new TypeError('Normalized exported property must be a JSON value.');
-            }
-            return normalized;
+      ? (value: JsonValue, alreadyNormalized?: boolean): JsonValue => {
+          const input = prevNormalize ? prevNormalize(value, alreadyNormalized) : value;
+          if (alreadyNormalized) {
+            return input;
           }
-        : (value: JsonValue): JsonValue => {
-            const normalized = customNormalize(value);
-            if (!isJsonValue(normalized)) {
-              throw new TypeError('Normalized exported property must be a JSON value.');
-            }
-            return normalized;
+          const normalized = customNormalize(input);
+          if (!isJsonValue(normalized)) {
+            throw new TypeError('Normalized exported property must be a JSON value.');
           }
+          return normalized;
+        }
       : prevNormalize;
     setPropRuntime(target, {
       fastCheck,
       serializeCheck,
       normalize,
       primitive: baseRuntime?.primitive,
+      customNormalized: Boolean(customNormalize || baseRuntime?.customNormalized),
       returnsFreshObject: customNormalize ? false : baseRuntime?.returnsFreshObject,
       immutable: customNormalize ? false : baseRuntime?.immutable,
     });
@@ -488,19 +487,19 @@ export function resolvePropValidator(schema: TSchema): ResolvedPropValidator {
   const primitive = Boolean(runtime?.primitive);
   const validate = fastCheck
     ? normalize
-      ? (value: unknown, propertyName: string, nodeType: string): JsonValue =>
-          normalize(fastCheck(value, propertyName, nodeType))
+      ? (value: unknown, propertyName: string, nodeType: string, normalized?: boolean): JsonValue =>
+          normalize(fastCheck(value, propertyName, nodeType, normalized), normalized)
       : fastCheck
     : normalize
-      ? (value: unknown, propertyName: string, nodeType: string): JsonValue =>
-          normalize(checkSchemaValue(schema, value, propertyName, nodeType))
+      ? (value: unknown, propertyName: string, nodeType: string, normalized?: boolean): JsonValue =>
+          normalize(checkSchemaValue(schema, value, propertyName, nodeType), normalized)
       : (value: unknown, propertyName: string, nodeType: string): JsonValue =>
           checkSchemaValue(schema, value, propertyName, nodeType);
   const serializeValue =
     serializeCheck ??
     (fastCheck
       ? primitive
-        ? fastCheck
+        ? (value: unknown, propertyName: string, nodeType: string) => fastCheck(value, propertyName, nodeType)
         : (value: unknown, propertyName: string, nodeType: string, errorPath: string): JsonValue =>
             fastCheck(copyJson(value, errorPath), propertyName, nodeType)
       : (value: unknown, propertyName: string, nodeType: string, errorPath: string): JsonValue =>
@@ -508,6 +507,7 @@ export function resolvePropValidator(schema: TSchema): ResolvedPropValidator {
   const resolved: ResolvedPropValidator = {
     validate,
     serializeValue,
+    customNormalized: Boolean(runtime?.customNormalized),
     primitive,
     returnsFreshObject: Boolean(runtime?.returnsFreshObject),
     immutable: Boolean(runtime?.immutable),
@@ -703,10 +703,11 @@ export const Prop = {
       schema,
       {
         primitive: innerValidator.primitive,
+        customNormalized: innerValidator.customNormalized,
         returnsFreshObject: innerValidator.returnsFreshObject,
         immutable: innerValidator.immutable,
-        fastCheck: (value, propertyName, nodeType) =>
-          value === null ? null : innerValidate(value, propertyName, nodeType),
+        fastCheck: (value, propertyName, nodeType, normalized) =>
+          value === null ? null : innerValidate(value, propertyName, nodeType, normalized),
         serializeCheck: (value, propertyName, nodeType, errorPath) =>
           value === null ? null : innerSerialize(value, propertyName, nodeType, errorPath),
       },
@@ -724,14 +725,15 @@ export const Prop = {
       schema,
       {
         returnsFreshObject: itemValidator.primitive || itemValidator.returnsFreshObject,
-        fastCheck(value, propertyName, nodeType) {
+        customNormalized: itemValidator.customNormalized,
+        fastCheck(value, propertyName, nodeType, normalized) {
           if (!Array.isArray(value)) {
             throw new TypeError(`${nodeType}.${propertyName}: invalid value (Expected array).`);
           }
           const length = value.length;
           const validated = new Array<JsonValue>(length);
           for (let i = 0; i < length; i++) {
-            validated[i] = itemValidate(value[i], `${propertyName}[${i}]`, nodeType);
+            validated[i] = itemValidate(value[i], `${propertyName}[${i}]`, nodeType, normalized);
           }
           return validated;
         },
@@ -756,10 +758,12 @@ export const Prop = {
     const schema = Type.Object(properties, { additionalProperties: false });
     const byKey = new Map<string, CompiledObjectEntry>();
     let requiredCount = 0;
+    let customNormalized = false;
     let returnsFreshObject = true;
     for (const key of Object.keys(properties)) {
       const propSchema = properties[key];
       const validator = resolvePropValidator(propSchema);
+      customNormalized ||= validator.customNormalized;
       const optional = Guard.HasPropertyKey(propSchema, '~optional');
       if (!optional) {
         requiredCount++;
@@ -775,6 +779,7 @@ export const Prop = {
       nodeType: string,
       errorPath: string,
       forSerialize: boolean,
+      normalized?: boolean,
     ): JsonValue => {
       if (!Guard.IsObject(value) || Guard.IsArray(value) || Guard.IsClassInstance(value)) {
         throw new TypeError(`${nodeType}.${propertyName}: invalid value (Expected object).`);
@@ -791,7 +796,7 @@ export const Prop = {
         }
         const next = forSerialize
           ? entry.validator.serializeValue(value[key], `${propertyName}.${key}`, nodeType, `${errorPath}.${key}`)
-          : entry.validator.validate(value[key], `${propertyName}.${key}`, nodeType);
+          : entry.validator.validate(value[key], `${propertyName}.${key}`, nodeType, normalized);
         setJsonProperty(validated, key, next);
       }
       if (requiredMatched < requiredCount) {
@@ -803,8 +808,9 @@ export const Prop = {
       schema,
       {
         returnsFreshObject,
-        fastCheck(value, propertyName, nodeType) {
-          return checkObject(value, propertyName, nodeType, propertyName, false);
+        customNormalized,
+        fastCheck(value, propertyName, nodeType, normalized) {
+          return checkObject(value, propertyName, nodeType, propertyName, false, normalized);
         },
         serializeCheck(value, propertyName, nodeType, errorPath) {
           return checkObject(value, propertyName, nodeType, errorPath, true);

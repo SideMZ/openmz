@@ -74,8 +74,11 @@ export class NodeSignalHub {
       if (!record.active) {
         return;
       }
-      this.#host.onUserSignalCleared(name);
-      signal.clear();
+      try {
+        this.#host.onUserSignalCleared(name);
+      } finally {
+        signal.clear();
+      }
     };
 
     this.#channels.set(name, signal);

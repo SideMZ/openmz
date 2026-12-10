@@ -24,7 +24,7 @@ export interface CompiledExportEntry {
   readonly key: string;
   readonly validator: ResolvedPropValidator;
   readonly getter?: (this: Node) => JsonValue;
-  readonly setter?: (this: Node, value: unknown) => void;
+  readonly setter?: (this: Node, value: unknown, normalized?: boolean) => void;
 }
 
 export interface CompiledExportPlan {
@@ -318,17 +318,17 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
           return this.#slots[index];
         }
         const set = primitive
-          ? function set(this: DefinedNode, rawValue: unknown): void {
+          ? function set(this: DefinedNode, rawValue: unknown, normalized?: boolean): void {
               const values = this.#slots;
-              const nextValue = validate(rawValue, key, this.type);
+              const nextValue = validate(rawValue, key, this.type, normalized);
               if (!Object.is(values[index], nextValue)) {
                 values[index] = nextValue;
                 emitNodePropertyChanged(this, key);
               }
             }
-          : function set(this: DefinedNode, rawValue: unknown): void {
+          : function set(this: DefinedNode, rawValue: unknown, normalized?: boolean): void {
               const values = this.#slots;
-              const nextValue = validate(rawValue, key, this.type);
+              const nextValue = validate(rawValue, key, this.type, normalized);
               if (!jsonEqual(values[index], nextValue)) {
                 values[index] = nextValue;
                 emitNodePropertyChanged(this, key);

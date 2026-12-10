@@ -51,6 +51,95 @@ class LampNode extends Node.make({
 }) {}
 
 describe('Godot-style signal system', () => {
+  it('keeps runtime signal wires out of saves and rejects explicit persistence atomically', () => {
+    const scene = new Game_SceneCore();
+    const node = new Node2D('lamp');
+    const signal = node.addUserSignal('alarm');
+    const wire = { from: '.', signal: 'alarm', to: '.', action: 'hide' };
+    const regular = { ...wire, signal: 'childAdded' };
+    node.connectAction(wire);
+    signal.emit();
+    expect(node.visible).toBe(false);
+    expect(node.connections).toEqual([]);
+    node.connectAction(regular);
+    expect(() => node.replaceConnection(regular, wire, { persistent: true })).toThrow(/runtime user signal/);
+    expect(node.connections).toEqual([regular]);
+    node.replaceConnection(regular, wire);
+    expect(scene.instantiate(scene.serialize(node)).connections).toEqual([]);
+    scene.registerScript(
+      'runtime-alarm',
+      defineScript({
+        setup(ctx) {
+          ctx.node.addUserSignal('alarm');
+          return undefined;
+        },
+      }),
+    );
+    expect(() =>
+      scene.instantiate({
+        type: 'Node2D',
+        id: 'lamp',
+        props: {},
+        children: [],
+        script: { source: 'runtime-alarm' },
+        connections: [wire],
+      }),
+    ).toThrow(/connections\[0\].*runtime user signal/);
+    scene.clearScripts();
+  });
+
+  it.each(['script', 'user'] as const)('finishes removing %s signal wires when observers throw', (kind) => {
+    const scene = new Game_SceneCore();
+    const root = new Node2D('root');
+    const source = root.addChild(new Node2D('source'));
+    if (kind === 'script') {
+      source.attachScript('sensor', { signals: { hit: {} } });
+    } else {
+      source.addUserSignal('hit');
+    }
+    for (const action of ['hide', 'show']) {
+      root.connectAction({ from: 'source', signal: 'hit', to: '.', action });
+    }
+    root.connectionsChanged.connect(() => {
+      throw new Error('observer');
+    });
+    expect(() => (kind === 'script' ? source.detachScript() : source.removeUserSignal('hit'))).toThrow(AggregateError);
+    expect(root.connections).toHaveLength(0);
+    expect(source.getOutgoingConnections()).toHaveLength(0);
+    expect(scene.instantiate(scene.serialize(root)).connections).toHaveLength(0);
+  });
+
+  it('indexes distinct arguments, preserves structural equality and keeps delivery arguments private', () => {
+    const owner = new Node2D('owner');
+    const base = { from: '.', signal: 'childAdded', to: '.', action: 'hide' };
+    for (let index = 0; index < 1024; index++) {
+      owner.connectAction({ ...base, args: [{ index, weight: 1 }] });
+    }
+    const last = { ...base, args: [{ weight: 1, index: 1023 }] };
+    owner.connectAction(last);
+    expect(owner.connections).toHaveLength(1024);
+    expect(owner.disconnectAction(last)).toBe(true);
+    expect(owner.disconnectAction(last)).toBe(false);
+    owner.clearConnections();
+    owner.attachScript('mutator', {
+      actions: {
+        mutate(_ctx, arg) {
+          if (arg && typeof arg === 'object') {
+            Object.assign(arg, { changed: true });
+          }
+        },
+      },
+    });
+    const wire = { ...base, action: 'mutate', args: [{ value: 1 }] };
+    owner.connectAction(wire);
+    owner.addChild(new Node('child'));
+    expect(owner.connections).toEqual([wire]);
+    expect(owner.disconnectAction(wire)).toBe(true);
+    owner.connectAction({ ...base, args: [-0] });
+    owner.connectAction({ ...base, args: [0] });
+    expect(owner.connections).toHaveLength(2);
+  });
+
   it('consumes oneShot listeners once across nested emissions', () => {
     const sig = createSignal();
     const once = vi.fn();

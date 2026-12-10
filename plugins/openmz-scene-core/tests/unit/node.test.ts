@@ -52,6 +52,59 @@ describe('scene node tree', () => {
     expect(update).toHaveBeenCalledExactlyOnceWith(1);
   });
 
+  it('removes contiguous sibling subtrees together without visiting the surviving prefix', () => {
+    const root = new Node2D('root');
+    const head = root.addChild(new Node2D('head'));
+    const group = root.addChild(new Node('group'));
+    group.addChild(new Node2D('nested'));
+    const tail = root.addChild(new Node2D('tail'));
+    const release = vi.fn();
+    const tree = new SceneTree2D({ bind: (n) => n.id, release, update() {} });
+    tree.sync(root);
+    const reads = vi.spyOn(head, GET_CHILDREN_INTERNAL);
+    root.removeChild(tail);
+    root.removeChild(group);
+    tree.sync(root);
+    expect(reads).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(2);
+    expect(release).toHaveBeenCalledWith('nested');
+    expect(release).toHaveBeenCalledWith('tail');
+    expect(SceneTree2DHost.forRoot(root).transforms.map((n) => n.subtreeEnd)).toEqual([2, 2]);
+    tree.clear();
+  });
+
+  it('keeps newly dirtied properties after a nested refreshAll', () => {
+    const root = new Node('root');
+    const a = root.addChild(new Sprite2D('a'));
+    const b = root.addChild(new Sprite2D('b'));
+    const updates: Array<string> = [];
+    let stage = 0;
+    const tree = new SceneTree2D({
+      properties: new Set(['frame']),
+      bind: (node) => node.id,
+      release() {},
+      update(id) {
+        updates.push(id);
+        if (id === 'a' && stage === 1) {
+          stage++;
+          b.frame = 1;
+          tree.sync(root, true);
+        } else if (id === 'b' && stage === 2) {
+          stage++;
+          a.frame = 2;
+        }
+      },
+    });
+    tree.sync(root);
+    stage = 1;
+    a.frame = 1;
+    tree.sync(root, true);
+    updates.length = 0;
+    tree.sync(root);
+    expect(updates).toEqual(['a']);
+    tree.clear();
+  });
+
   it('keeps tail edits local and finishes shared layout when a view binder fails', () => {
     const root = new Node2D('root');
     const head = root.addChild(new Node2D('head'));

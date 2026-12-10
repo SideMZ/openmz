@@ -436,9 +436,7 @@ it('loads map scenes declared in map note meta, skips unbound maps, and persists
   expect($gameMapScenes.root(1)).toBeUndefined();
 
   releaseMap1?.();
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(mapScene.isReady()).toBe(true);
+  await vi.waitFor(() => expect(mapScene.isReady()).toBe(true));
   expect(events).toEqual(['enter:oak1', 'ready:oak1']);
 
   mapScene.update();
@@ -460,8 +458,7 @@ it('loads map scenes declared in map note meta, skips unbound maps, and persists
   oak1.visible = false;
 
   getGameMap().setup(2);
-  await Promise.resolve();
-  await Promise.resolve();
+  await vi.waitFor(() => expect($gameMapScenes.isReady(2)).toBe(true));
   expect(events).toEqual(['enter:oak1', 'ready:oak1', 'exit:oak1', 'enter:oak2', 'ready:oak2']);
 
   expect($gameMapScenes.currentRoot()?.id).toBe('map2');

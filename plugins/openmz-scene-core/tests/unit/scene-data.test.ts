@@ -5,12 +5,74 @@ import { Node } from '../../src/node/node.ts';
 import { Node2D } from '../../src/node/node-2d.ts';
 import { Sprite2D, sprite2DRegionSchema } from '../../src/node/sprite-2d.ts';
 import { Game_SceneCore } from '../../src/scene/scene.ts';
-import { cloneSignalConnection, isJsonValue, material2DSchema } from '../../src/schema/schema.ts';
-import type { Material2D } from '../../src/schema/schema.ts';
+import {
+  cloneSignalConnection,
+  isJsonValue,
+  material2DSchema,
+  readParsedSceneData,
+  readSceneData,
+} from '../../src/schema/schema.ts';
+import type { JsonObject, Material2D } from '../../src/schema/schema.ts';
 import { defineInternalProp, getEditorMeta, Prop } from '../../src/script/props.ts';
 import type { ExportedProps } from '../../src/script/props.ts';
 
 describe('offline scene data', () => {
+  it('validates parsed JSON in place and copies caller-owned scene data', () => {
+    const input = {
+      type: 'Node',
+      id: 'root',
+      props: { list: [1] },
+      children: [{ id: 'child', scene: 'res://child.json', overrides: { target: { x: 1 } } }],
+      connections: [{ from: '.', signal: 'childAdded', to: '.', action: 'removeSelf', args: [{ order: 1 }] }],
+    };
+    const parsed = readParsedSceneData(input);
+    expect(parsed).toBe(input);
+    expect(parsed.children).toBe(input.children);
+    expect(parsed.props).toBe(input.props);
+    expect(parsed.connections?.[0]).toBe(input.connections[0]);
+    const copy = readSceneData(input);
+    expect(copy.children?.[0]).not.toBe(input.children[0]);
+    expect(() => readParsedSceneData({ ...input, props: { invalid: Infinity } })).toThrow(TypeError);
+  });
+
+  it('round-trips normalized node, nested and script values through JSON and prefab overrides', () => {
+    const field = Prop.int({ default: 0, normalize: (n) => n + 1 });
+    const Counter = Node.make({
+      type: 'Counter',
+      exports: { n: field, list: Prop.array(Prop.nullable(field), { default: [] }) },
+    });
+    const scene = new Game_SceneCore();
+    scene.register(Counter);
+    scene.registerScript('counting', { props: { a: field, b: field } });
+    const base = {
+      type: 'Counter',
+      id: 'base',
+      props: { n: 10, list: [2, null] },
+      children: [],
+      script: { source: 'counting', props: { a: 1, b: 2 } },
+    };
+    const uri = 'res://counter.json';
+    scene.registerScene(uri, base);
+    const node = scene.instantiate({ scene: uri, id: 'c' }, { trackInstance: true });
+    assert.instanceOf(node, Counter);
+    expect([node.n, node.list, node.scriptProps]).toEqual([11, [3, null], { a: 2, b: 3 }]);
+    node.n = 20;
+    node.list = [4];
+    const scriptProps: JsonObject | undefined = node.scriptProps;
+    assert.isDefined(scriptProps);
+    scriptProps.a = 10;
+    const expanded = scene.serialize(node);
+    const delta = scene.serialize(node, { preserveInstances: true });
+    for (const data of [expanded, delta]) {
+      const restored = scene.instantiate(JSON.parse(JSON.stringify(data)));
+      expect(scene.serialize(restored)).toEqual(expanded);
+      expect(scene.serialize(scene.instantiate(scene.serialize(restored)))).toEqual(expanded);
+    }
+    expect(() => scene.instantiate({ ...expanded, props: { n: 'invalid' } })).toThrow(/integer/);
+    scene.clearScenes();
+    scene.clearScripts();
+  });
+
   it('normalizes each write once and checks numeric multiples on every write path', () => {
     const normalize = vi.fn((value: number) => value + 1);
     const Counter = Node.make({

@@ -1,4 +1,4 @@
-import { collectScriptRefs, readSceneData, ResourceManager } from '@openmz/plugin-scene-core';
+import { collectScriptRefs, readParsedSceneData, readSceneData, ResourceManager } from '@openmz/plugin-scene-core';
 import type { Game_SceneCore, Node, SceneNodeData } from '@openmz/plugin-scene-core';
 import { TileYSortRegistry } from '../tile/ysort.ts';
 
@@ -243,27 +243,29 @@ export class Game_MapScenes {
 
     const generation = this.#generation;
     this.#status = 'loading';
-    const task = ResourceManager.loadJson(sceneUri).then(
-      (raw) => {
-        if (generation !== this.#generation) {
+    const task = ResourceManager.loadJson(sceneUri)
+      .then(readParsedSceneData)
+      .then(
+        (data) => {
+          if (generation !== this.#generation) {
+            return undefined;
+          }
+          return this.#scene
+            .preloadSceneRefs(data, sceneUri)
+            .then(() =>
+              generation === this.#generation
+                ? this.#preloadAndMount(mapId, this.#scene.serializer.instantiateParsed(data), generation)
+                : undefined,
+            );
+        },
+        (error: unknown) => {
+          if (generation === this.#generation) {
+            this.#status = 'error';
+            throw error;
+          }
           return undefined;
-        }
-        const data = readSceneData(raw);
-        const mount = () =>
-          generation === this.#generation
-            ? this.#preloadAndMount(mapId, this.#scene.serializer.instantiateParsed(data), generation)
-            : undefined;
-        const pending = ResourceManager.preloadSceneRefsIfNeeded(data, sceneUri);
-        return pending ? pending.then(mount) : mount();
-      },
-      (error: unknown) => {
-        if (generation === this.#generation) {
-          this.#status = 'error';
-          throw error;
-        }
-        return undefined;
-      },
-    );
+        },
+      );
 
     return trackPending ? this.#trackPending(mapId, task) : task;
   }

@@ -48,6 +48,69 @@ describe('node scripts (script: { source, props? })', () => {
     }
   });
 
+  it('publishes script declarations before setup and rolls them back on failure', () => {
+    const node = new Node2D('node');
+    const hit = vi.fn();
+    const def = defineScript({
+      signals: { pressed: defineSignal() },
+      setup(ctx) {
+        ctx.connect('.', 'pressed', hit);
+        ctx.emitSignal('pressed');
+        return undefined;
+      },
+    });
+    node.attachScript('working', def);
+    expect(hit).toHaveBeenCalledOnce();
+    expect(() =>
+      node.attachScript('broken', {
+        signals: { failed: {} },
+        setup(ctx) {
+          ctx.connect('.', 'failed', hit);
+          throw new Error('failed setup');
+        },
+      }),
+    ).toThrow('failed setup');
+    expect(node.scriptSource).toBeUndefined();
+    expect(node.hasSignal('pressed')).toBe(false);
+    expect(node.hasSignal('failed')).toBe(false);
+  });
+
+  it('delivers lifecycle hooks with the completed state when setup activates the node', () => {
+    const node = new Node('host');
+    const events: Array<string> = [];
+    node.attachScript('activate', {
+      setup(ctx) {
+        ctx.node.activateTree();
+        return 'initialized';
+      },
+      onEnterTree(ctx) {
+        events.push('enter:' + String(ctx.state));
+      },
+      onReady(ctx) {
+        events.push('ready:' + String(ctx.state));
+      },
+    });
+    expect(events).toEqual(['enter:initialized', 'ready:initialized']);
+  });
+
+  it('ends the script tick when the node update removes itself', () => {
+    const root = new Node('root');
+    const child = root.addChild(new Node('child'));
+    const events: Array<string> = [];
+    child.attachScript('logic', {
+      onUpdate() {
+        events.push('update');
+      },
+      onExitTree() {
+        events.push('exit');
+      },
+    });
+    child.onUpdate = () => root.removeChild(child);
+    root.activateTree();
+    root.updateTree(1 / 60);
+    expect(events).toEqual(['exit']);
+  });
+
   it('enters a script attached by its node enter hook once per activation', () => {
     const node = new Node('actor');
     const enter = vi.fn();
@@ -671,6 +734,7 @@ describe('node scripts (script: { source, props? })', () => {
     const serialized = scene.serialize(inst);
     expect(serialized.script).toEqual({
       source: 'withProps',
+      normalized: true,
       props: { tag: 'custom', nested: { count: 5 } },
     });
     expect(normalizeTag).toHaveBeenCalledTimes(1);

@@ -57,6 +57,10 @@ $gameScene.getInstanceScene(oak); // 'res://data/prefabs/oak.json'
 $gameScene.detachInstance(oak);
 ```
 
+`PackedScene` 按 URI 读取当前模板。同一 URI 重新注册或重新加载后，已有句柄的 `data` 和 `instantiate()` 都会使用新模板。解包嵌套实例后，编辑器回写会展开受影响的祖先，并保留其他子实例的来源。
+
+节点或脚本使用自定义 `normalize` 时，序列化器用 `normalized: true` 标记已经处理的属性。读档时仍会校验这些值。手写场景里的原始值和运行时赋值照常执行 `normalize`。
+
 ## `res://` 资源路径与统一加载层
 
 插件参数 `resourceDir` 指定 `res://` 的基准目录，默认是工程根目录。运行时可读写 `ResourceManager.resourceDir`。所有 `load` 方法都返回 Promise。
@@ -152,7 +156,7 @@ declare module './surface' {
 
 - **声明元信息**：`Node.make` 支持 `signals` 与 `actions` 字段，与 `exports` 一样自动沿继承链合并。`Node` 内置 `childAdded` / `childRemoved` / `propertyChanged` / `connectionsChanged` / `scriptChanged` 信号和 `setProp` / `toggleProp` / `removeSelf` 动作，`Node2D` 额外提供 `show` / `hide` / `toggleVisible` 动作。可通过 `getSignalDefs()` / `getActionDefs()` 查询节点当前合并后的信号与动作元信息。
 - **节点级信号 API 与动态用户信号**：支持强类型的 `node.connect(signal, listener, { oneShot, deferred })`、`node.disconnect(...)`、`node.emitSignal(signal, ...args)` 与 `await node.waitFor(signal)`；延迟派发可通过 `flushDeferredSignals()` 同步刷新。运行时可通过 `node.addUserSignal(name, def)` / `node.removeUserSignal(name)` 动态增删实例级用户信号，并通过 `connectDynamic` / `disconnectDynamic` / `emitDynamic` / `waitForDynamic` / `getDynamicSignal` 按名称访问用户信号或脚本信号。
-- **声明式连线与存档持久化**：在节点上调用 `owner.connectAction({ from, signal, to, action, args, oneShot, deferred }, { persistent? })` 或直接在场景 JSON 的 `connections` 字段中声明，按相对路径（`getNode`）绑定节点；支持 `replaceConnection` 原子替换、`disconnectAction` / `clearConnections` 断开，以及 `getIncomingConnections()` / `getOutgoingConnections()` 双向查询。`persistent` 默认为 `true`（随 `serialize()` 存入存档并支持 `SceneInstance` 预制体隔离与差量保存），设为 `false` 时仅在运行时生效不进存档；`oneShot` 触发、脚本卸载或节点移出导致路径失效时会自动清理相关连线，同时保留整棵迁移子树内部的自洽连线。
+- **声明式连线与存档持久化**：在节点上调用 `owner.connectAction({ from, signal, to, action, args, oneShot, deferred }, { persistent? })` 或直接在场景 JSON 的 `connections` 字段中声明，按相对路径（`getNode`）绑定节点；支持 `replaceConnection` 原子替换、`disconnectAction` / `clearConnections` 断开，以及 `getIncomingConnections()` / `getOutgoingConnections()` 双向查询。类型和脚本声明的信号默认随 `serialize()` 保存。`addUserSignal()` 创建的信号只支持运行期连线，显式传入 `persistent: true` 会在建连时抛错。其他信号也可传入 `persistent: false` 以创建临时连线。`oneShot` 触发、脚本卸载或节点移出导致路径失效时会自动清理相关连线，同时保留整棵迁移子树内部的自洽连线。
 
 ## 节点挂载脚本（`script: { source, props? }`）
 

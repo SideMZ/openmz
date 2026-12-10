@@ -6,12 +6,13 @@ import {
 } from '../node/node.ts';
 import type { Node } from '../node/node.ts';
 import {
+  cloneJsonFast,
   cloneSignalConnection,
   copyValidatedConnection,
   signalConnectionEqual,
   validateSignalConnection,
 } from '../schema/schema.ts';
-import type { SignalConnectionData } from '../schema/schema.ts';
+import type { JsonValue, SignalConnectionData } from '../schema/schema.ts';
 
 export { validateSignalConnection };
 
@@ -33,6 +34,7 @@ interface ResolvedConnectionEndpoints {
 }
 
 interface ActiveConnectionRecord {
+  readonly key: string;
   readonly owner: Node;
   readonly source: Node;
   readonly target: Node;
@@ -54,6 +56,41 @@ export interface ConnectionGraphHost {
 
 const brokenConnectionScratch: Array<ActiveConnectionRecord> = [];
 
+// Match jsonEqual: object order is immaterial and negative zero is distinct.
+function jsonKey(value: JsonValue | undefined): string {
+  if (Array.isArray(value)) {
+    return '[' + value.map(jsonKey).join(',') + ']';
+  }
+  if (value !== null && typeof value === 'object') {
+    return (
+      '{' +
+      Object.keys(value)
+        .sort()
+        .map((key) => JSON.stringify(key) + ':' + jsonKey(value[key]))
+        .join(',') +
+      '}'
+    );
+  }
+  return Object.is(value, -0) ? '-0' : JSON.stringify(value);
+}
+
+function connectionKey(data: SignalConnectionData): string {
+  return (
+    JSON.stringify([data.from, data.signal, data.to, data.action, !!data.oneShot, !!data.deferred]) +
+    jsonKey(data.args ?? [])
+  );
+}
+
+function persistence(source: Node, signal: string, requested: boolean | undefined, fallback = true): boolean {
+  if (source.hasUserSignal(signal)) {
+    if (requested) {
+      throw new TypeError(`Cannot persist runtime user signal "${signal}". Declare it on the node type or script.`);
+    }
+    return false;
+  }
+  return requested ?? fallback;
+}
+
 function isBrokenConnection(record: ActiveConnectionRecord): boolean {
   return (
     record.owner.getNode(record.data.from) !== record.source || record.owner.getNode(record.data.to) !== record.target
@@ -64,28 +101,18 @@ function createConnectionListener(
   host: ConnectionGraphHost,
   target: Node,
   action: string,
-  boundArgs: ReadonlyArray<unknown> | undefined,
+  boundArgs: SignalConnectionData['args'],
   onOneShot?: () => void,
 ): (...emittedArgs: Array<unknown>) => void {
-  if (onOneShot) {
-    if (boundArgs) {
-      return (...emittedArgs) => {
-        onOneShot();
-        host.invokeTargetAction(target, action, emittedArgs.length === 0 ? boundArgs : boundArgs.concat(emittedArgs));
-      };
-    }
-    return (...emittedArgs) => {
-      onOneShot();
-      host.invokeTargetAction(target, action, emittedArgs);
-    };
-  }
-  if (boundArgs) {
-    return (...emittedArgs) => {
-      host.invokeTargetAction(target, action, emittedArgs.length === 0 ? boundArgs : boundArgs.concat(emittedArgs));
-    };
-  }
+  const mutableArgs = boundArgs?.some((arg) => arg !== null && typeof arg === 'object');
   return (...emittedArgs) => {
-    host.invokeTargetAction(target, action, emittedArgs);
+    onOneShot?.();
+    const args = mutableArgs && boundArgs ? cloneJsonFast(boundArgs) : boundArgs;
+    host.invokeTargetAction(
+      target,
+      action,
+      args ? (emittedArgs.length ? [...args, ...emittedArgs] : args) : emittedArgs,
+    );
   };
 }
 
@@ -154,6 +181,7 @@ export class NodeConnectionGraph {
 
   readonly #host: ConnectionGraphHost;
   readonly #connections: Array<ActiveConnectionRecord> = [];
+  #byKey?: Map<string, ActiveConnectionRecord>;
   readonly #boundConnections = new Set<ActiveConnectionRecord>();
 
   constructor(host: ConnectionGraphHost) {
@@ -216,10 +244,10 @@ export class NodeConnectionGraph {
 
   /** @internal Connect an already validated and privately owned SignalConnectionData. */
   connectValidatedAction(data: SignalConnectionData, options?: ConnectActionOptions): () => void {
-    const persistent = options?.persistent ?? true;
-    const existingIndex = this.#findRecordIndex(data);
-    if (existingIndex >= 0) {
-      const existing = this.#connections[existingIndex];
+    const key = connectionKey(data);
+    const existing = this.#byKey?.get(key);
+    if (existing) {
+      const persistent = persistence(existing.source, data.signal, options?.persistent);
       if (existing.persistent !== persistent) {
         existing.persistent = persistent;
         this.#host.onConnectionsChanged('updated', existing.data);
@@ -228,7 +256,7 @@ export class NodeConnectionGraph {
     }
 
     const { source, target } = this.#resolveEndpoints(data);
-    const record = this.#createRecord(data, source, target, persistent);
+    const record = this.#createRecord(key, data, source, target, persistence(source, data.signal, options?.persistent));
     this.#connections.push(record);
     this.#host.onConnectionsChanged('added', record.data);
     return record.unbind;
@@ -240,16 +268,15 @@ export class NodeConnectionGraph {
     options?: ConnectActionOptions,
   ): () => void {
     validateSignalConnection(previous);
-    const prevIndex = this.#findRecordIndex(previous);
-    if (prevIndex < 0) {
+    const prevRecord = this.#byKey?.get(connectionKey(previous));
+    if (!prevRecord) {
       validateSignalConnection(next);
       throw new TypeError(`${this.#host.node.type} "${this.#host.node.id}": connection to replace was not found.`);
     }
     const nextData = cloneSignalConnection(next);
-    const prevRecord = this.#connections[prevIndex];
-    const persistent = options?.persistent ?? prevRecord.persistent;
-
-    if (signalConnectionEqual(prevRecord.data, nextData)) {
+    const key = connectionKey(nextData);
+    if (prevRecord.key === key) {
+      const persistent = persistence(prevRecord.source, nextData.signal, options?.persistent, prevRecord.persistent);
       if (prevRecord.persistent !== persistent) {
         prevRecord.persistent = persistent;
         this.#host.onConnectionsChanged('updated', prevRecord.data);
@@ -259,13 +286,8 @@ export class NodeConnectionGraph {
 
     // Validate replacement endpoints before detaching the existing connection so failures remain atomic.
     const { source, target } = this.#resolveEndpoints(nextData);
-    let duplicate: ActiveConnectionRecord | undefined;
-    for (let i = 0; i < this.#connections.length; i++) {
-      if (i !== prevIndex && signalConnectionEqual(this.#connections[i].data, nextData)) {
-        duplicate = this.#connections[i];
-        break;
-      }
-    }
+    const persistent = persistence(source, nextData.signal, options?.persistent, prevRecord.persistent);
+    const duplicate = this.#byKey?.get(key);
     if (duplicate) {
       this.#detachRecord(prevRecord, true);
       duplicate.persistent = persistent;
@@ -273,22 +295,21 @@ export class NodeConnectionGraph {
       return duplicate.unbind;
     }
 
+    const index = this.#connections.indexOf(prevRecord);
+    const record = this.#createRecord(key, nextData, source, target, persistent);
     this.#detachRecord(prevRecord, false);
-    const record = this.#createRecord(nextData, source, target, persistent);
-    this.#connections[prevIndex] = record;
+    this.#connections[index] = record;
     this.#host.onConnectionsChanged('updated', record.data);
     return record.unbind;
   }
 
   disconnectAction(connection: SignalConnectionData): boolean {
     validateSignalConnection(connection);
-    const index = this.#findRecordIndex(connection);
-    if (index < 0) {
+    const record = this.#byKey?.get(connectionKey(connection));
+    if (!record) {
       return false;
     }
-    const record = this.#connections[index];
-    this.#detachRecord(record, false);
-    this.#connections.splice(index, 1);
+    this.#detachRecord(record, true);
     this.#host.onConnectionsChanged('removed', record.data);
     return true;
   }
@@ -333,37 +354,35 @@ export class NodeConnectionGraph {
   }
 
   unbindSourceSignal(signalName: string): void {
-    if (this.#boundConnections.size === 0) {
-      return;
-    }
-    for (const record of Array.from(this.#boundConnections)) {
-      if (record.source === this.#host.node && record.data.signal === signalName) {
-        record.unbind();
-      }
-    }
+    this.#unbindMatching((record) => record.source === this.#host.node && record.data.signal === signalName);
   }
 
   cleanupInvalidMemberConnections(): void {
-    if (this.#boundConnections.size === 0) {
-      return;
-    }
     const node = this.#host.node;
-    for (const record of Array.from(this.#boundConnections)) {
-      const invalidSignal = record.source === node && !node.hasSignal(record.data.signal);
-      const invalidAction = record.target === node && !node.hasAction(record.data.action);
-      if (invalidSignal || invalidAction) {
-        record.unbind();
-      }
-    }
+    this.#unbindMatching(
+      (record) =>
+        (record.source === node && !node.hasSignal(record.data.signal)) ||
+        (record.target === node && !node.hasAction(record.data.action)),
+    );
   }
 
-  #findRecordIndex(data: SignalConnectionData): number {
-    for (let i = 0; i < this.#connections.length; i++) {
-      if (signalConnectionEqual(this.#connections[i].data, data)) {
-        return i;
+  #unbindMatching(matches: (record: ActiveConnectionRecord) => boolean): void {
+    let errors: Array<unknown> | undefined;
+    for (const record of Array.from(this.#boundConnections)) {
+      if (matches(record)) {
+        try {
+          record.unbind();
+        } catch (error) {
+          (errors ??= []).push(error);
+        }
       }
     }
-    return -1;
+    if (errors?.length === 1) {
+      throw errors[0];
+    }
+    if (errors) {
+      throw new AggregateError(errors, 'Failed to notify removed connections.');
+    }
   }
 
   #resolveEndpoints(data: SignalConnectionData): ResolvedConnectionEndpoints {
@@ -390,6 +409,7 @@ export class NodeConnectionGraph {
       return false;
     }
     record.detached = true;
+    this.#byKey?.delete(record.key);
     const owner = this.#host.node;
     const { source, target, sourceGraph, targetGraph } = record;
     adjustNodeSubtreeConnectionCount(owner, -1);
@@ -410,7 +430,13 @@ export class NodeConnectionGraph {
     return true;
   }
 
-  #createRecord(data: SignalConnectionData, source: Node, target: Node, persistent: boolean): ActiveConnectionRecord {
+  #createRecord(
+    key: string,
+    data: SignalConnectionData,
+    source: Node,
+    target: Node,
+    persistent: boolean,
+  ): ActiveConnectionRecord {
     const owner = this.#host.node;
     const sourceGraph = this.#host.ensureNodeGraph(source);
     const targetGraph = target === source ? sourceGraph : this.#host.ensureNodeGraph(target);
@@ -423,6 +449,7 @@ export class NodeConnectionGraph {
     );
 
     const record: ActiveConnectionRecord = {
+      key,
       owner,
       source,
       target,
@@ -439,6 +466,7 @@ export class NodeConnectionGraph {
       },
     };
 
+    (this.#byKey ??= new Map()).set(key, record);
     sourceGraph.#boundConnections.add(record);
     if (targetGraph !== sourceGraph) {
       targetGraph.#boundConnections.add(record);

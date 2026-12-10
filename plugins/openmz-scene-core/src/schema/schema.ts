@@ -31,6 +31,7 @@ const json = {
 const nodeScriptObject = Type.Object(
   {
     source: Type.String({ minLength: 1 }),
+    normalized: Type.Optional(Type.Literal(true)),
     props: Type.Optional(jsonObject),
   },
   { additionalProperties: false },
@@ -78,6 +79,7 @@ export const sceneNodeDataSchema = Type.Cyclic(
       {
         type: Type.String(),
         id: Type.String(),
+        normalized: Type.Optional(Type.Literal(true)),
         props: jsonObject,
         children: Type.Array(Type.Ref('SceneNode')),
         script: Type.Optional(Type.Ref('NodeScript')),
@@ -89,6 +91,7 @@ export const sceneNodeDataSchema = Type.Cyclic(
       {
         id: Type.String(),
         scene: Type.String({ format: SCENE_URI_FORMAT }),
+        normalized: Type.Optional(Type.Literal(true)),
         props: Type.Optional(jsonObject),
         overrides: Type.Optional(dictionary(jsonObject)),
         children: Type.Optional(Type.Array(Type.Ref('SceneNode'))),
@@ -106,6 +109,7 @@ export type InlineSceneNodeData = Extract<SceneNodeData, { type: string }>;
 export type SceneInstanceData = Extract<SceneNodeData, { scene: string }>;
 
 export interface ExpandedSceneNodeData {
+  normalized?: true;
   type: string;
   id: string;
   props: JsonObject;
@@ -182,14 +186,22 @@ export function copyValidatedConnection(connection: SignalConnectionData): Signa
 }
 
 function cloneValidatedScript(script: NodeScriptData): NodeScriptData {
-  return script.props !== undefined
-    ? { source: script.source, props: cloneJsonFast(script.props) }
-    : { source: script.source };
+  const result: NodeScriptData = { source: script.source };
+  if (script.props !== undefined) {
+    result.props = cloneJsonFast(script.props);
+  }
+  if (script.normalized) {
+    result.normalized = true;
+  }
+  return result;
 }
 
 export function cloneSceneDataFast(data: SceneNodeData): SceneNodeData {
   if (isSceneInstanceData(data)) {
     const result: SceneInstanceData = { id: data.id, scene: data.scene };
+    if (data.normalized) {
+      result.normalized = true;
+    }
     if (data.props !== undefined) {
       result.props = cloneJsonFast(data.props);
     }
@@ -217,6 +229,9 @@ export function cloneSceneDataFast(data: SceneNodeData): SceneNodeData {
     props: cloneJsonFast(data.props),
     children: data.children.map(cloneSceneDataFast),
   };
+  if (data.normalized) {
+    result.normalized = true;
+  }
   if (data.script !== undefined) {
     result.script = cloneValidatedScript(data.script);
   }
@@ -231,7 +246,7 @@ function formatDotPath(rootPath: string, segments?: ReadonlyArray<string | numbe
 }
 
 function checkContainersInner(
-  value: unknown,
+  value: ReturnType<typeof readPlainObject>,
   rootPath: string,
   seen: Set<object> | undefined,
   segments: Array<string | number> | undefined,
@@ -276,9 +291,6 @@ function checkContainersInner(
         seen.delete(value);
       }
     }
-  }
-  if (!Guard.IsObject(value)) {
-    return false;
   }
   if (seen?.has(value)) {
     throw new TypeError(`${formatDotPath(rootPath, segments)}: circular JSON value.`);
@@ -446,6 +458,17 @@ function cloneJsonItem(
   return cloned;
 }
 
+// These buffers belong to JSON.parse when there is no caller-owned graph to copy.
+function outputArray<T>(input: ReadonlyArray<unknown>, ancestors?: Set<object>): Array<T> {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Every element is validated by the caller before publication.
+  return ancestors ? new Array<T>(input.length) : (input as Array<T>);
+}
+
+function parsedRecord<T extends object>(value: ReturnType<typeof readPlainObject> | ValidatedSignalConnectionBase): T {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Used only for private JSON after checking its declared fields.
+  return value as T;
+}
+
 function cloneJsonArray(
   value: ReadonlyArray<unknown>,
   rootPath: string,
@@ -456,7 +479,7 @@ function cloneJsonArray(
     throw new TypeError(`${formatDotPath(rootPath, segments)}: circular JSON value.`);
   }
   ancestors?.add(value);
-  const copy = new Array<JsonValue>(value.length);
+  const copy = outputArray<JsonValue>(value, ancestors);
   try {
     for (let i = 0; i < value.length; i++) {
       copy[i] = cloneJsonItem(value[i], i, rootPath, ancestors, segments);
@@ -474,7 +497,7 @@ function clonePlainJsonObject(
   segments: Array<string | number>,
 ) {
   ancestors?.add(value);
-  const copy: JsonObject = {};
+  const copy: JsonObject = ancestors ? {} : parsedRecord<JsonObject>(value);
   try {
     for (const key of Object.keys(value)) {
       setJsonProperty(copy, key, cloneJsonItem(value[key], key, rootPath, ancestors, segments));
@@ -565,11 +588,15 @@ function cloneNodeScriptInner(
 ): NodeScriptData {
   const value = readPlainObject(input, rootPath, ancestors, segments, INVALID_SCRIPT_MESSAGE, true);
   for (const key of Object.keys(value)) {
-    if (key !== 'source' && key !== 'props') {
+    if (key !== 'source' && key !== 'props' && key !== 'normalized') {
       throw new TypeError(`${formatDotPath(rootPath, segments)}: ${INVALID_SCRIPT_MESSAGE}`);
     }
   }
-  if (typeof value.source !== 'string' || value.source.trim().length === 0) {
+  if (
+    (value.normalized !== undefined && value.normalized !== true) ||
+    typeof value.source !== 'string' ||
+    value.source.trim().length === 0
+  ) {
     throw new TypeError(`${formatDotPath(rootPath, segments)}: ${INVALID_SCRIPT_MESSAGE}`);
   }
   if (isScriptUri(value.source)) {
@@ -582,7 +609,10 @@ function cloneNodeScriptInner(
   }
   ancestors?.add(value);
   try {
-    const result: NodeScriptData = { source: value.source };
+    const result: NodeScriptData = ancestors ? { source: value.source } : parsedRecord<NodeScriptData>(value);
+    if (value.normalized === true) {
+      result.normalized = true;
+    }
     if (value.props !== undefined) {
       segments.push('props');
       result.props = cloneJsonObject(value.props, rootPath, ancestors, segments, INVALID_SCRIPT_MESSAGE, true);
@@ -759,12 +789,14 @@ function cloneSignalConnectionInner(
   assertSignalConnectionFlags(input, rootPath, segments);
   ancestors?.add(input);
   try {
-    const result: SignalConnectionData = {
-      from: input.from,
-      signal: input.signal,
-      to: input.to,
-      action: input.action,
-    };
+    const result: SignalConnectionData = ancestors
+      ? {
+          from: input.from,
+          signal: input.signal,
+          to: input.to,
+          action: input.action,
+        }
+      : parsedRecord<SignalConnectionData>(input);
     if (input.args !== undefined) {
       segments.push('args');
       if (!Array.isArray(input.args)) {
@@ -775,9 +807,13 @@ function cloneSignalConnectionInner(
     }
     if (input.oneShot) {
       result.oneShot = true;
+    } else if (input.oneShot === false) {
+      delete result.oneShot;
     }
     if (input.deferred) {
       result.deferred = true;
+    } else if (input.deferred === false) {
+      delete result.deferred;
     }
     return result;
   } finally {
@@ -803,7 +839,7 @@ function cloneSignalConnections(
   }
   ancestors?.add(value);
   try {
-    const result = new Array<SignalConnectionData>(value.length);
+    const result = outputArray<SignalConnectionData>(value, ancestors);
     for (let i = 0; i < value.length; i++) {
       segments.push(i);
       result[i] = cloneSignalConnectionInner(value[i], rootPath, ancestors, segments);
@@ -815,6 +851,23 @@ function cloneSignalConnections(
   }
 }
 
+function readChildren(
+  input: Array<unknown>,
+  rootPath: string,
+  ancestors: Set<object> | undefined,
+  segments: Array<string | number>,
+): Array<SceneNodeData> {
+  const children = outputArray<SceneNodeData>(input, ancestors);
+  segments.push('children');
+  for (let i = 0; i < input.length; i++) {
+    segments.push(i);
+    children[i] = cloneSceneNode(input[i], rootPath, ancestors, segments);
+    segments.pop();
+  }
+  segments.pop();
+  return children;
+}
+
 function cloneSceneNode(
   input: unknown,
   rootPath: string,
@@ -824,7 +877,7 @@ function cloneSceneNode(
   const value = readPlainObject(input, rootPath, ancestors, segments, INVALID_SCENE_NODE_MESSAGE, false);
   const hasType = globalThis.Object.hasOwn(value, 'type');
   const hasScene = globalThis.Object.hasOwn(value, 'scene');
-  if (hasType === hasScene) {
+  if (hasType === hasScene || (value.normalized !== undefined && value.normalized !== true)) {
     throw new TypeError(INVALID_SCENE_NODE_MESSAGE);
   }
   ancestors?.add(value);
@@ -834,7 +887,14 @@ function cloneSceneNode(
       for (const key of Object.keys(value)) {
         if (key === 'props') {
           hasProps = true;
-        } else if (key !== 'type' && key !== 'id' && key !== 'children' && key !== 'script' && key !== 'connections') {
+        } else if (
+          key !== 'type' &&
+          key !== 'id' &&
+          key !== 'children' &&
+          key !== 'script' &&
+          key !== 'connections' &&
+          key !== 'normalized'
+        ) {
           throw new TypeError(INVALID_SCENE_NODE_MESSAGE);
         }
       }
@@ -849,15 +909,13 @@ function cloneSceneNode(
       segments.push('props');
       const props = cloneJsonObject(value.props, rootPath, ancestors, segments);
       segments.pop();
-      const children = new Array<SceneNodeData>(value.children.length);
-      segments.push('children');
-      for (let i = 0; i < value.children.length; i++) {
-        segments.push(i);
-        children[i] = cloneSceneNode(value.children[i], rootPath, ancestors, segments);
-        segments.pop();
+      const children = readChildren(value.children, rootPath, ancestors, segments);
+      const inlineResult: InlineSceneNodeData = ancestors
+        ? { type: value.type, id: value.id, props, children }
+        : parsedRecord<InlineSceneNodeData>(value);
+      if (value.normalized === true) {
+        inlineResult.normalized = true;
       }
-      segments.pop();
-      const inlineResult: InlineSceneNodeData = { type: value.type, id: value.id, props, children };
       if (value.script !== undefined) {
         segments.push('script');
         inlineResult.script = cloneNodeScriptInner(value.script, rootPath, ancestors, segments);
@@ -885,6 +943,7 @@ function cloneSceneNode(
         key !== 'scene' &&
         key !== 'props' &&
         key !== 'overrides' &&
+        key !== 'normalized' &&
         key !== 'children' &&
         key !== 'script' &&
         key !== 'connections'
@@ -892,7 +951,12 @@ function cloneSceneNode(
         throw new TypeError(INVALID_SCENE_NODE_MESSAGE);
       }
     }
-    const result: SceneInstanceData = { id: value.id, scene: value.scene };
+    const result: SceneInstanceData = ancestors
+      ? { id: value.id, scene: value.scene }
+      : parsedRecord<SceneInstanceData>(value);
+    if (value.normalized === true) {
+      result.normalized = true;
+    }
     if (value.props !== undefined) {
       segments.push('props');
       result.props = cloneJsonObject(value.props, rootPath, ancestors, segments);
@@ -909,7 +973,7 @@ function cloneSceneNode(
         false,
       );
       ancestors?.add(overrides);
-      const clonedOverrides: Record<string, JsonObject> = {};
+      const clonedOverrides: Record<string, JsonObject> = ancestors ? {} : parsedRecord(overrides);
       try {
         for (const targetPath of Object.keys(overrides)) {
           segments.push(targetPath);
@@ -930,15 +994,7 @@ function cloneSceneNode(
       if (!Array.isArray(value.children)) {
         throw new TypeError(INVALID_SCENE_NODE_MESSAGE);
       }
-      const children = new Array<SceneNodeData>(value.children.length);
-      segments.push('children');
-      for (let i = 0; i < value.children.length; i++) {
-        segments.push(i);
-        children[i] = cloneSceneNode(value.children[i], rootPath, ancestors, segments);
-        segments.pop();
-      }
-      segments.pop();
-      result.children = children;
+      result.children = readChildren(value.children, rootPath, ancestors, segments);
     }
     if (value.script !== undefined) {
       segments.push('script');
@@ -960,8 +1016,8 @@ export function readSceneData(value: unknown): SceneNodeData {
   return cloneSceneNode(value, '$', new Set<object>(), []);
 }
 
-/** @internal Validate and clone fresh JSON.parse output without cycle/class-instance checks. */
-export function readParsedSceneData(value: unknown): SceneNodeData {
+/** @internal Consumes a fresh JSON.parse result. Use readSceneData for caller-owned inputs. */
+export function readParsedSceneData(value: JsonValue): SceneNodeData {
   return cloneSceneNode(value, '$', undefined, []);
 }
 

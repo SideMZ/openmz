@@ -178,10 +178,8 @@ export class ResourceManager {
       }
       const resolved = resolveResourceUriWithBase(uri, this.#resourceBase);
       if (this.#resolvedUris.size >= MAX_RESOLVED_URI_CACHE) {
-        const oldest = this.#resolvedUris.keys().next().value;
-        if (oldest !== undefined) {
-          this.#resolvedUris.delete(oldest);
-        }
+        const [oldest] = this.#resolvedUris.keys();
+        this.#resolvedUris.delete(oldest);
       }
       this.#resolvedUris.set(uri, resolved);
       return resolved;

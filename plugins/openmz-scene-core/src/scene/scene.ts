@@ -75,8 +75,8 @@ export class Game_SceneCore {
   }
 
   async loadScene(uri: string, options?: LoadSceneOptions): Promise<PackedScene> {
-    const data = await ResourceManager[LOAD_SCENE_TEMPLATE](uri, options);
-    return new PackedScene(this.serializer, uri, data);
+    await ResourceManager[LOAD_SCENE_TEMPLATE](uri, options);
+    return new PackedScene(this.serializer, uri);
   }
 
   async loadOptionalScene(uri: string, options?: LoadSceneOptions): Promise<PackedScene | undefined> {

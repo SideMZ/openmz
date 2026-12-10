@@ -4,7 +4,7 @@ import type { JsonObject, NodeScriptData, SignalConnectionData } from '../schema
 import { defineNode, writeExportedValue } from '../script/define-node.ts';
 import type { NodeExports } from '../script/props.ts';
 import { NodeScriptAttachment } from '../script/script.ts';
-import type { AnyNodeScriptDef } from '../script/script.ts';
+import type { AnyNodeScriptDef, NormalizedScriptProps } from '../script/script.ts';
 import { NodeConnectionGraph, validateSignalConnection } from '../signal/connection-graph.ts';
 import type { BoundSignalConnection, ConnectActionOptions, ConnectionChangeKind } from '../signal/connection-graph.ts';
 import { createSignal, defineSignal, EMIT_SIGNAL_ARGS } from '../signal/signal.ts';
@@ -63,6 +63,7 @@ const MATCH_PERSISTENT_CONNECTIONS = Symbol('matchPersistentConnections');
 const GET_EXTRA_PERSISTENT_CONNECTIONS = Symbol('getExtraPersistentConnections');
 const ADJUST_SUBTREE_CONNECTION_COUNT = Symbol('adjustSubtreeConnectionCount');
 const GET_SUBTREE_CONNECTION_COUNT = Symbol('getSubtreeConnectionCount');
+const HAS_RESTORE_LISTENERS = Symbol('hasRestoreListeners');
 const GET_ON_UPDATE = Symbol('getOnUpdate');
 const SET_ON_UPDATE = Symbol('setOnUpdate');
 const EMPTY_CHILDREN: ReadonlyArray<Node> = Object.freeze([]);
@@ -83,6 +84,10 @@ const FLAG_SCRIPT_READY = 1 << 5;
 export interface NodeInternalObserver {
   onChildrenChanged(node: Node, child: Node): void;
   onPropertyChanged?(node: Node, property: string): void;
+}
+
+export function hasNodeRestoreListeners(node: Node): boolean {
+  return node[HAS_RESTORE_LISTENERS]();
 }
 
 export function emitNodePropertyChanged(node: Node, property: string): void {
@@ -148,8 +153,9 @@ export function attachNodeScriptInternal(
   def: AnyNodeScriptDef,
   initialProps?: JsonObject,
   cloneNonFresh = false,
+  normalized?: NormalizedScriptProps,
 ): void {
-  node[ATTACH_SCRIPT_INTERNAL](source, def, initialProps, cloneNonFresh);
+  node[ATTACH_SCRIPT_INTERNAL](source, def, initialProps, cloneNonFresh, normalized);
 }
 
 /** @internal Shallow snapshot of already-validated script props for same-source merges. */
@@ -433,6 +439,10 @@ export class Node {
     return this.#subtreeConnectionCount;
   }
 
+  [HAS_RESTORE_LISTENERS](): boolean {
+    return Boolean(this.#childAddedSignal?.hasConnections() || this.#propertyChangedSignal?.hasConnections());
+  }
+
   [GET_ON_UPDATE](): ((dt: number) => void) | undefined {
     return this.#onUpdate;
   }
@@ -467,8 +477,9 @@ export class Node {
     def: AnyNodeScriptDef,
     initialProps?: JsonObject,
     cloneNonFresh = false,
+    normalized?: NormalizedScriptProps,
   ): void {
-    this.#attachScriptImpl(source, def, initialProps, cloneNonFresh);
+    this.#attachScriptImpl(source, def, initialProps, cloneNonFresh, normalized);
   }
 
   [GET_VALIDATED_SCRIPT_PROPS](): JsonObject | undefined {
@@ -606,6 +617,12 @@ export class Node {
     return persistent.length === 0 ? EMPTY_CONNECTIONS : persistent;
   }
 
+  // Signals and actions are available during setup. Lifecycle hooks need the returned state.
+  get #initializedScript(): NodeScriptAttachment | undefined {
+    const script = this.#script;
+    return script?.initialized ? script : undefined;
+  }
+
   get scriptSource(): string | undefined {
     return this.#script?.source;
   }
@@ -627,6 +644,7 @@ export class Node {
     def: AnyNodeScriptDef,
     initialProps: JsonObject | undefined,
     cloneNonFresh: boolean,
+    normalized?: NormalizedScriptProps,
   ): void {
     if (typeof source !== 'string' || source.trim().length === 0) {
       throw new TypeError(`${this.type} "${this.id}": script source must be a non-empty string.`);
@@ -652,21 +670,32 @@ export class Node {
 
     let attachment: NodeScriptAttachment | undefined;
     try {
-      attachment = new NodeScriptAttachment(source, def, this, initialProps, cloneNonFresh);
+      attachment = new NodeScriptAttachment(source, def, this, initialProps, cloneNonFresh, normalized);
       this.#script = attachment;
       this.#flags &= ~FLAG_SCRIPT_READY;
       if (attachment.def.signals) {
         this.#signalHub?.invalidateCachedSignals(Object.keys(attachment.def.signals));
       }
+      attachment.setup();
+    } catch (error) {
+      if (attachment && this.#script === attachment) {
+        this.#script = undefined;
+        attachment.dispose();
+        if (def.signals) {
+          this.#signalHub?.cleanupDetachedScriptSignals(Object.keys(def.signals));
+        }
+        this.#connectionGraph?.cleanupInvalidMemberConnections();
+      }
+      throw error;
     } finally {
+      this.#syncSelfUpdateState();
       if (previous) {
         if (previous.def.signals) {
           this.#signalHub?.cleanupDetachedScriptSignals(Object.keys(previous.def.signals));
         }
         this.#connectionGraph?.cleanupInvalidMemberConnections();
       }
-      this.#syncSelfUpdateState();
-      if (!attachment && previous && this.#script === undefined) {
+      if (previous && this.#script === undefined) {
         this.#signalHub?.emitIfPresentArgs('scriptChanged', [undefined]);
       }
     }
@@ -948,7 +977,10 @@ export class Node {
     } else {
       this.#onUpdate?.(dt);
     }
-    this.#script?.onUpdate(dt);
+    if ((this.#flags & FLAG_IN_TREE) === 0) {
+      return;
+    }
+    this.#initializedScript?.onUpdate(dt);
     if (
       (this.#flags & FLAG_IN_TREE) === 0 ||
       this.#subtreeUpdateCount <= ((this.#flags & FLAG_HAS_SELF_UPDATE) !== 0 ? 1 : 0)
@@ -1020,7 +1052,7 @@ export class Node {
     const next =
       (this.#flags & FLAG_HAS_PROTO_UPDATE) !== 0 ||
       typeof this.#onUpdate === 'function' ||
-      typeof this.#script?.def.onUpdate === 'function';
+      typeof this.#initializedScript?.def.onUpdate === 'function';
     const current = (this.#flags & FLAG_HAS_SELF_UPDATE) !== 0;
     if (next === current) {
       return;
@@ -1166,7 +1198,7 @@ export class Node {
   }
 
   #exitScript(script: NodeScriptAttachment): void {
-    if (this.#exitingScript === script) {
+    if (!script.initialized || this.#exitingScript === script) {
       return;
     }
     this.#exitingScript = script;
@@ -1220,7 +1252,7 @@ export class Node {
     }
     if (active) {
       this.#flags |= FLAG_IN_TREE;
-      const enteringScript = this.#script;
+      const enteringScript = this.#initializedScript;
       this.onEnterTree?.();
       if ((this.#flags & FLAG_IN_TREE) === 0) {
         return;
@@ -1268,9 +1300,10 @@ export class Node {
         this.#flags |= FLAG_READY;
         this.onReady?.();
       }
-      if ((this.#flags & FLAG_IN_TREE) !== 0 && this.#script && (this.#flags & FLAG_SCRIPT_READY) === 0) {
+      const script = this.#initializedScript;
+      if ((this.#flags & FLAG_IN_TREE) !== 0 && script && (this.#flags & FLAG_SCRIPT_READY) === 0) {
         this.#flags |= FLAG_SCRIPT_READY;
-        this.#script.onReady();
+        script.onReady();
       }
     }
   }

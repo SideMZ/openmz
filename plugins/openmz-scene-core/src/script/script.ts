@@ -273,8 +273,20 @@ function compileScriptProps(propSchemas: NodeExports | undefined, source: string
   return compiledProps;
 }
 
+/** A merged prefab script can contain both editor-written and authored values. */
+export type NormalizedScriptProps = boolean | ReadonlySet<string>;
+export interface ScriptInput {
+  source: string;
+  props?: JsonObject;
+  normalized?: NormalizedScriptProps;
+}
+
+export function isNormalizedProp(normalized: NormalizedScriptProps | undefined, key: string): boolean {
+  return typeof normalized === 'boolean' ? normalized : (normalized?.has(key) ?? false);
+}
+
 /** Snapshot template props for editor diffs without running user setup. */
-export function snapshotScriptData(script: NodeScriptData, def: AnyNodeScriptDef): NodeScriptData {
+export function snapshotScriptData(script: ScriptInput, def: AnyNodeScriptDef): NodeScriptData {
   const { entries, defaultValues } = compileScriptProps(def.props, script.source);
   if (!entries.length) {
     return { source: script.source };
@@ -283,7 +295,12 @@ export function snapshotScriptData(script: NodeScriptData, def: AnyNodeScriptDef
   for (const { key, index, validator } of entries) {
     const value =
       script.props && globalThis.Object.hasOwn(script.props, key)
-        ? validator.validate(cloneJsonFast(script.props[key]), key, `script(${script.source})`)
+        ? validator.validate(
+            cloneJsonFast(script.props[key]),
+            key,
+            `script(${script.source})`,
+            isNormalizedProp(script.normalized, key),
+          )
         : defaultValues[index];
     setJsonProperty(props, key, cloneJsonFast(value));
   }
@@ -298,10 +315,18 @@ export class NodeScriptAttachment {
   readonly #slots?: Array<JsonValue>;
   readonly #propsProxy: JsonObject;
   #cleanups?: Set<() => void>;
-  readonly #ctx: NodeScriptContext<Node, JsonObject, NodeScriptState>;
+  #ctx!: NodeScriptContext<Node, JsonObject, NodeScriptState>;
+  initialized = false;
   #disposed = false;
 
-  constructor(source: string, def: AnyNodeScriptDef, node: Node, initialProps?: JsonObject, cloneNonFresh = false) {
+  constructor(
+    source: string,
+    def: AnyNodeScriptDef,
+    node: Node,
+    initialProps?: JsonObject,
+    cloneNonFresh = false,
+    normalized?: NormalizedScriptProps,
+  ) {
     this.source = source;
     this.def = def;
     this.#node = node;
@@ -322,15 +347,20 @@ export class NodeScriptAttachment {
     }
 
     if (initialProps) {
-      this.applyProps(initialProps, cloneNonFresh);
+      this.applyProps(initialProps, cloneNonFresh, normalized);
     }
+  }
 
+  setup(): void {
     const connect = (
       sourceNodeOrPath: Node | string,
       signal: string,
       listener: SignalListener<Array<unknown>>,
       options?: SignalConnectOptions,
     ): (() => void) => {
+      if (this.#disposed) {
+        throw new TypeError('Cannot connect a detached script.');
+      }
       const targetNode = typeof sourceNodeOrPath === 'string' ? this.#node.getNode(sourceNodeOrPath) : sourceNodeOrPath;
       if (!targetNode) {
         throw new TypeError(`script("${this.source}"): signal source "${String(sourceNodeOrPath)}" not found.`);
@@ -353,50 +383,27 @@ export class NodeScriptAttachment {
     const getNode = (path: string) => this.#node.getNode(path);
     const emitSignal = (name: string, ...args: Array<unknown>) => this.#node.emitDynamic(name, ...args);
 
-    if (this.def.setup) {
-      const setupCtx: NodeScriptContext<Node, JsonObject, undefined> = Object.freeze({
-        node: this.#node,
-        props: this.#propsProxy,
-        state: undefined,
-        getNode,
-        emitSignal,
-        connect,
-      });
-      let state: NodeScriptState;
-      try {
-        state = this.def.setup(setupCtx);
-      } catch (error) {
-        this.dispose();
-        throw error;
-      }
-      this.#ctx =
-        state === undefined
-          ? setupCtx
-          : Object.freeze({
-              node: this.#node,
-              props: this.#propsProxy,
-              state,
-              getNode,
-              emitSignal,
-              connect,
-            });
-    } else {
-      this.#ctx = Object.freeze({
-        node: this.#node,
-        props: this.#propsProxy,
-        state: undefined,
-        getNode,
-        emitSignal,
-        connect,
-      });
+    const setupCtx = Object.freeze({
+      node: this.#node,
+      props: this.#propsProxy,
+      state: undefined,
+      getNode,
+      emitSignal,
+      connect,
+    });
+    this.#ctx = setupCtx;
+    const state = this.def.setup?.(setupCtx);
+    if (state !== undefined) {
+      this.#ctx = Object.freeze({ ...setupCtx, state });
     }
+    this.initialized = true;
   }
 
   get props(): Readonly<JsonObject> {
     return this.#propsProxy;
   }
 
-  applyProps(props: JsonObject, cloneNonFresh = false): void {
+  applyProps(props: JsonObject, cloneNonFresh: boolean, normalized?: NormalizedScriptProps): void {
     const byKey = this.#compiledProps.byKey;
     const slots = this.#slots;
     if (!slots) {
@@ -411,7 +418,12 @@ export class NodeScriptAttachment {
       if (!compiled) {
         throw new TypeError(`script("${this.source}").props.${key}: not declared by script "${this.source}".`);
       }
-      const validated = compiled.validator.validate(props[key], key, (ownerLabel ??= `script(${this.source})`));
+      const validated = compiled.validator.validate(
+        props[key],
+        key,
+        (ownerLabel ??= `script(${this.source})`),
+        isNormalizedProp(normalized, key),
+      );
       slots[compiled.index] =
         cloneNonFresh && !compiled.validator.returnsFreshObject && validated !== null && typeof validated === 'object'
           ? cloneJsonFast(validated)
@@ -432,16 +444,20 @@ export class NodeScriptAttachment {
     return result;
   }
 
-  serializeProps(): JsonObject {
-    const result: JsonObject = {};
+  toData(): NodeScriptData {
+    const data: NodeScriptData = { source: this.source };
     const slots = this.#slots;
     if (!slots) {
-      return result;
+      return data;
     }
+    const result: JsonObject = {};
     const entries = this.#compiledProps.entries;
     let ownerLabel: string | undefined;
     for (let i = 0; i < entries.length; i++) {
       const { key, validator } = entries[i];
+      if (validator.customNormalized) {
+        data.normalized = true;
+      }
       const current = slots[i];
       if (validator.primitive || validator.immutable) {
         setJsonProperty(result, key, current);
@@ -450,14 +466,8 @@ export class NodeScriptAttachment {
       const owner = (ownerLabel ??= `script(${this.source})`);
       setJsonProperty(result, key, validator.serializeValue(current, key, owner, `${this.source}.props.${key}`));
     }
-    return result;
-  }
-
-  toData(): NodeScriptData {
-    if (this.#compiledProps.entries.length === 0) {
-      return { source: this.source };
-    }
-    return { source: this.source, props: this.serializeProps() };
+    data.props = result;
+    return data;
   }
 
   matchesData(expected: NodeScriptData): boolean {
@@ -466,7 +476,7 @@ export class NodeScriptAttachment {
     }
     const entries = this.#compiledProps.entries;
     const slots = this.#slots;
-    if (!slots || entries.length === 0) {
+    if (!slots) {
       return expected.props === undefined;
     }
     const expectedProps = expected.props;

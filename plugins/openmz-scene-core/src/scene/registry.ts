@@ -23,6 +23,12 @@ function isSubclassOf(ctor: NodeConstructor, base: NodeConstructor): boolean {
   return Object.prototype.isPrototypeOf.call(base.prototype, ctor.prototype);
 }
 
+const builtins = new Set<NodeConstructor>([Node, Node2D, Sprite2D, Control]);
+
+export function isBuiltinNodeType(ctor: NodeConstructor): boolean {
+  return builtins.has(ctor);
+}
+
 export class NodeRegistry {
   readonly types = new Map<string, NodeConstructor>();
   readonly #schemas = new Map<string, TObject>();
@@ -30,10 +36,9 @@ export class NodeRegistry {
   readonly #views = new NodeViewRegistry();
 
   constructor() {
-    this.register(Node);
-    this.register(Node2D);
-    this.register(Sprite2D);
-    this.register(Control);
+    for (const ctor of builtins) {
+      this.register(ctor);
+    }
   }
 
   register(node: NodeConstructor): void {

@@ -43,6 +43,7 @@ export {
   isScriptUri,
   material2DSchema,
   nodeScriptSchema,
+  readParsedSceneData,
   readSceneData,
   sceneNodeDataSchema,
   signalConnectionEqual,

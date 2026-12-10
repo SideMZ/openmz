@@ -108,7 +108,7 @@ export class SceneTree2DHost {
   #epoch = 0;
   #layoutRevision = 0;
   #treeChanged = true;
-  #pendingChange?: { readonly parent: Node; readonly children: Array<Node> };
+  #pendingChange?: { readonly parent: Node; readonly removed: boolean; readonly children: Array<Node> };
   readonly #dirtyRenderOrder = new Set<HostSpatialEntry>();
   #dirtySubtrees = new Set<HostSpatialEntry>();
   #scratchSubtrees: Array<HostSpatialEntry> = [];
@@ -118,9 +118,10 @@ export class SceneTree2DHost {
     this.#root = root;
     this.#observer = {
       onChildrenChanged: (node, child) => {
+        const removed = child.parent !== node;
         if (!this.#treeChanged) {
-          this.#pendingChange = { parent: node, children: [child] };
-        } else if (this.#pendingChange?.parent === node && child.parent === node) {
+          this.#pendingChange = { parent: node, removed, children: [child] };
+        } else if (this.#pendingChange?.parent === node && this.#pendingChange.removed === removed) {
           this.#pendingChange.children.push(child);
         } else {
           this.#pendingChange = undefined;
@@ -210,7 +211,7 @@ export class SceneTree2DHost {
       this.#treeChanged = false;
       const change = this.#pendingChange;
       this.#pendingChange = undefined;
-      if (!change || !this.#syncIncremental(change.parent, change.children)) {
+      if (!change || !this.#syncIncremental(change.parent, change.children, change.removed)) {
         this.#epoch++;
         this.#transforms.length = 0;
         this.#visit(this.#root, undefined);
@@ -381,29 +382,40 @@ export class SceneTree2DHost {
     return undefined;
   }
 
-  #syncIncremental(parent: Node, changed: ReadonlyArray<Node>): boolean {
-    const child = changed[0];
+  #syncIncremental(parent: Node, changed: ReadonlyArray<Node>, removed: boolean): boolean {
     const parentEntry = this.#entries.get(parent);
     if (!parentEntry) {
       return false;
     }
 
-    if (!child.parent && changed.length === 1) {
-      const entry = this.#entries.get(child);
-      if (!entry) {
-        return false;
-      }
-      if (!entry.spatial) {
-        if (getNodeChildrenInternal(child).length > 0) {
+    if (removed) {
+      const removedEntries: Array<HostNodeEntry> = [];
+      for (const child of changed) {
+        if (child.parent || !this.#entries.has(child)) {
           return false;
         }
-        entry.epoch = -1;
-        this.#cleanupRemoved([entry]);
+        this.#collectRemovedSubtreeEntries(child, removedEntries);
+      }
+      let first: HostSpatialEntry | undefined;
+      let end = 0;
+      let removedCount = 0;
+      for (const { spatial } of removedEntries) {
+        if (spatial) {
+          if (!first || spatial.index < first.index) {
+            first = spatial;
+          }
+          end = Math.max(end, spatial.subtreeEnd);
+          removedCount++;
+        }
+      }
+      if (!first) {
+        this.#cleanupRemoved(removedEntries);
         return true;
       }
-      const start = entry.spatial.index;
-      const end = entry.spatial.subtreeEnd;
-      const removedCount = end - start;
+      const start = first.index;
+      if (end - start !== removedCount) {
+        return false;
+      }
       const transforms = this.#transforms;
       if (end === transforms.length) {
         transforms.length = start;
@@ -418,11 +430,9 @@ export class SceneTree2DHost {
         }
         this.#layoutRevision++;
       }
-      for (let ancestor = entry.spatial.parent; ancestor; ancestor = ancestor.parent) {
+      for (let ancestor = first.parent; ancestor; ancestor = ancestor.parent) {
         ancestor.subtreeEnd -= removedCount;
       }
-      const removedEntries: Array<HostNodeEntry> = [];
-      this.#collectRemovedSubtreeEntries(child, removedEntries);
       this.#cleanupRemoved(removedEntries);
       return true;
     }
@@ -603,7 +613,7 @@ export class SceneTree2D<T> {
   readonly #boundSpatials: Array<HostSpatialEntry> = [];
   readonly #boundValues: Array<T> = [];
   readonly #slot: HostConsumerSlot;
-  #swapDirtyEntries = new Set<HostSpatialEntry>();
+  #swapDirtyEntries?: Set<HostSpatialEntry> = new Set();
   #scratchDirtyEntries: Array<HostSpatialEntry> = [];
   #host?: SceneTree2DHost;
   #bindFailure?: { error: unknown };
@@ -744,8 +754,8 @@ export class SceneTree2D<T> {
       const values = this.#boundValues;
       if (!dirtyAll && dirtyEntries.size > 0) {
         const changedEntries = dirtyEntries;
-        this.#slot.dirtyEntries = this.#swapDirtyEntries;
-        this.#swapDirtyEntries = changedEntries;
+        this.#slot.dirtyEntries = this.#swapDirtyEntries ?? new Set();
+        this.#swapDirtyEntries = undefined;
         try {
           for (let i = 0; i < spatials.length; i++) {
             const spatial = spatials[i];
@@ -753,6 +763,7 @@ export class SceneTree2D<T> {
           }
         } finally {
           changedEntries.clear();
+          this.#swapDirtyEntries = changedEntries;
         }
       } else {
         for (let i = 0; i < spatials.length; i++) {

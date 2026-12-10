@@ -60,6 +60,154 @@ afterEach(() => {
 });
 
 describe('reusable scenes / prefabs', () => {
+  it('runs inherited setup with placed props, descendant overrides and extra children', () => {
+    const scene = new Game_SceneCore();
+    const states: Array<[number, number, boolean]> = [];
+    scene.registerScript(
+      'inspect',
+      defineScript<Node2D>({
+        target: Node2D,
+        setup(ctx) {
+          const child = ctx.getNode('child');
+          assert.instanceOf(child, Node2D);
+          states.push([ctx.node.x, child.x, Boolean(ctx.getNode('extra'))]);
+          return undefined;
+        },
+      }),
+    );
+    const template = {
+      type: 'Node2D',
+      id: 'base',
+      props: { x: 1 },
+      children: [{ type: 'Node2D', id: 'child', props: {}, children: [] }],
+      script: { source: 'inspect' },
+    };
+    scene.registerScene('res://base.json', template);
+    scene.registerScene('res://alias.json', { scene: 'res://base.json', id: 'alias' });
+    const placement = {
+      scene: 'res://alias.json',
+      id: 'placed',
+      props: { x: 80 },
+      overrides: { child: { x: 7 } },
+      children: [{ type: 'Node', id: 'extra', props: {}, children: [] }],
+    };
+    const root = scene.instantiate(placement, { trackInstance: true });
+    const editor = scene.serialize(root, { preserveInstances: true });
+    expect(editor).toEqual(placement);
+    scene.instantiate(editor);
+    scene.instantiate(scene.serialize(root));
+    expect(states).toEqual([
+      [80, 7, true],
+      [80, 7, true],
+      [80, 7, true],
+    ]);
+  });
+
+  it('prunes inherited wires to replaced script members and preserves shared members', () => {
+    const scene = new Game_SceneCore();
+    const originalSetup = vi.fn();
+    scene.registerScript('original', {
+      setup: originalSetup,
+      signals: { alarm: {}, shared: {} },
+      actions: { reset() {} },
+    });
+    scene.registerScript('replacement', { signals: { shared: {} } });
+    const uri = 'res://sensor.json';
+    const removed = { from: '.', signal: 'alarm', to: '.', action: 'hide' };
+    const shared = { ...removed, signal: 'shared' };
+    scene.registerScene(uri, {
+      type: 'Node2D',
+      id: 'base',
+      props: {},
+      script: { source: 'original' },
+      children: [
+        {
+          type: 'Node2D',
+          id: 'child',
+          props: {},
+          children: [],
+          connections: [{ from: '.', signal: 'childAdded', to: '..', action: 'reset' }],
+        },
+      ],
+      connections: [removed, shared],
+    });
+    const placement = { id: 'placed', scene: uri, script: { source: 'replacement' } };
+    const root = scene.instantiate(placement, { trackInstance: true });
+    expect(originalSetup).not.toHaveBeenCalled();
+    expect(root.connections).toEqual([shared]);
+    expect(root.getChild('child')?.connections).toEqual([]);
+    expect(scene.serialize(root, { preserveInstances: true })).toEqual(placement);
+    expect(() => scene.instantiate({ ...placement, connections: [removed] })).toThrow(/unknown signal "alarm"/);
+  });
+
+  it('preserves a nested unpack while keeping unrelated instance references', () => {
+    const scene = new Game_SceneCore();
+    const inner = 'res://inner.json';
+    const outer = 'res://outer.json';
+    scene.registerScene(inner, { type: 'Node2D', id: 'inner', props: {}, children: [] });
+    scene.registerScene(outer, {
+      type: 'Node',
+      id: 'outer',
+      props: {},
+      children: [
+        { id: 'first', scene: inner },
+        { id: 'second', scene: inner },
+      ],
+    });
+    const root = scene.instantiate({ id: 'root', scene: outer }, { trackInstance: true });
+    const first = root.getChild('first');
+    assert.isDefined(first);
+    expect(scene.detachInstance(first)).toBe(true);
+    const saved = scene.serialize(root, { preserveInstances: true });
+    expect(saved.children?.[1]).toEqual({ id: 'second', scene: inner });
+    const restored = scene.instantiate(saved, { trackInstance: true });
+    const unpacked = restored.getChild('first');
+    assert.isDefined(unpacked);
+    expect(scene.getInstanceScene(unpacked)).toBeUndefined();
+    expect(scene.serialize(restored)).toEqual(scene.serialize(root));
+  });
+
+  it('uses the current template consistently across packed handles, reload and unload', async () => {
+    const scene = new Game_SceneCore();
+    const uri = 'res://live.json';
+    const template = { type: 'Node2D', id: 'old', props: { x: 1 }, children: [] };
+    scene.registerScene(uri, template);
+    const packed = await scene.loadScene(uri);
+    scene.registerScene(uri, { ...template, id: 'new', props: { x: 2 } });
+    const node = packed.instantiate();
+    assert.instanceOf(node, Node2D);
+    expect([packed.data.id, node.id, node.x]).toEqual(['new', 'new', 2]);
+    ResourceManager.unload(uri);
+    expect(() => packed.data).toThrow(/not loaded/);
+    expect(() => packed.instantiate()).toThrow(/not loaded/);
+  });
+
+  it('shares nested editor baselines and keeps placement overrides local to each prefab', () => {
+    const scene = new Game_SceneCore();
+    const depth = 32;
+    const uris = Array.from({ length: depth }, (_, index) => `res://nested${index}.json`);
+    for (let i = depth - 1; i >= 0; i--) {
+      scene.registerScene(uris[i], {
+        type: 'Node2D',
+        id: 'root',
+        props: {},
+        children: i + 1 === depth ? [] : [{ scene: uris[i + 1], id: 'child', props: { x: i + 1 } }],
+      });
+    }
+    const lookups = vi.spyOn(scene.nodeRegistry, 'get');
+    const root = scene.instantiate({ id: 'top', scene: uris[0] }, { trackInstance: true });
+    expect(lookups.mock.calls.length).toBeLessThanOrEqual(depth * 3);
+    expect(scene.serialize(root, { preserveInstances: true })).toEqual({ id: 'top', scene: uris[0] });
+    const leaf = root.getNode('child/child');
+    assert.instanceOf(leaf, Node2D);
+    leaf.x = 90;
+    expect(scene.serialize(root, { preserveInstances: true })).toEqual({
+      id: 'top',
+      scene: uris[0],
+      overrides: { 'child/child': { x: 90 } },
+    });
+  });
+
   it('isolates loaded scene data and custom resolver templates from callers and other instances', async () => {
     const scene = new Game_SceneCore();
     const uri = 'res://surface.json';
@@ -652,8 +800,8 @@ describe('reusable scenes / prefabs', () => {
 
   it('rejects falsy invalid options in PackedScene.instantiate instead of silently ignoring them', () => {
     const scene = createSceneCore();
-    const registered = scene.registerScene('res://data/prefabs/oak.json', oakPrefab);
-    const packed = new PackedScene(scene.serializer, 'res://data/prefabs/oak.json', registered);
+    scene.registerScene('res://data/prefabs/oak.json', oakPrefab);
+    const packed = new PackedScene(scene.serializer, 'res://data/prefabs/oak.json');
 
     // @ts-expect-error -- Verify runtime rejection for null id.
     expect(() => packed.instantiate(null)).toThrow(TypeError);

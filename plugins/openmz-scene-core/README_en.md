@@ -57,6 +57,10 @@ $gameScene.getInstanceScene(oak); // 'res://data/prefabs/oak.json'
 $gameScene.detachInstance(oak);
 ```
 
+A `PackedScene` reads the current template for its URI. Reloading or registering the URI updates both `data` and `instantiate()` on existing handles. Unpacking a nested instance expands the affected ancestors on editor writeback and preserves references to other child instances.
+
+When node or script properties use a custom `normalize`, the serializer marks processed values with `normalized: true`. Restoring these values still validates them. Authored scene inputs and runtime assignments run `normalize` as usual.
+
 ## `res://` Resource Paths & Unified Loading
 
 The `resourceDir` plugin parameter sets the base directory for `res://` URIs (defaulting to the project root) and can be read or updated at runtime via `ResourceManager.resourceDir`. All `load*` methods return Promises.
@@ -152,7 +156,7 @@ declare module './surface' {
 
 - **Declarative Metadata**: `Node.make` supports `signals` and `actions` fields that merge down the inheritance chain just like `exports`. `Node` provides built-in `childAdded` / `childRemoved` / `propertyChanged` / `connectionsChanged` / `scriptChanged` signals and `setProp` / `toggleProp` / `removeSelf` actions, while `Node2D` adds `show` / `hide` / `toggleVisible`. Call `getSignalDefs()` / `getActionDefs()` to introspect all merged signal and action metadata on a node.
 - **Node Signal API & Dynamic User Signals**: Supports strongly typed `node.connect(signal, listener, { oneShot, deferred })`, `node.disconnect(...)`, `node.emitSignal(signal, ...args)`, and `await node.waitFor(signal)`; deferred deliveries can be flushed synchronously via `flushDeferredSignals()`. At runtime, use `node.addUserSignal(name, def)` / `node.removeUserSignal(name)` to add or remove per-instance user signals, and use `connectDynamic` / `disconnectDynamic` / `emitDynamic` / `waitForDynamic` / `getDynamicSignal` to work with user or script signals by name.
-- **Declarative Connections & Save Persistence**: Call `owner.connectAction({ from, signal, to, action, args, oneShot, deferred }, { persistent? })` or declare a `connections` array directly in scene JSON to wire nodes by relative path (`getNode`). Supports atomic updates via `replaceConnection`, disconnection via `disconnectAction` / `clearConnections`, and bidirectional inspection via `getIncomingConnections()` / `getOutgoingConnections()`. `persistent` defaults to `true` (saved with `serialize()` and diffed/isolated per `SceneInstance`); setting `{ persistent: false }` creates runtime-only connections excluded from saves. Connections are automatically cleaned up when `oneShot` fires, when a script is detached/replaced, or when `removeChild` breaks a cross-tree path—while intact connections inside a detached subtree are preserved for reparenting.
+- **Declarative Connections & Save Persistence**: Call `owner.connectAction({ from, signal, to, action, args, oneShot, deferred }, { persistent? })` or declare a `connections` array directly in scene JSON to wire nodes by relative path (`getNode`). Supports atomic updates via `replaceConnection`, disconnection via `disconnectAction` / `clearConnections`, and bidirectional inspection via `getIncomingConnections()` / `getOutgoingConnections()`. Connections to type- and script-declared signals are persistent by default. Signals created by `addUserSignal()` only support runtime connections. Passing `{ persistent: true }` for one throws at connection time. Pass `{ persistent: false }` to make other connections temporary. Connections are automatically cleaned up when `oneShot` fires, when a script is detached/replaced, or when `removeChild` breaks a cross-tree path—while intact connections inside a detached subtree are preserved for reparenting.
 
 ## Attached Node Scripts (`script: { source, props? }`)
 
