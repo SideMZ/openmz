@@ -264,35 +264,6 @@ function checkResource(value: unknown, propertyName: string, nodeType: string): 
   return value;
 }
 
-function rethrowChildPropError(
-  error: unknown,
-  nodeType: string,
-  childPath: string,
-  childKey: string,
-  errorPath?: string,
-  serializeKey?: string,
-): never {
-  if (error instanceof TypeError || error instanceof RangeError) {
-    if (errorPath && serializeKey && error.message.startsWith(errorPath)) {
-      const nextChar = error.message.charCodeAt(errorPath.length);
-      if (nextChar === 58 || nextChar === 46) {
-        const nextMsg = `${serializeKey}${error.message.slice(errorPath.length)}`;
-        throw error instanceof RangeError
-          ? new RangeError(nextMsg, { cause: error })
-          : new TypeError(nextMsg, { cause: error });
-      }
-    }
-    const childPrefix = `${nodeType}.${childKey}`;
-    if (error.message.startsWith(childPrefix)) {
-      const nextMsg = `${nodeType}.${childPath}${error.message.slice(childPrefix.length)}`;
-      throw error instanceof RangeError
-        ? new RangeError(nextMsg, { cause: error })
-        : new TypeError(nextMsg, { cause: error });
-    }
-  }
-  throw error;
-}
-
 function checkTypeBoxOnly(schema: TSchema, value: JsonValue, propertyName: string, nodeType: string): JsonValue {
   if (!Check(schema, value)) {
     const [first] = Errors(schema, value);
@@ -326,9 +297,22 @@ function checkSchemaValue(schema: TSchema, value: unknown, propertyName: string,
   return value;
 }
 
+function isMultipleOf(value: number, multipleOf: number): boolean {
+  if (multipleOf === 0) {
+    return value === 0;
+  }
+  if (Number.isInteger(value) && Number.isInteger(multipleOf)) {
+    return value % multipleOf === 0;
+  }
+  const quotient = value / multipleOf;
+  if (!Number.isFinite(quotient)) {
+    return false;
+  }
+  return Math.abs(quotient - Math.round(quotient)) <= 1e-12 * Math.max(1, Math.abs(quotient));
+}
+
 function checkNumberRange(
   value: number,
-  schema: TNumber | TInteger,
   min: number | undefined,
   max: number | undefined,
   multipleOf: number | undefined,
@@ -344,7 +328,7 @@ function checkNumberRange(
   if (max !== undefined && value > max) {
     throw new RangeError(`${nodeType}.${propertyName} must be at most ${max}.`);
   }
-  if (multipleOf !== undefined && !Check(schema, value)) {
+  if (multipleOf !== undefined && !isMultipleOf(value, multipleOf)) {
     throw new RangeError(`${nodeType}.${propertyName} must be a multiple of ${multipleOf}.`);
   }
 }
@@ -544,7 +528,7 @@ export const Prop = {
         fastCheck: hasRange
           ? (value, propertyName, nodeType) => {
               const checked = checkInt(value, propertyName, nodeType);
-              checkNumberRange(checked, schema, min, max, multipleOf, propertyName, nodeType);
+              checkNumberRange(checked, min, max, multipleOf, propertyName, nodeType);
               return checked;
             }
           : checkInt,
@@ -567,7 +551,7 @@ export const Prop = {
         fastCheck: hasRange
           ? (value, propertyName, nodeType) => {
               const checked = checkNumber(value, propertyName, nodeType);
-              checkNumberRange(checked, schema, min, max, multipleOf, propertyName, nodeType);
+              checkNumberRange(checked, min, max, multipleOf, propertyName, nodeType);
               return checked;
             }
           : checkNumber,
@@ -690,11 +674,9 @@ export const Prop = {
   },
 
   nullable<T extends TSchema>(inner: T, options?: PropMetaOptions<Static<T> | null>): TUnion<[T, TNull]> {
-    const innerRuntime = getPropRuntime(inner);
     const innerValidator = resolvePropValidator(inner);
-    const innerFastCheck = innerRuntime?.fastCheck;
+    const innerValidate = innerValidator.validate;
     const innerSerialize = innerValidator.serializeValue;
-    const innerNormalize = innerRuntime?.normalize;
     const schema = Type.Union([inner, Type.Null()]);
     return finishProp(
       schema,
@@ -702,13 +684,10 @@ export const Prop = {
         primitive: innerValidator.primitive,
         returnsFreshObject: innerValidator.returnsFreshObject,
         immutable: innerValidator.immutable,
-        fastCheck: innerFastCheck
-          ? (value, propertyName, nodeType) => (value === null ? null : innerFastCheck(value, propertyName, nodeType))
-          : (value, propertyName, nodeType) =>
-              value === null ? null : checkSchemaValue(inner, value, propertyName, nodeType),
+        fastCheck: (value, propertyName, nodeType) =>
+          value === null ? null : innerValidate(value, propertyName, nodeType),
         serializeCheck: (value, propertyName, nodeType, errorPath) =>
           value === null ? null : innerSerialize(value, propertyName, nodeType, errorPath),
-        normalize: innerNormalize ? (value) => (value === null ? null : innerNormalize(value)) : undefined,
       },
       options,
       false,
@@ -730,13 +709,8 @@ export const Prop = {
           }
           const length = value.length;
           const validated = new Array<JsonValue>(length);
-          let i = 0;
-          try {
-            for (; i < length; i++) {
-              validated[i] = itemValidate(value[i], propertyName, nodeType);
-            }
-          } catch (error) {
-            rethrowChildPropError(error, nodeType, `${propertyName}[${i}]`, propertyName);
+          for (let i = 0; i < length; i++) {
+            validated[i] = itemValidate(value[i], `${propertyName}[${i}]`, nodeType);
           }
           return validated;
         },
@@ -746,20 +720,8 @@ export const Prop = {
           }
           const length = value.length;
           const validated = new Array<JsonValue>(length);
-          let i = 0;
-          try {
-            for (; i < length; i++) {
-              validated[i] = itemSerialize(value[i], propertyName, nodeType, errorPath);
-            }
-          } catch (error) {
-            rethrowChildPropError(
-              error,
-              nodeType,
-              `${propertyName}[${i}]`,
-              propertyName,
-              errorPath,
-              `${errorPath}.${i}`,
-            );
+          for (let i = 0; i < length; i++) {
+            validated[i] = itemSerialize(value[i], `${propertyName}[${i}]`, nodeType, `${errorPath}.${i}`);
           }
           return validated;
         },
@@ -802,42 +764,25 @@ export const Prop = {
       }
       const validated: JsonObject = {};
       let requiredMatched = 0;
-      let currentKey: string | undefined;
-      try {
-        for (const key in value) {
-          if (!globalThis.Object.hasOwn(value, key)) {
-            continue;
-          }
-          const entry = byKey.get(key);
-          if (!entry) {
-            throw new TypeError(`${nodeType}.${propertyName}: invalid value (Unexpected property "${key}").`);
-          }
-          if (!entry.optional) {
-            requiredMatched++;
-          }
-          currentKey = key;
-          const next = forSerialize
-            ? entry.validator.serializeValue(value[key], key, nodeType, errorPath)
-            : entry.validator.validate(value[key], key, nodeType);
-          currentKey = undefined;
-          if (hasProtoKey && key === '__proto__') {
-            setJsonProperty(validated, key, next);
-          } else {
-            validated[key] = next;
-          }
+      for (const key in value) {
+        if (!globalThis.Object.hasOwn(value, key)) {
+          continue;
         }
-      } catch (error) {
-        if (currentKey !== undefined) {
-          rethrowChildPropError(
-            error,
-            nodeType,
-            `${propertyName}.${currentKey}`,
-            currentKey,
-            forSerialize ? errorPath : undefined,
-            forSerialize ? `${errorPath}.${currentKey}` : undefined,
-          );
+        const entry = byKey.get(key);
+        if (!entry) {
+          throw new TypeError(`${nodeType}.${propertyName}: invalid value (Unexpected property "${key}").`);
         }
-        throw error;
+        if (!entry.optional) {
+          requiredMatched++;
+        }
+        const next = forSerialize
+          ? entry.validator.serializeValue(value[key], `${propertyName}.${key}`, nodeType, `${errorPath}.${key}`)
+          : entry.validator.validate(value[key], `${propertyName}.${key}`, nodeType);
+        if (hasProtoKey && key === '__proto__') {
+          setJsonProperty(validated, key, next);
+        } else {
+          validated[key] = next;
+        }
       }
       if (requiredMatched < requiredCount) {
         throw new TypeError(`${nodeType}.${propertyName}: invalid value (Missing required property).`);

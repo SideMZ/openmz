@@ -177,6 +177,8 @@ function compileScriptProps(propSchemas: NodeExports | undefined, source: string
   const mutableIndices: Array<number> = [];
   const compileOwnerLabel = `script(${source})`;
 
+  const propKeys = rawEntries.map(([key]) => key);
+
   class ScriptPropsHolder {
     [key: string]: JsonValue;
     readonly #slots: Array<JsonValue>;
@@ -185,8 +187,6 @@ function compileScriptProps(propSchemas: NodeExports | undefined, source: string
     constructor(slots: Array<JsonValue>, instanceSource: string) {
       this.#slots = slots;
       this.#source = instanceSource;
-      Object.defineProperties(this, descriptors);
-      Object.preventExtensions(this);
     }
 
     static readonly proxyHandler: ProxyHandler<ScriptPropsHolder> = {
@@ -194,10 +194,27 @@ function compileScriptProps(propSchemas: NodeExports | undefined, source: string
         return typeof prop === 'string' ? target[prop] : undefined;
       },
       set(target, prop, value) {
-        if (typeof prop === 'string' && Reflect.set(target, prop, value, target)) {
-          return true;
+        if (typeof prop === 'string' && prop in target) {
+          return Reflect.set(target, prop, value);
         }
         throw new TypeError(`script("${target.#source}"): property "${String(prop)}" is not declared in script props.`);
+      },
+      defineProperty(_target, prop) {
+        throw new TypeError(`script: cannot define property "${String(prop)}" on script props.`);
+      },
+      ownKeys() {
+        return propKeys;
+      },
+      getOwnPropertyDescriptor(target, prop) {
+        if (typeof prop === 'string' && prop in target) {
+          return {
+            enumerable: true,
+            configurable: true,
+            writable: true,
+            value: target[prop],
+          };
+        }
+        return undefined;
       },
     };
 
@@ -241,7 +258,7 @@ function compileScriptProps(propSchemas: NodeExports | undefined, source: string
   }
   Reflect.deleteProperty(ScriptPropsHolder.prototype, 'constructor');
   Object.setPrototypeOf(ScriptPropsHolder.prototype, null);
-  const descriptors = ScriptPropsHolder.createDescriptors();
+  Object.defineProperties(ScriptPropsHolder.prototype, ScriptPropsHolder.createDescriptors());
 
   const compiledProps: CompiledScriptProps = {
     entries,
@@ -457,7 +474,12 @@ export class NodeScriptAttachment {
       const value =
         validator.primitive || validator.immutable
           ? current
-          : validator.serializeValue(current, key, (ownerLabel ??= `script(${this.source})`), `${this.source}.props.${key}`);
+          : validator.serializeValue(
+              current,
+              key,
+              (ownerLabel ??= `script(${this.source})`),
+              `${this.source}.props.${key}`,
+            );
       if (!jsonEqual(value, expectedProps[key])) {
         return false;
       }

@@ -86,7 +86,7 @@ export class SceneTree2DHost {
   #epoch = 0;
   #layoutRevision = 0;
   #treeChanged = true;
-  #changedRootChild?: Node;
+  #pendingChange?: { readonly parent: Node; readonly child: Node };
   readonly #dirtySubtrees = new Set<HostSpatialEntry>();
   #scratchSubtrees: Array<HostSpatialEntry> = [];
   #propertyConsumerCount = 0;
@@ -95,11 +95,7 @@ export class SceneTree2DHost {
     this.#root = root;
     this.#observer = {
       onChildrenChanged: (node, child) => {
-        if (node === this.#root) {
-          this.#changedRootChild = this.#treeChanged ? undefined : child;
-        } else {
-          this.#changedRootChild = undefined;
-        }
+        this.#pendingChange = this.#treeChanged ? undefined : { parent: node, child };
         this.#treeChanged = true;
       },
       onPropertyChanged: (node, property) => {
@@ -173,9 +169,9 @@ export class SceneTree2DHost {
   syncLayout(): void {
     if (this.#treeChanged) {
       this.#treeChanged = false;
-      const child = this.#changedRootChild;
-      this.#changedRootChild = undefined;
-      if (!child || !this.#syncTail(child)) {
+      const change = this.#pendingChange;
+      this.#pendingChange = undefined;
+      if (!change || !this.#syncIncremental(change.parent, change.child)) {
         this.#epoch++;
         this.#transforms.length = 0;
         this.#visit(this.#root, undefined);
@@ -242,35 +238,149 @@ export class SceneTree2DHost {
   }
 
   #invalidate(): void {
-    this.#changedRootChild = undefined;
+    this.#pendingChange = undefined;
     this.#treeChanged = true;
   }
 
-  #syncTail(child: Node): boolean {
-    const entry = this.#entries.get(child);
-    const rootSpatial = this.#entries.get(this.#root)?.spatial;
-    const children = getNodeChildrenInternal(this.#root);
-    const lastIndex = children.length - 1;
-    let removedEntry: HostNodeEntry | undefined;
-    if (!entry && child.parent === this.#root && children[lastIndex] === child) {
-      this.#visit(child, rootSpatial);
-    } else if (
-      entry?.spatial &&
-      !child.parent &&
-      getNodeChildrenInternal(child).length === 0 &&
-      entry.spatial.index === this.#transforms.length - 1
-    ) {
-      this.#transforms.pop();
+  #collectRemovedSubtreeEntries(node: Node, out: Array<HostNodeEntry>): void {
+    const entry = this.#entries.get(node);
+    if (entry) {
       entry.epoch = -1;
-      removedEntry = entry;
-    } else {
+      out.push(entry);
+    }
+    for (const child of getNodeChildrenInternal(node)) {
+      this.#collectRemovedSubtreeEntries(child, out);
+    }
+  }
+
+  #visitIncremental(
+    node: Node,
+    parent: HostSpatialEntry | undefined,
+    baseOffset: number,
+    inserted: Array<HostSpatialEntry>,
+    parentDirty: boolean,
+  ): void {
+    addNodeInternalObserver(node, this.#observer);
+    const entry: HostNodeEntry = { node, epoch: this.#epoch };
+    this.#entries.set(node, entry);
+
+    // oxlint-disable-next-line @nkzw/no-instanceof -- Logical groups inherit their nearest spatial ancestor.
+    if (!(node instanceof Node2D)) {
+      for (const child of getNodeChildrenInternal(node)) {
+        this.#visitIncremental(child, parent, baseOffset, inserted, parentDirty);
+      }
+      return;
+    }
+
+    const nextIndex = baseOffset + inserted.length;
+    const spatial: HostSpatialEntry = {
+      node,
+      parent,
+      worldX: 0,
+      worldY: 0,
+      worldVisible: true,
+      worldRenderLayer: 'same',
+      worldZIndex: 0,
+      worldYSort: false,
+      sortWorldY: undefined,
+      treeOrder: 0,
+      index: nextIndex,
+      subtreeEnd: 0,
+    };
+    inserted.push(spatial);
+    entry.spatial = spatial;
+    for (const consumer of this.#consumers) {
+      consumer.bindNode(spatial);
+    }
+    if (!parentDirty) {
+      this.#dirtySubtrees.add(spatial);
+    }
+    for (const child of getNodeChildrenInternal(node)) {
+      this.#visitIncremental(child, spatial, baseOffset, inserted, true);
+    }
+    spatial.subtreeEnd = baseOffset + inserted.length;
+  }
+
+  #syncIncremental(parent: Node, child: Node): boolean {
+    const parentEntry = this.#entries.get(parent);
+    if (!parentEntry) {
       return false;
     }
-    if (rootSpatial) {
-      rootSpatial.subtreeEnd = this.#transforms.length;
+
+    if (!child.parent) {
+      const entry = this.#entries.get(child);
+      if (!entry) {
+        return false;
+      }
+      if (!entry.spatial) {
+        if (getNodeChildrenInternal(child).length > 0) {
+          return false;
+        }
+        entry.epoch = -1;
+        this.#cleanupRemoved([entry]);
+        return true;
+      }
+      const start = entry.spatial.index;
+      const end = entry.spatial.subtreeEnd;
+      const removedCount = end - start;
+      const transforms = this.#transforms;
+      if (end === transforms.length) {
+        transforms.length = start;
+      } else {
+        transforms.splice(start, removedCount);
+        for (let i = start; i < transforms.length; i++) {
+          const t = transforms[i];
+          t.index = i;
+          t.subtreeEnd -= removedCount;
+          t.treeOrder = i;
+          this.#markOrderDirtyForConsumers(t);
+        }
+        this.#layoutRevision++;
+      }
+      for (let ancestor = entry.spatial.parent; ancestor; ancestor = ancestor.parent) {
+        ancestor.subtreeEnd -= removedCount;
+      }
+      const removedEntries: Array<HostNodeEntry> = [];
+      this.#collectRemovedSubtreeEntries(child, removedEntries);
+      this.#cleanupRemoved(removedEntries);
+      return true;
     }
-    if (removedEntry) {
-      this.#cleanupRemoved([removedEntry]);
+
+    if (child.parent !== parent || this.#entries.has(child)) {
+      return false;
+    }
+    if (parent !== this.#root && !parentEntry.spatial) {
+      return false;
+    }
+    const siblings = getNodeChildrenInternal(parent);
+    if (siblings.at(-1) !== child) {
+      return false;
+    }
+    const parentSpatial = parentEntry.spatial;
+    const transforms = this.#transforms;
+    const insertAt = parentSpatial ? parentSpatial.subtreeEnd : transforms.length;
+    const inserted: Array<HostSpatialEntry> = [];
+    this.#visitIncremental(child, parentSpatial, insertAt, inserted, false);
+    const addedCount = inserted.length;
+    if (addedCount > 0) {
+      if (insertAt === transforms.length) {
+        for (let i = 0; i < addedCount; i++) {
+          transforms.push(inserted[i]);
+        }
+      } else {
+        transforms.splice(insertAt, 0, ...inserted);
+        for (let i = insertAt + addedCount; i < transforms.length; i++) {
+          const t = transforms[i];
+          t.index = i;
+          t.subtreeEnd += addedCount;
+          t.treeOrder = i;
+          this.#markOrderDirtyForConsumers(t);
+        }
+        this.#layoutRevision++;
+      }
+      for (let ancestor = parentSpatial; ancestor; ancestor = ancestor.parent) {
+        ancestor.subtreeEnd += addedCount;
+      }
     }
     return true;
   }

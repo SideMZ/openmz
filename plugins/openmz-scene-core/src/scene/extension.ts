@@ -53,7 +53,7 @@ function getPrototypeObject(target: unknown): object | null {
     return null;
   }
   const proto: unknown = Object.getPrototypeOf(target);
-  return typeof proto === 'object' ? proto : typeof proto === 'function' ? proto : null;
+  return typeof proto === 'object' || typeof proto === 'function' ? proto : null;
 }
 
 export class NodeViewRegistry {

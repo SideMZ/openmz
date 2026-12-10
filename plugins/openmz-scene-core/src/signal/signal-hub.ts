@@ -24,7 +24,7 @@ export interface SignalHubHost {
   readonly id: string;
   hasDeclaredSignal(name: string): boolean;
   getDeclaredSignalMeta(name: string): SignalDef | undefined;
-  getDeclaredSignalDefs(): Record<string, SignalDef>;
+  getDeclaredSignalDefs(): NodeSignals;
   onUserSignalCleared(name: string): void;
   createBuiltinChannel(name: string): SignalChannel | undefined;
 }
@@ -48,7 +48,7 @@ export class NodeSignalHub {
   }
 
   hasSignal(name: string): boolean {
-    return typeof name === 'string' && (this.#userSignals.has(name) || this.#host.hasDeclaredSignal(name));
+    return this.#userSignals.has(name) || this.#host.hasDeclaredSignal(name);
   }
 
   hasUserSignal(name: string): boolean {
@@ -121,7 +121,11 @@ export class NodeSignalHub {
   }
 
   getSignalDefs(): NodeSignals {
-    const defs = this.#host.getDeclaredSignalDefs();
+    const base = this.#host.getDeclaredSignalDefs();
+    if (this.#userSignals.size === 0) {
+      return base;
+    }
+    const defs = { ...base };
     for (const [name, record] of this.#userSignals) {
       if (name === '__proto__') {
         Object.defineProperty(defs, name, {

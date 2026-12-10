@@ -188,15 +188,28 @@ function publishChange(change: TreeChange): void {
   }
   const changes = [change];
   pendingChanges = changes;
+  let errors: Array<unknown> | undefined;
   try {
     for (const entry of changes) {
       entry.notify();
     }
+  } catch (error) {
+    (errors ??= []).push(error);
   } finally {
     pendingChanges = undefined;
     for (const entry of changes) {
-      entry.sync();
+      try {
+        entry.sync();
+      } catch (error) {
+        (errors ??= []).push(error);
+      }
     }
+  }
+  if (errors) {
+    if (errors.length === 1) {
+      throw errors[0];
+    }
+    throw new AggregateError(errors, 'Failed to publish node tree changes.');
   }
 }
 
@@ -207,6 +220,9 @@ type NodeActionArgs<T extends Node, K extends keyof T[typeof NODE_ACTIONS]> =
   T[typeof NODE_ACTIONS][K] extends Array<unknown> ? T[typeof NODE_ACTIONS][K] : Array<unknown>;
 
 const staticActionDefsCache = new WeakMap<NodeConstructor, NodeActionMetaMap>();
+const scriptActionDefsCache = new WeakMap<AnyNodeScriptDef, WeakMap<NodeConstructor, NodeActionMetaMap>>();
+const staticSignalDefsCache = new WeakMap<NodeConstructor, NodeSignals>();
+const scriptSignalDefsCache = new WeakMap<AnyNodeScriptDef, WeakMap<NodeConstructor, NodeSignals>>();
 
 function toActionMeta(def: NodeActionDef): NodeActionMeta {
   if (def.params && def.description !== undefined) {
@@ -495,9 +511,28 @@ export class Node {
     );
   }
 
-  #getDeclaredSignalDefs(): Record<string, SignalDef> {
-    const scriptSignals = this.#script?.def.signals;
-    return scriptSignals ? { ...this.#ctor.signals, ...scriptSignals } : { ...this.#ctor.signals };
+  #getDeclaredSignalDefs(): NodeSignals {
+    const script = this.#script;
+    const scriptSignals = script?.def.signals;
+    if (!scriptSignals) {
+      let cached = staticSignalDefsCache.get(this.#ctor);
+      if (!cached) {
+        cached = Object.freeze({ ...this.#ctor.signals });
+        staticSignalDefsCache.set(this.#ctor, cached);
+      }
+      return cached;
+    }
+    let byCtor = scriptSignalDefsCache.get(script.def);
+    if (!byCtor) {
+      byCtor = new WeakMap();
+      scriptSignalDefsCache.set(script.def, byCtor);
+    }
+    let cached = byCtor.get(this.#ctor);
+    if (!cached) {
+      cached = Object.freeze({ ...this.#ctor.signals, ...scriptSignals });
+      byCtor.set(this.#ctor, cached);
+    }
+    return cached;
   }
 
   #ensureSignalHub(): NodeSignalHub {
@@ -694,7 +729,8 @@ export class Node {
   }
 
   getActionDefs(): NodeActionMetaMap {
-    const scriptActions = this.#script?.def.actions;
+    const script = this.#script;
+    const scriptActions = script?.def.actions;
     if (!scriptActions) {
       let cached = staticActionDefsCache.get(this.#ctor);
       if (!cached) {
@@ -708,24 +744,34 @@ export class Node {
       }
       return cached;
     }
-    const defs: Record<string, NodeActionMeta> = {};
-    const staticActions = this.#ctor.actions;
-    for (const name of Object.keys(staticActions)) {
-      defs[name] = toActionMeta(staticActions[name]);
+    let byCtor = scriptActionDefsCache.get(script.def);
+    if (!byCtor) {
+      byCtor = new WeakMap();
+      scriptActionDefsCache.set(script.def, byCtor);
     }
-    for (const name of Object.keys(scriptActions)) {
-      if (name === '__proto__') {
-        Object.defineProperty(defs, name, {
-          value: {},
-          enumerable: true,
-          configurable: true,
-          writable: true,
-        });
-      } else {
-        defs[name] = {};
+    let cached = byCtor.get(this.#ctor);
+    if (!cached) {
+      const defs: Record<string, NodeActionMeta> = {};
+      const staticActions = this.#ctor.actions;
+      for (const name of Object.keys(staticActions)) {
+        defs[name] = toActionMeta(staticActions[name]);
       }
+      for (const name of Object.keys(scriptActions)) {
+        if (name === '__proto__') {
+          Object.defineProperty(defs, name, {
+            value: {},
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          });
+        } else {
+          defs[name] = {};
+        }
+      }
+      cached = Object.freeze(defs);
+      byCtor.set(this.#ctor, cached);
     }
-    return Object.freeze(defs);
+    return cached;
   }
 
   getSignal<K extends keyof this[typeof NODE_SIGNALS] & string>(name: K): ReadonlySignal<NodeSignalArgs<this, K>> {
@@ -1017,8 +1063,7 @@ export class Node {
     if (!parent) {
       throw new Error('A root node cannot have siblings.');
     }
-    const siblings = parent.#children;
-    parent.#insertChild(node, siblings ? siblings.indexOf(this) + 1 : 0);
+    parent.#insertChild(node, getNodeChildrenInternal(parent).indexOf(this) + 1);
   }
 
   addChild<T extends Node>(child: T): T {

@@ -638,13 +638,9 @@ export class SceneSerializer {
         getNodeChildrenInternal(snapshot.parent)[snapshot.index] !== descendant ||
         getNodeChildrenInternal(descendant).length !== snapshot.childCount ||
         descendant.scriptSource !== snapshot.script?.source ||
-        !matchNodePersistentConnections(descendant, snapshot.connections)
+        !matchNodePersistentConnections(descendant, snapshot.connections) ||
+        (snapshot.script && !matchesNodeScriptData(descendant, snapshot.script))
       ) {
-        return this.#serializeInline(node, true);
-      }
-    }
-    for (const [descendant, snapshot] of record.ownedNodes) {
-      if (snapshot.script && !matchesNodeScriptData(descendant, snapshot.script)) {
         return this.#serializeInline(node, true);
       }
     }

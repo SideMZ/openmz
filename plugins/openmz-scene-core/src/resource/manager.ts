@@ -247,8 +247,9 @@ export class ResourceManager {
   }
 
   static async loadScript(uri: string, options?: LoadResourceOptions): Promise<AnyNodeScriptDef> {
+    const resolved = this.resolve(uri);
     if (!options?.reload) {
-      const cached = this.#loadedScripts.get(uri) ?? (isScriptUri(uri) ? this.#registeredScripts.get(uri) : undefined);
+      const cached = this.#loadedScripts.get(uri) ?? this.#registeredScripts.get(uri);
       if (cached) {
         return cached;
       }
@@ -257,7 +258,6 @@ export class ResourceManager {
         return pending;
       }
     }
-    const resolved = this.resolve(uri);
 
     const href =
       typeof location !== 'undefined' && typeof location.href === 'string'
@@ -599,13 +599,15 @@ export class ResourceManager {
       this.clear();
       return;
     }
-    const url = this.resolve(uri);
-    this.#pendingTextures.get(url)?.controller.abort();
-    this.#pendingAtlases.get(url)?.controller.abort();
-    this.#loadedAtlases.get(url)?.dispose();
-    this.#loadedTextures.get(url)?.dispose();
-    this.#pendingTextures.delete(url);
-    this.#pendingAtlases.delete(url);
+    if (isScriptUri(uri)) {
+      const url = this.resolve(uri);
+      this.#pendingTextures.get(url)?.controller.abort();
+      this.#pendingAtlases.get(url)?.controller.abort();
+      this.#loadedAtlases.get(url)?.dispose();
+      this.#loadedTextures.get(url)?.dispose();
+      this.#pendingTextures.delete(url);
+      this.#pendingAtlases.delete(url);
+    }
     const deletedRegisteredScene = this.#registeredScenes.delete(uri);
     const deletedLoadedScene = this.#loadedScenes.delete(uri);
     const deletedPendingScene = this.#pendingScenes.delete(uri);
