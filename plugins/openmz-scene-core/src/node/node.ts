@@ -928,14 +928,10 @@ export class Node {
     if (first === count - 1) {
       const child = children[first];
       if ((child.#flags & FLAG_IN_TREE) !== 0 && child.#lastUpdateTick !== tick) {
-        if (child.#subtreeUpdateCount > 0) {
-          if (child.updateTree === updateNodeTree) {
-            child.#updateSubtree(dt, tick);
-          } else {
-            child.updateTree(dt);
-          }
+        if (child.updateTree === updateNodeTree) {
+          child.#updateSubtree(dt, tick);
         } else {
-          child.#lastUpdateTick = tick;
+          child.updateTree(dt);
         }
       }
       return;

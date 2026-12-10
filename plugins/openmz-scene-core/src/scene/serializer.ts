@@ -515,13 +515,7 @@ export class SceneSerializer {
 
     if (data.props) {
       pathSegments.push('.props');
-      this.#applyProps(
-        root,
-        root.getNodeConstructor(),
-        data.props,
-        pathSegments,
-        fromReadOnlyTemplate,
-      );
+      this.#applyProps(root, root.getNodeConstructor(), data.props, pathSegments, fromReadOnlyTemplate);
       pathSegments.pop();
     }
     if (data.overrides) {
@@ -541,13 +535,7 @@ export class SceneSerializer {
           pathSegments.length -= 3;
           continue;
         }
-        this.#applyProps(
-          target,
-          this.#getType(target.type, target.id, pathSegments),
-          overrideProps,
-          pathSegments,
-          fromReadOnlyTemplate,
-        );
+        this.#applyProps(target, target.getNodeConstructor(), overrideProps, pathSegments, fromReadOnlyTemplate);
         pathSegments.length -= 3;
       }
     }

@@ -365,7 +365,7 @@ export class ResourceManager {
       const data = await task;
       immutableTemplates.add(data);
       const version = this.#preloadVersion;
-      if (preload && (this.#pendingScenes.get(uri) === task || this.#loadedScenes.get(uri) === data)) {
+      if (preload && this.#pendingScenes.get(uri) === task) {
         const pendingRefs = this.preloadSceneRefsIfNeeded(data, uri, options);
         if (pendingRefs) {
           await pendingRefs;

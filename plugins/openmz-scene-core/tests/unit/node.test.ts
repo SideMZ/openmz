@@ -664,4 +664,35 @@ describe('scene node tree', () => {
 
     tree.clear();
   });
+
+  it('marks only the modified node dirty for non-spatial consumer.properties changes', () => {
+    const root = new Sprite2D('root');
+    const child = root.addChild(new Sprite2D('child'));
+    const grandchild = child.addChild(new Sprite2D('grandchild'));
+
+    const updates = vi.fn<(id: string) => void>();
+    const tree = new SceneTree2D({
+      properties: new Set(['frame', 'opacity']),
+      bind: (node) => node.id,
+      release: () => {},
+      update: (id) => {
+        updates(id);
+      },
+    });
+
+    tree.sync(root);
+    updates.mockClear();
+
+    root.frame = 2;
+    tree.sync(root);
+    expect(updates.mock.calls.map(([id]) => id)).toEqual(['root']);
+
+    updates.mockClear();
+    child.opacity = 128;
+    tree.sync(root);
+    expect(updates.mock.calls.map(([id]) => id)).toEqual(['child']);
+    expect(grandchild.opacity).toBe(255);
+
+    tree.clear();
+  });
 });
