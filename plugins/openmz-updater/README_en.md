@@ -51,23 +51,3 @@ pnpm --filter @openmz/core serve:manifest
 # Custom port or reuse existing packages/core/dist/release/ without rebuilding
 pnpm --filter @openmz/core serve:manifest --port 8080 --no-build
 ```
-
-## Directory Structure
-
-```text
-plugins/openmz-updater/
-├── package.json             # Independent version, dependencies & scripts
-├── rolldown.config.ts      # @openmz/plugin/rolldown config for dist/OpenMzUpdater.js
-├── src/
-│   ├── index.ts             # Plugin entry point & EN/ZH metadata headers
-│   ├── core.ts              # Update orchestration
-│   ├── manifest.ts          # Manifest fetching & validation
-│   ├── package-validator.ts # Archive path & version checks
-│   ├── installer.ts         # Backup, installation & rollback
-│   ├── transport.ts         # HTTP download & redirect handling
-│   ├── tar.ts               # tar.gz extraction
-│   ├── errors.ts / types.ts # Error definitions & shared types
-│   └── ui.ts & ui/          # Title scene UI & i18n
-└── tests/
-    └── unit/                # Vitest unit tests
-```

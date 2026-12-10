@@ -67,7 +67,7 @@ pnpm build
 | `pnpm test`                         | 运行全部 Vitest 测试项目      |
 | `pnpm test:unit`                    | 运行各子包的 Node.js 单元测试 |
 
-更多单包命令、浏览器兼容性测试、代码规范与发版流程，见 [开发与发布指南](./docs/development.md)。
+插件开发、浏览器测试与发版步骤见[开发与发布指南](./docs/development.md)。
 
 ## 目录结构
 
@@ -84,7 +84,7 @@ pnpm build
 ## 更多文档
 
 - [插件兼容性与 PixiJS 迁移](./docs/plugin-compatibility.md)
-- [构建原理与转换规则](./docs/architecture.md)
+- [运行时构建](./packages/core/scripts/build-runtime.ts) · [产物兼容性测试](./packages/core/tests/unit/build.test.ts)
 - [插件目录](./plugins/README.md)
 - [开发、测试与发布指南](./docs/development.md)
 

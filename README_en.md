@@ -67,7 +67,7 @@ Plugin authors can use `@openmz/core` for global types, `@openmz/plugin/macro` f
 | `pnpm test`                         | Run all Vitest projects                           |
 | `pnpm test:unit`                    | Run Node.js unit tests across all packages        |
 
-See the [Development & Release Guide](./docs/development_en.md) for package-scoped commands, browser compatibility testing, code style, and CI/CD workflows.
+See the [development guide](./docs/development_en.md) for plugin setup, browser tests and releases.
 
 ## Project Structure
 
@@ -84,7 +84,7 @@ See the [Development & Release Guide](./docs/development_en.md) for package-scop
 ## Documentation
 
 - [Plugin Compatibility & PixiJS Migration](./docs/plugin-compatibility_en.md)
-- [Build Pipeline & Transformation Rules](./docs/architecture_en.md)
+- [Runtime build](./packages/core/scripts/build-runtime.ts) · [Artifact compatibility tests](./packages/core/tests/unit/build.test.ts)
 - [Plugin Directory](./plugins/README_en.md)
 - [Development, Testing & Release Guide](./docs/development_en.md)
 

@@ -2,7 +2,7 @@
 
 [← Back to Home](../README_en.md) · [简体中文](./plugin-compatibility.md) | **English**
 
-OpenMZ preserves RPG Maker MZ’s global prototype structure and engine APIs in its build output (see [Build Pipeline](./architecture_en.md)), while upgrading the underlying rendering kernel from vanilla **PixiJS 5.3.12** ([Vanilla PixiJS](../vendor/js/libs/pixi.js#L2)) to **PixiJS 8.23.0** ([OpenMZ dependency version](../pnpm-workspace.yaml#L14)).
+OpenMZ preserves RPG Maker MZ’s global prototype structure and engine APIs in its build output (see [runtime build](../packages/core/scripts/build-runtime.ts)), while upgrading the underlying rendering kernel from vanilla **PixiJS 5.3.12** ([Vanilla PixiJS](../vendor/js/libs/pixi.js#L2)) to **PixiJS 8.23.0** ([OpenMZ dependency version](../pnpm-workspace.yaml#L14)).
 
 > [!TIP]
 > Check `PIXI.VERSION` in the game console to confirm the running PixiJS version. If your plugin targets both vanilla MZ and OpenMZ, use `PIXI.VERSION` or feature detection to branch where needed.
@@ -126,24 +126,7 @@ For general upgrade details, refer to the [PixiJS v8 migration guide](https://pi
 
 ## Verification and Testing
 
-### Automated Tests (For Contributors)
-
-OpenMZ runs end-to-end compatibility tests in Playwright Chromium comparing vanilla MZ against the OpenMZ build, covering:
-
-- Plugin parameters and `PluginManager.registerCommand()` execution
-- Player hooks (`Game_Player` prototype extensions)
-- Text pictures and pointer clicks
-- Menu and save/load screen layouts
-- Legacy `initialize.call(this)` prototype construction
-- `Bitmap.snap()` offscreen snapshots and pixel readback
-
-Run the suite (see [Development and Testing Guide](./development_en.md#test-suite) for setup):
-
-```sh
-pnpm --filter @openmz/core test:plugin-compat
-```
-
-Test source: [`plugin-compat.test.ts`](../packages/core/tests/plugin-compat/plugin-compat.test.ts).
+Run the same plugins against vanilla MZ and OpenMZ in Chromium. [Setup](./development_en.md#test-suite) · [Test cases](../packages/core/tests/plugin-compat/plugin-compat.test.ts)
 
 ### Pre-Release Checklist (For Plugin & Game Developers)
 
