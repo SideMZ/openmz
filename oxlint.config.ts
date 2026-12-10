@@ -4,6 +4,7 @@ import { defineConfig } from 'oxlint';
 export default defineConfig({
   extends: [cloudflare],
   env: cloudflare.env,
+  jsPlugins: ['./scripts/engine-globals-lint.js'],
   ignorePatterns: [
     ...(cloudflare.ignorePatterns ?? []),
     '**/dist/**',
@@ -83,6 +84,10 @@ export default defineConfig({
     {
       files: ['packages/core/src/environment.d.ts'],
       rules: { 'quality/no-object-parameters': 'off' },
+    },
+    {
+      files: ['plugins/*/src/**/*.ts', 'packages/plugin/src/index.ts', 'packages/plugin/src/preflight.ts'],
+      rules: { 'openmz/loaded-engine-globals': 'error' },
     },
     {
       files: ['plugins/**/*.ts'],
