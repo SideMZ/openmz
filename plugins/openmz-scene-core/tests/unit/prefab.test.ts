@@ -570,14 +570,8 @@ describe('reusable scenes / prefabs', () => {
     const uri = 'res://oak.json';
     scene.registerScene(uri, oakPrefab);
 
-    const outer = scene.instantiate(
-      {
-        id: 'outer',
-        scene: uri,
-        children: [{ id: 'nested', scene: uri }],
-      },
-      { trackInstance: true },
-    );
+    const nested = Array.from({ length: 128 }, (_, i) => ({ id: `nested${i}`, scene: uri, props: { x: i + 1 } }));
+    const outer = scene.instantiate({ id: 'outer', scene: uri, children: nested }, { trackInstance: true });
 
     // Mutate outer's owned structure so outer itself must expand inline.
     const trunk = outer.getChild('trunk')!;
@@ -586,8 +580,9 @@ describe('reusable scenes / prefabs', () => {
     const saved = scene.serialize(outer, { preserveInstances: true });
     expect(isSceneInstanceData(saved)).toBe(false);
     if (!isSceneInstanceData(saved)) {
-      expect(saved.children.map((child) => child.id)).toEqual(['collider', 'nested']);
-      expect(saved.children[1]).toEqual({ id: 'nested', scene: uri });
+      expect(saved.children[0]?.id).toBe('collider');
+      expect(saved.children.slice(1)).toEqual(nested);
+      expect(scene.serialize(scene.instantiate(saved))).toEqual(scene.serialize(outer));
     }
   });
 });
