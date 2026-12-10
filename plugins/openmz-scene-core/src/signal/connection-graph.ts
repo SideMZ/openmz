@@ -276,10 +276,9 @@ export class NodeConnectionGraph {
       return false;
     }
     const record = this.#connections[index];
-    if (this.#detachRecord(record, false)) {
-      this.#connections.splice(index, 1);
-      this.#host.onConnectionsChanged('removed', record.data);
-    }
+    this.#detachRecord(record, false);
+    this.#connections.splice(index, 1);
+    this.#host.onConnectionsChanged('removed', record.data);
     return true;
   }
 

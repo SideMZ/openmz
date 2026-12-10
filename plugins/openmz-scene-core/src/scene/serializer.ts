@@ -6,6 +6,7 @@ import {
   getNodeChildrenInternal,
   getValidatedNodeScriptProps,
   matchNodePersistentConnections,
+  matchesNodeScriptData,
 } from '../node/node.ts';
 import type { Node, NodeConstructor } from '../node/node.ts';
 import { peekSceneTemplate, ResourceManager } from '../resource/manager.ts';
@@ -516,7 +517,7 @@ export class SceneSerializer {
       pathSegments.push('.props');
       this.#applyProps(
         root,
-        this.#getType(root.type, root.id, pathSegments),
+        root.getNodeConstructor(),
         data.props,
         pathSegments,
         fromReadOnlyTemplate,
@@ -655,7 +656,7 @@ export class SceneSerializer {
       }
     }
     for (const [descendant, snapshot] of record.ownedNodes) {
-      if (snapshot.script && !jsonEqual(descendant.getScriptData(), snapshot.script)) {
+      if (snapshot.script && !matchesNodeScriptData(descendant, snapshot.script)) {
         return this.#serializeInline(node, false);
       }
     }

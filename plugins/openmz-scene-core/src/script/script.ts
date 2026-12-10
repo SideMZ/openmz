@@ -1,6 +1,6 @@
 import { Guard } from 'typebox/guard';
 import type { Node, NodeConstructor } from '../node/node.ts';
-import { cloneJsonFast, setJsonProperty } from '../schema/schema.ts';
+import { cloneJsonFast, jsonEqual, setJsonProperty } from '../schema/schema.ts';
 import type { JsonObject, JsonValue, NodeScriptData } from '../schema/schema.ts';
 import type { NodeSignals, SignalConnectOptions, SignalListener } from '../signal/signal.ts';
 import { cloneExportDefault, resolvePropValidator } from './props.ts';
@@ -423,6 +423,46 @@ export class NodeScriptAttachment {
       return { source: this.source };
     }
     return { source: this.source, props: this.serializeProps() };
+  }
+
+  matchesData(expected: NodeScriptData): boolean {
+    if (this.source !== expected.source) {
+      return false;
+    }
+    const entries = this.#compiledProps.entries;
+    const slots = this.#slots;
+    if (!slots || entries.length === 0) {
+      return expected.props === undefined;
+    }
+    const expectedProps = expected.props;
+    if (!expectedProps) {
+      return false;
+    }
+    let ownCount = 0;
+    for (const key in expectedProps) {
+      if (globalThis.Object.hasOwn(expectedProps, key)) {
+        ownCount++;
+      }
+    }
+    if (ownCount !== entries.length) {
+      return false;
+    }
+    let ownerLabel: string | undefined;
+    for (let i = 0; i < entries.length; i++) {
+      const { key, validator } = entries[i];
+      if (!globalThis.Object.hasOwn(expectedProps, key)) {
+        return false;
+      }
+      const current = slots[i];
+      const value =
+        validator.primitive || validator.immutable
+          ? current
+          : validator.serializeValue(current, key, (ownerLabel ??= `script(${this.source})`), `${this.source}.props.${key}`);
+      if (!jsonEqual(value, expectedProps[key])) {
+        return false;
+      }
+    }
+    return true;
   }
 
   hasSignal(name: string): boolean {

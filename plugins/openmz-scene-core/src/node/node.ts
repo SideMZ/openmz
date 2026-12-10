@@ -56,6 +56,7 @@ const GET_CONNECTION_GRAPH_INTERNAL = Symbol('getConnectionGraphInternal');
 const CONNECT_VALIDATED_ACTION = Symbol('connectValidatedAction');
 const ATTACH_SCRIPT_INTERNAL = Symbol('attachScriptInternal');
 const GET_VALIDATED_SCRIPT_PROPS = Symbol('getValidatedScriptProps');
+const MATCHES_SCRIPT_DATA = Symbol('matchesScriptData');
 const ADD_INTERNAL_OBSERVER = Symbol('addInternalObserver');
 const REMOVE_INTERNAL_OBSERVER = Symbol('removeInternalObserver');
 const MATCH_PERSISTENT_CONNECTIONS = Symbol('matchPersistentConnections');
@@ -156,6 +157,11 @@ export function getValidatedNodeScriptProps(node: Node): JsonObject | undefined 
   return node[GET_VALIDATED_SCRIPT_PROPS]();
 }
 
+/** @internal Compare a node's attached script against an expected snapshot without full serialization. */
+export function matchesNodeScriptData(node: Node, expected: NodeScriptData): boolean {
+  return node[MATCHES_SCRIPT_DATA](expected);
+}
+
 function validateNodeId(id: string): string {
   if (typeof id !== 'string' || id.length === 0 || id.includes('/') || id === '.' || id === '..') {
     throw new TypeError('Node id must be a non-empty string without "/", "." or "..".');
@@ -199,6 +205,8 @@ type NodeSignalArgs<T extends Node, K extends keyof T[typeof NODE_SIGNALS]> =
 
 type NodeActionArgs<T extends Node, K extends keyof T[typeof NODE_ACTIONS]> =
   T[typeof NODE_ACTIONS][K] extends Array<unknown> ? T[typeof NODE_ACTIONS][K] : Array<unknown>;
+
+const staticActionDefsCache = new WeakMap<NodeConstructor, NodeActionMetaMap>();
 
 function toActionMeta(def: NodeActionDef): NodeActionMeta {
   if (def.params && def.description !== undefined) {
@@ -446,6 +454,10 @@ export class Node {
     return this.#script?.getValidatedPropsSnapshot();
   }
 
+  [MATCHES_SCRIPT_DATA](expected: NodeScriptData): boolean {
+    return this.#script ? this.#script.matchesData(expected) : false;
+  }
+
   #ensureConnectionGraph(): NodeConnectionGraph {
     if (!this.#connectionGraph) {
       this.#connectionGraph = new NodeConnectionGraph({
@@ -684,24 +696,35 @@ export class Node {
   }
 
   getActionDefs(): NodeActionMetaMap {
+    const scriptActions = this.#script?.def.actions;
+    if (!scriptActions) {
+      let cached = staticActionDefsCache.get(this.#ctor);
+      if (!cached) {
+        const defs: Record<string, NodeActionMeta> = {};
+        const staticActions = this.#ctor.actions;
+        for (const name of Object.keys(staticActions)) {
+          defs[name] = toActionMeta(staticActions[name]);
+        }
+        cached = Object.freeze(defs);
+        staticActionDefsCache.set(this.#ctor, cached);
+      }
+      return cached;
+    }
     const defs: Record<string, NodeActionMeta> = {};
     const staticActions = this.#ctor.actions;
     for (const name of Object.keys(staticActions)) {
       defs[name] = toActionMeta(staticActions[name]);
     }
-    const scriptActions = this.#script?.def.actions;
-    if (scriptActions) {
-      for (const name of Object.keys(scriptActions)) {
-        if (name === '__proto__') {
-          Object.defineProperty(defs, name, {
-            value: {},
-            enumerable: true,
-            configurable: true,
-            writable: true,
-          });
-        } else {
-          defs[name] = {};
-        }
+    for (const name of Object.keys(scriptActions)) {
+      if (name === '__proto__') {
+        Object.defineProperty(defs, name, {
+          value: {},
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      } else {
+        defs[name] = {};
       }
     }
     return Object.freeze(defs);

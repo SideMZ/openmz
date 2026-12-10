@@ -4,6 +4,7 @@ import {
   collectSceneDependencies,
   collectScriptRefs,
   isScriptUri,
+  readParsedSceneData,
   readSceneData,
 } from '../schema/schema.ts';
 import type { JsonValue, SceneNodeData } from '../schema/schema.ts';
@@ -356,10 +357,7 @@ export class ResourceManager {
     }
     // Share the raw read, not dependency traversal: a prefab can refer back to an in-flight root.
     const pending = options?.reload ? undefined : this.#pendingScenes.get(uri);
-    if (!pending) {
-      validateResourceUri(uri);
-    }
-    const task = pending ?? this.loadJson(uri).then(readSceneData);
+    const task = pending ?? this.loadJson(uri).then(readParsedSceneData);
     if (!pending) {
       this.#pendingScenes.set(uri, task);
     }

@@ -433,7 +433,7 @@ function cloneJsonItem(
   item: unknown,
   keyOrIndex: string | number,
   rootPath: string,
-  ancestors: Set<object>,
+  ancestors: Set<object> | undefined,
   segments: Array<string | number>,
 ): JsonValue {
   if (item === null || typeof item === 'boolean' || typeof item === 'string') {
@@ -455,20 +455,20 @@ function cloneJsonItem(
 function cloneJsonArray(
   value: ReadonlyArray<unknown>,
   rootPath: string,
-  ancestors: Set<object>,
+  ancestors: Set<object> | undefined,
   segments: Array<string | number>,
 ): Array<JsonValue> {
-  if (ancestors.has(value)) {
+  if (ancestors?.has(value)) {
     throw new TypeError(`${formatDotPath(rootPath, segments)}: circular JSON value.`);
   }
-  ancestors.add(value);
+  ancestors?.add(value);
   const copy = new Array<JsonValue>(value.length);
   try {
     for (let i = 0; i < value.length; i++) {
       copy[i] = cloneJsonItem(value[i], i, rootPath, ancestors, segments);
     }
   } finally {
-    ancestors.delete(value);
+    ancestors?.delete(value);
   }
   return copy;
 }
@@ -476,10 +476,10 @@ function cloneJsonArray(
 function clonePlainJsonObject(
   value: ReturnType<typeof readPlainObject>,
   rootPath: string,
-  ancestors: Set<object>,
+  ancestors: Set<object> | undefined,
   segments: Array<string | number>,
 ) {
-  ancestors.add(value);
+  ancestors?.add(value);
   const copy: JsonObject = {};
   try {
     for (const key in value) {
@@ -488,7 +488,7 @@ function clonePlainJsonObject(
       }
     }
   } finally {
-    ancestors.delete(value);
+    ancestors?.delete(value);
   }
   return copy;
 }
@@ -496,7 +496,7 @@ function clonePlainJsonObject(
 function cloneJsonContainer(
   value: unknown,
   rootPath: string,
-  ancestors: Set<object>,
+  ancestors: Set<object> | undefined,
   segments: Array<string | number>,
 ): JsonValue {
   if (!Guard.IsObject(value)) {
@@ -505,10 +505,10 @@ function cloneJsonContainer(
   if (Array.isArray(value)) {
     return cloneJsonArray(value, rootPath, ancestors, segments);
   }
-  if (ancestors.has(value)) {
+  if (ancestors?.has(value)) {
     throw new TypeError(`${formatDotPath(rootPath, segments)}: circular JSON value.`);
   }
-  if (Guard.IsClassInstance(value)) {
+  if (ancestors !== undefined && Guard.IsClassInstance(value)) {
     throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a plain JSON object.`);
   }
   return clonePlainJsonObject(value, rootPath, ancestors, segments);
@@ -534,7 +534,7 @@ function readPlainObject(
   if (ancestors?.has(value)) {
     throw new TypeError(`${formatDotPath(rootPath, segments)}: circular JSON value.`);
   }
-  if (Guard.IsClassInstance(value)) {
+  if (ancestors !== undefined && Guard.IsClassInstance(value)) {
     throw new TypeError(`${formatDotPath(rootPath, segments)}: expected a plain JSON object.`);
   }
   return value;
@@ -543,7 +543,7 @@ function readPlainObject(
 function cloneJsonObject(
   input: unknown,
   rootPath: string,
-  ancestors: Set<object>,
+  ancestors: Set<object> | undefined,
   segments: Array<string | number>,
   message = INVALID_SCENE_NODE_MESSAGE,
   prefixPath = false,
@@ -568,7 +568,7 @@ export function isScriptUri(source: string): boolean {
 function cloneNodeScriptInner(
   input: unknown,
   rootPath: string,
-  ancestors: Set<object>,
+  ancestors: Set<object> | undefined,
   segments: Array<string | number>,
 ): NodeScriptData {
   const value = readPlainObject(input, rootPath, ancestors, segments, INVALID_SCRIPT_MESSAGE, true);
@@ -588,7 +588,7 @@ function cloneNodeScriptInner(
       throw new TypeError(`${formatDotPath(rootPath, segments)}: ${INVALID_SCRIPT_MESSAGE}`, { cause: error });
     }
   }
-  ancestors.add(value);
+  ancestors?.add(value);
   try {
     const result: NodeScriptData = { source: value.source };
     if (value.props !== undefined) {
@@ -598,7 +598,7 @@ function cloneNodeScriptInner(
     }
     return result;
   } finally {
-    ancestors.delete(value);
+    ancestors?.delete(value);
   }
 }
 
@@ -764,11 +764,12 @@ export function validateSignalConnection(input: unknown): asserts input is Signa
 function cloneSignalConnectionInner(
   input: unknown,
   rootPath: string,
-  ancestors: Set<object>,
+  ancestors: Set<object> | undefined,
   segments: Array<string | number>,
 ): SignalConnectionData {
   assertSignalConnectionBase(input, rootPath, ancestors, segments);
-  ancestors.add(input);
+  assertSignalConnectionFlags(input, rootPath, segments);
+  ancestors?.add(input);
   try {
     const result: SignalConnectionData = {
       from: input.from,
@@ -784,7 +785,6 @@ function cloneSignalConnectionInner(
       result.args = cloneJsonArray(input.args, rootPath, ancestors, segments);
       segments.pop();
     }
-    assertSignalConnectionFlags(input, rootPath, segments);
     if (input.oneShot) {
       result.oneShot = true;
     }
@@ -793,7 +793,7 @@ function cloneSignalConnectionInner(
     }
     return result;
   } finally {
-    ancestors.delete(input);
+    ancestors?.delete(input);
   }
 }
 
@@ -804,16 +804,16 @@ export function cloneSignalConnection(input: unknown, path = '$', ancestors = ne
 function cloneSignalConnections(
   value: unknown,
   rootPath: string,
-  ancestors: Set<object>,
+  ancestors: Set<object> | undefined,
   segments: Array<string | number>,
 ): Array<SignalConnectionData> {
   if (!Array.isArray(value)) {
     throw new TypeError(`${formatDotPath(rootPath, segments)}: expected an array of signal connections.`);
   }
-  if (ancestors.has(value)) {
+  if (ancestors?.has(value)) {
     throw new TypeError(`${formatDotPath(rootPath, segments)}: circular JSON value.`);
   }
-  ancestors.add(value);
+  ancestors?.add(value);
   try {
     const result = new Array<SignalConnectionData>(value.length);
     for (let i = 0; i < value.length; i++) {
@@ -823,14 +823,14 @@ function cloneSignalConnections(
     }
     return result;
   } finally {
-    ancestors.delete(value);
+    ancestors?.delete(value);
   }
 }
 
 function cloneSceneNode(
   input: unknown,
   rootPath: string,
-  ancestors: Set<object>,
+  ancestors: Set<object> | undefined,
   segments: Array<string | number>,
 ): SceneNodeData {
   const value = readPlainObject(input, rootPath, ancestors, segments, INVALID_SCENE_NODE_MESSAGE, false);
@@ -839,7 +839,7 @@ function cloneSceneNode(
   if (hasType === hasScene) {
     throw new TypeError(INVALID_SCENE_NODE_MESSAGE);
   }
-  ancestors.add(value);
+  ancestors?.add(value);
   try {
     if (hasType) {
       let hasProps = false;
@@ -924,7 +924,7 @@ function cloneSceneNode(
         INVALID_SCENE_NODE_MESSAGE,
         false,
       );
-      ancestors.add(overrides);
+      ancestors?.add(overrides);
       const clonedOverrides: Record<string, JsonObject> = {};
       try {
         for (const targetPath in overrides) {
@@ -940,7 +940,7 @@ function cloneSceneNode(
           segments.pop();
         }
       } finally {
-        ancestors.delete(overrides);
+        ancestors?.delete(overrides);
       }
       segments.pop();
       result.overrides = clonedOverrides;
@@ -971,12 +971,17 @@ function cloneSceneNode(
     }
     return result;
   } finally {
-    ancestors.delete(value);
+    ancestors?.delete(value);
   }
 }
 
 export function readSceneData(value: unknown): SceneNodeData {
   return cloneSceneNode(value, '$', new Set<object>(), []);
+}
+
+/** @internal Validate and clone fresh JSON.parse output without cycle/class-instance checks. */
+export function readParsedSceneData(value: unknown): SceneNodeData {
+  return cloneSceneNode(value, '$', undefined, []);
 }
 
 export function copyJson(value: unknown, path: string): JsonValue {
