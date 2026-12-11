@@ -1,136 +1,53 @@
-import { Guard } from 'typebox/guard';
 import type { JsonValue } from '../schema/schema.ts';
-import { loadBitmap, throwIfAborted } from './bitmap.ts';
+import { createAtlas, createTexture } from './assets.ts';
+import type { Spritesheet, Texture } from './assets.ts';
+import { FileBindings, ResourceCache } from './cache.ts';
+import { FileResponseError, isLocalFile, readResourceFile } from './files.ts';
+import type { ResourceFile } from './files.ts';
 import {
   createResourceBase,
   DEFAULT_RESOURCE_BASE,
   isResourceUri,
   normalizeResourceDir,
-  resolveRelativeUrl,
   resolveResourceUri,
   resolveResourceUriWithBase,
   ResourceNotFoundError,
 } from './uri.ts';
 
-type Texture = InstanceType<typeof PIXI.Texture>;
-type Spritesheet = InstanceType<typeof PIXI.Spritesheet>;
-type SpritesheetData = ConstructorParameters<typeof PIXI.Spritesheet>[1] & { meta: { image: string } };
-
 export interface LoadResourceOptions {
   reload?: boolean;
 }
 
-interface CachedResource<T> {
-  value: T;
-  dispose: () => void;
-}
-
-interface PendingResource<T> {
-  promise: Promise<T>;
-  controller: AbortController;
-}
-
-function cacheResource<T extends Texture | Spritesheet>(
-  cache: Map<string, CachedResource<T>>,
-  url: string,
-  value: T,
-  source: Texture['source'],
-): void {
-  const dispose = () => {
-    if (cache.get(url)?.value !== value) {
-      return;
-    }
-    cache.delete(url);
-    source.off('destroy', dispose);
-    value.destroy(false);
-  };
-  cache.set(url, { value, dispose });
-  source.once('destroy', dispose);
-}
-
-async function fetchResource(url: string, uri: string, signal?: AbortSignal): Promise<Response> {
-  let response: Response;
-  try {
-    response = await fetch(url, signal ? { signal } : undefined);
-  } catch (error) {
-    throwIfAborted(signal);
-    // Missing local files reject the request without an HTTP status.
-    if (location.protocol === 'file:') {
-      throw new ResourceNotFoundError(uri, url);
-    }
-    throw error;
-  }
-  if (response.status === 404) {
-    throw new ResourceNotFoundError(uri, url);
-  }
-  if (!response.ok) {
-    throw new Error(`Failed to load resource "${uri}" (${url}): HTTP ${response.status}.`);
-  }
-  return response;
-}
-
-async function readBinary(url: string, uri: string): Promise<ArrayBuffer> {
-  const response = await fetchResource(url, uri);
-  return response.arrayBuffer();
-}
-
-async function readText(url: string, uri: string, signal?: AbortSignal): Promise<string> {
-  const response = await fetchResource(url, uri, signal);
-  return response.text();
-}
-
-function isSpritesheetData(value: unknown): value is SpritesheetData {
-  if (!Guard.IsObject(value) || !Guard.IsObject(value.frames) || !Guard.IsObject(value.meta)) {
-    return false;
-  }
-  return Guard.IsString(value.meta.image) && value.meta.image.length > 0;
-}
-
 const MAX_RESOLVED_URI_CACHE = 2048;
-interface ResourceFileCache {
-  invalidateFiles(uri?: string): void;
-}
-
-const fileCaches = new Set<WeakRef<ResourceFileCache>>();
-
-/** @internal A cache lives as long as its owner, independently of the global resource manager. */
-export function trackResourceFileCache(cache: ResourceFileCache): void {
-  fileCaches.add(new WeakRef(cache));
-}
-
-function invalidateFileCaches(uri?: string): void {
-  for (const ref of fileCaches) {
-    const cache = ref.deref();
-    if (cache) {
-      cache.invalidateFiles(uri);
-    } else {
-      fileCaches.delete(ref);
-    }
-  }
+interface Invalidatable {
+  invalidate(key?: string): void;
 }
 
 export class ResourceManager {
-  static #resourceBase = DEFAULT_RESOURCE_BASE;
-  static readonly #resolvedUris = new Map<string, string>();
-  static #reloadSeq = 0;
-  static readonly #loadedTextures = new Map<string, CachedResource<Texture>>();
-  static readonly #loadedAtlases = new Map<string, CachedResource<Spritesheet>>();
-  static readonly #pendingTextures = new Map<string, PendingResource<Texture>>();
-  static readonly #pendingAtlases = new Map<string, PendingResource<Spritesheet>>();
+  static #base = DEFAULT_RESOURCE_BASE;
+  static readonly #paths = new Map<string, string>();
+  static readonly #files = new ResourceCache<ResourceFile>();
+  static readonly #modules = new ResourceCache<unknown>();
+  static readonly #textures = new ResourceCache<Texture>((value) => !value.destroyed && !value.source.destroyed);
+  static readonly #atlases = new ResourceCache<Spritesheet>(
+    (value) => !!value.textureSource && !value.textureSource.destroyed,
+  );
+  static readonly #scopes = new Set<WeakRef<Invalidatable>>();
+  static #moduleRevision = 0;
+
   constructor() {
     throw new Error('This is a static class');
   }
 
   static get resourceDir(): string {
-    return this.#resourceBase.baseDir;
+    return this.#base.baseDir;
   }
 
   static set resourceDir(value: string) {
-    const nextBase = createResourceBase(value);
-    if (nextBase.baseDir !== this.#resourceBase.baseDir) {
-      this.#resourceBase = nextBase;
-      this.#resolvedUris.clear();
-      invalidateFileCaches();
+    const next = createResourceBase(value);
+    if (next.baseDir !== this.resourceDir) {
+      this.clear();
+      this.#base = next;
     }
   }
 
@@ -139,45 +56,82 @@ export class ResourceManager {
   }
 
   static resolve(uri: string, resourceDir?: string): string {
-    if (resourceDir === undefined || resourceDir === this.#resourceBase.baseDir) {
-      const cached = this.#resolvedUris.get(uri);
-      if (cached !== undefined) {
-        return cached;
-      }
-      const resolved = resolveResourceUriWithBase(uri, this.#resourceBase);
-      if (this.#resolvedUris.size >= MAX_RESOLVED_URI_CACHE) {
-        const [oldest] = this.#resolvedUris.keys();
-        this.#resolvedUris.delete(oldest);
-      }
-      this.#resolvedUris.set(uri, resolved);
-      return resolved;
+    if (resourceDir !== undefined && resourceDir !== this.resourceDir) {
+      return resolveResourceUri(uri, resourceDir);
     }
-    return resolveResourceUri(uri, resourceDir);
+    const cached = this.#paths.get(uri);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const url = resolveResourceUriWithBase(uri, this.#base);
+    if (this.#paths.size >= MAX_RESOLVED_URI_CACHE) {
+      const [oldest] = this.#paths.keys();
+      this.#paths.delete(oldest);
+    }
+    this.#paths.set(uri, url);
+    return url;
+  }
+
+  /** MZ supplies already resolved project paths. Only res:// uses resourceDir. */
+  static fileUrl(path: string): string {
+    return isResourceUri(path) ? this.resolve(path) : path;
+  }
+
+  /** @internal File-backed definitions are scoped to the Game_SceneCore that loaded them. */
+  static createFileBindings<T>(onInvalidate: (key?: string) => void): FileBindings<T> {
+    const cache = new FileBindings<T>(onInvalidate);
+    this.#scopes.add(new WeakRef(cache));
+    return cache;
   }
 
   static isNotFoundError(value: unknown): value is ResourceNotFoundError {
     return ResourceNotFoundError.is(value);
   }
 
-  static loadText(uri: string): Promise<string> {
-    const url = this.resolve(uri);
-    return readText(url, uri);
+  /** @internal Includes response metadata for legacy MZ callbacks. */
+  static readFile(path: string, options?: LoadResourceOptions): Promise<ResourceFile> {
+    const url = this.fileUrl(path);
+    return this.#files.load(url, () => readResourceFile(url, options?.reload), options?.reload);
   }
 
-  static loadBinary(uri: string): Promise<ArrayBuffer> {
-    const url = this.resolve(uri);
-    return readBinary(url, uri);
-  }
-
-  static async loadJson(uri: string): Promise<JsonValue> {
-    const text = await this.loadText(uri);
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- JSON.parse returns JSON values directly; downstream schemas validate finite numbers.
-    return JSON.parse(text) as JsonValue;
-  }
-
-  static async loadOptionalJson(uri: string): Promise<JsonValue | undefined> {
+  static async #requireFile(path: string, options?: LoadResourceOptions): Promise<ResourceFile> {
+    const url = this.fileUrl(path);
     try {
-      return await this.loadJson(uri);
+      return await this.readFile(url, options);
+    } catch (error) {
+      const missing = error instanceof FileResponseError ? error.file.status === 404 : isLocalFile(url);
+      if (missing) {
+        throw new ResourceNotFoundError(path, url);
+      }
+      throw error;
+    }
+  }
+
+  static async loadText(path: string, options?: LoadResourceOptions): Promise<string> {
+    return (await this.#requireFile(path, options)).body.text();
+  }
+
+  static async loadBinary(path: string, options?: LoadResourceOptions): Promise<ArrayBuffer> {
+    return (await this.#requireFile(path, options)).body.arrayBuffer();
+  }
+
+  static async loadJson(path: string, options?: LoadResourceOptions): Promise<JsonValue> {
+    const url = this.fileUrl(path);
+    const file = await this.#requireFile(path, options);
+    try {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Downstream schemas validate the parsed JSON.
+      return JSON.parse(await file.body.text()) as JsonValue;
+    } catch (error) {
+      if (this.#files.get(url) === file) {
+        this.#files.invalidate(url);
+      }
+      throw error;
+    }
+  }
+
+  static async loadOptionalJson(path: string, options?: LoadResourceOptions): Promise<JsonValue | undefined> {
+    try {
+      return await this.loadJson(path, options);
     } catch (error) {
       if (this.isNotFoundError(error)) {
         return undefined;
@@ -186,186 +140,81 @@ export class ResourceManager {
     }
   }
 
-  // oxlint-disable-next-line quality/no-unknown-returns -- ES module exports have no shared schema. The importing plugin validates them.
-  static async loadModule(uri: string, options?: LoadResourceOptions): Promise<unknown> {
-    const resolved = this.resolve(uri);
-    const href =
-      typeof location !== 'undefined' && typeof location.href === 'string'
-        ? new URL(resolved, location.href).href
-        : resolved;
-    const url = options?.reload ? `${href}?t=${++this.#reloadSeq}` : href;
-    return import(/* @vite-ignore */ url);
+  // oxlint-disable-next-line quality/no-unknown-returns -- Each plugin validates its own module exports.
+  static loadModule(uri: string, options?: LoadResourceOptions): Promise<unknown> {
+    const url = this.resolve(uri);
+    return this.#modules.load(
+      url,
+      () => {
+        const href = typeof location !== 'undefined' && location.href ? new URL(url, location.href).href : url;
+        if (options?.reload) {
+          this.#moduleRevision++;
+        }
+        const specifier = this.#moduleRevision ? `${href}?t=${this.#moduleRevision}` : href;
+        return import(/* @vite-ignore */ specifier);
+      },
+      options?.reload,
+    );
   }
 
   static getTexture(uri: string): Texture | undefined {
-    return this.#getCachedTextureByUrl(this.resolve(uri));
+    return this.#textures.get(this.resolve(uri));
   }
 
   static getAtlas(uri: string): Spritesheet | undefined {
-    return this.#getCachedAtlasByUrl(this.resolve(uri));
+    return this.#atlases.get(this.resolve(uri));
+  }
+
+  static #texture(url: string): Promise<Texture> {
+    return this.#textures.load(url, (signal, evict) => createTexture(url, signal, evict));
   }
 
   static loadTexture(uri: string): Promise<Texture> {
-    const url = this.resolve(uri);
-    const cached = this.#getCachedTextureByUrl(url);
-    if (cached) {
-      return Promise.resolve(cached);
-    }
-    return this.#loadTextureByUrl(url);
+    return this.#texture(this.resolve(uri));
   }
 
-  /** @internal Resolves the URI once and returns undefined when already cached. */
+  /** @internal */
   static loadTextureIfUncached(uri: string): Promise<Texture> | undefined {
     const url = this.resolve(uri);
-    if (this.#getCachedTextureByUrl(url)) {
-      return undefined;
-    }
-    return this.#loadTextureByUrl(url);
+    return this.#textures.get(url) ? undefined : this.#texture(url);
   }
 
-  static #loadTextureByUrl(url: string): Promise<Texture> {
-    const pending = this.#pendingTextures.get(url);
-    if (pending) {
-      return pending.promise;
-    }
-    const controller = new AbortController();
-    const promise = loadBitmap(url, controller.signal).then((bitmap) => {
-      throwIfAborted(controller.signal);
-      const source = bitmap.textureSource;
-      if (!source || source.destroyed) {
-        throw new DOMException(`Bitmap "${url}" was destroyed.`, 'AbortError');
-      }
-      const texture = new PIXI.Texture({ source });
-      cacheResource(this.#loadedTextures, url, texture, source);
-      return texture;
-    });
-    this.#pendingTextures.set(url, { promise, controller });
-    const cleanup = () => {
-      if (this.#pendingTextures.get(url)?.promise === promise) {
-        this.#pendingTextures.delete(url);
-      }
-    };
-    void promise.then(cleanup, cleanup);
-    return promise;
+  static #atlas(uri: string, url: string): Promise<Spritesheet> {
+    return this.#atlases.load(url, (signal, evict) => createAtlas(url, this.loadJson(uri), signal, evict));
   }
 
   static loadAtlas(uri: string): Promise<Spritesheet> {
-    const url = this.resolve(uri);
-    const cached = this.#getCachedAtlasByUrl(url);
-    if (cached) {
-      return Promise.resolve(cached);
-    }
-    return this.#loadAtlasByUrl(uri, url);
+    return this.#atlas(uri, this.resolve(uri));
   }
 
-  /** @internal Resolves the URI once and returns undefined when already cached. */
+  /** @internal */
   static loadAtlasIfUncached(uri: string): Promise<Spritesheet> | undefined {
     const url = this.resolve(uri);
-    if (this.#getCachedAtlasByUrl(url)) {
-      return undefined;
-    }
-    return this.#loadAtlasByUrl(uri, url);
-  }
-
-  static #loadAtlasByUrl(uri: string, url: string): Promise<Spritesheet> {
-    const pending = this.#pendingAtlases.get(url);
-    if (pending) {
-      return pending.promise;
-    }
-    const controller = new AbortController();
-    const { signal } = controller;
-    const promise = (async () => {
-      const raw: unknown = JSON.parse(await readText(url, uri, signal));
-      throwIfAborted(signal);
-      if (!isSpritesheetData(raw)) {
-        throw new TypeError(`Resource "${uri}" (${url}) is not a PixiJS spritesheet.`);
-      }
-      const imageUrl = resolveRelativeUrl(url, raw.meta.image);
-      const bitmap = await loadBitmap(imageUrl, signal);
-      throwIfAborted(signal);
-      const source = bitmap.textureSource;
-      if (!source || source.destroyed) {
-        throw new DOMException(`Bitmap "${imageUrl}" was destroyed.`, 'AbortError');
-      }
-      // Atlas metadata must not change the resolution of ImageManager's shared source.
-      const data = { ...raw, meta: { ...raw.meta, scale: String(source.resolution) } };
-      const sheet = new PIXI.Spritesheet({ texture: source, data });
-      try {
-        await sheet.parse();
-        throwIfAborted(signal);
-        if (source.destroyed) {
-          throw new DOMException(`Bitmap "${imageUrl}" was destroyed.`, 'AbortError');
-        }
-        cacheResource(this.#loadedAtlases, url, sheet, source);
-        return sheet;
-      } catch (error) {
-        sheet.destroy(false);
-        throw error;
-      }
-    })();
-    this.#pendingAtlases.set(url, { promise, controller });
-    const cleanup = () => {
-      if (this.#pendingAtlases.get(url)?.promise === promise) {
-        this.#pendingAtlases.delete(url);
-      }
-    };
-    void promise.then(cleanup, cleanup);
-    return promise;
+    return this.#atlases.get(url) ? undefined : this.#atlas(uri, url);
   }
 
   static clear(): void {
-    for (const pending of this.#pendingTextures.values()) {
-      pending.controller.abort();
-    }
-    for (const pending of this.#pendingAtlases.values()) {
-      pending.controller.abort();
-    }
-    for (const entry of this.#loadedAtlases.values()) {
-      entry.dispose();
-    }
-    for (const entry of this.#loadedTextures.values()) {
-      entry.dispose();
-    }
-    this.#resolvedUris.clear();
-    invalidateFileCaches();
-    this.#pendingTextures.clear();
-    this.#pendingAtlases.clear();
+    this.unload();
   }
 
-  /** Release derived resources; ImageManager retains ownership of shared bitmaps. */
-  static unload(uri?: string): void {
-    if (uri === undefined) {
-      this.clear();
-      return;
+  static unload(path?: string): void {
+    const key = path === undefined ? undefined : this.fileUrl(path);
+    if (key === undefined) {
+      this.#paths.clear();
     }
-    if (!isResourceUri(uri)) {
-      return;
+    this.#files.invalidate(key);
+    this.#atlases.invalidate(key);
+    this.#textures.invalidate(key);
+    if (this.#modules.invalidate(key)) {
+      this.#moduleRevision++;
     }
-    const url = this.resolve(uri);
-    this.#pendingTextures.get(url)?.controller.abort();
-    this.#pendingAtlases.get(url)?.controller.abort();
-    this.#loadedAtlases.get(url)?.dispose();
-    this.#loadedTextures.get(url)?.dispose();
-    this.#pendingTextures.delete(url);
-    this.#pendingAtlases.delete(url);
-    invalidateFileCaches(uri);
-  }
-
-  static #getCachedTextureByUrl(url: string): Texture | undefined {
-    const entry = this.#loadedTextures.get(url);
-    if (entry && (entry.value.destroyed || entry.value.source.destroyed)) {
-      entry.dispose();
-      return undefined;
+    for (const ref of this.#scopes) {
+      const cache = ref.deref();
+      if (cache) {
+        cache.invalidate(key);
+      } else {
+        this.#scopes.delete(ref);
+      }
     }
-    return entry?.value;
-  }
-
-  static #getCachedAtlasByUrl(url: string): Spritesheet | undefined {
-    const entry = this.#loadedAtlases.get(url);
-    if (entry && (!entry.value.textureSource || entry.value.textureSource.destroyed)) {
-      entry.dispose();
-      return undefined;
-    }
-    return entry?.value;
   }
 }

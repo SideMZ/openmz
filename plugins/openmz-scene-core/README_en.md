@@ -78,15 +78,16 @@ Mutable objects and arrays exported by `Node.make` support nested assignment and
 The `resourceDir` plugin parameter sets the base directory for `res://` URIs (defaulting to the project root) and can be read or updated at runtime via `ResourceManager.resourceDir`. All `load*` methods return Promises.
 
 - `ResourceManager.normalizeDir(dir)` normalizes a base directory. `ResourceManager.resolve(uri)` resolves a URI against the current base directory and rejects `..` path traversal (pass a second argument to override the base directory for that call).
-- `ResourceManager.loadText(uri)` and `ResourceManager.loadBinary(uri)` use `fetch()` to read UTF-8 text and `ArrayBuffer` data respectively.
+- `loadText(path)`, `loadBinary(path)`, `loadJson(path)`, and `loadOptionalJson(path)` accept a `res://` URI or a project URL. Concurrent and subsequent reads share the file contents. Each JSON or binary read returns a separate object or buffer. Pass `{ reload: true }` to read the file again.
+- MZ database, map, encrypted image, and local audio loaders use the same file cache when the plugin is active. Engine callbacks receive their original arguments, HTTP status, and payload.
 - `ResourceManager.loadJson(uri)` reads and parses JSON, throwing `ResourceNotFoundError` when missing (checkable via `ResourceManager.isNotFoundError(error)`). `ResourceManager.loadOptionalJson(uri)` returns `undefined` when missing while still throwing on other errors such as malformed JSON.
 - `ResourceManager.loadModule(uri)` imports an ES module. `$gameScene.loadScript(uri)` validates and caches its exported node script.
 - `ResourceManager.loadTexture(uri)` reuses the Bitmap from `ImageManager.loadBitmapFromUrl()` and creates a `PIXI.Texture` sharing its image source. `loadAtlas(uri)` reads the atlas JSON, loads its image through the same path, and creates a `PIXI.Spritesheet`. MZ handles image decryption; keep using `.png` paths. Neither method uses `PIXI.Assets`. Atlas frames use MZ pixel coordinates; `meta.scale` does not change the shared image source’s resolution.
 - Image failures show the MZ retry screen; the original Promise completes after a successful retry. Clearing bitmaps on map transfer invalidates their derived textures and atlases. System images retain MZ’s persistent cache behavior.
-- `ResourceManager.unload(uri)` releases the derived texture or atlas and invalidates file-backed templates and scripts loaded from that URI in every scene core. Omitting the URI or calling `clear()` releases all derived textures and atlases and invalidates every core’s file-backed templates and scripts. Changing `resourceDir` makes scene cores load files from the new directory. Manual registrations last until their owning core removes them.
+- `ResourceManager.unload(uri)` evicts the file contents, module, derived texture, and atlas and invalidates file-backed templates and scripts loaded from that URI in every scene core. Omitting the URI or calling `clear()` clears all resource caches and invalidates every core’s file-backed templates and scripts. Changing `resourceDir` performs the same cleanup. Manual registrations last until their owning core removes them.
 - `ImageManager` owns the shared bitmaps. Remove views using derived textures and atlases before releasing them. Cancelled texture and atlas requests reject with `AbortError`.
 
-Both HTTP 404 responses and rejected `fetch()` calls under local `file:` hosts are treated as missing resources; `loadOptionalJson()` also returns `undefined` when local file access is restricted.
+The manager uses `fetch()` and falls back to XHR if the local host rejects a `file:` fetch. An HTTP 404 or failed local read makes `loadOptionalJson()` return `undefined`.
 
 ## Custom Nodes & Material Data
 

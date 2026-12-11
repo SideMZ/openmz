@@ -2,19 +2,7 @@ import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { ResourceManager } from '../../src/resource/manager.ts';
 import { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from '../../src/resource/uri.ts';
 import { Game_SceneCore } from '../../src/scene/scene.ts';
-import { setupImageEngine, TestSpritesheet } from './resource-fixture.ts';
-
-function stubRequests(responses: Record<string, string | ArrayBuffer | number>, protocol = 'https:') {
-  vi.stubGlobal('location', { protocol });
-  vi.stubGlobal('fetch', (url: string) => {
-    const body = responses[url];
-    if (body === undefined) {
-      return Promise.reject(new TypeError('Failed to fetch'));
-    }
-    const response = typeof body === 'number' ? new Response(null, { status: body }) : new Response(body);
-    return Promise.resolve(response);
-  });
-}
+import { setupResourceEngine, stubRequests, TestSpritesheet } from './resource-fixture.ts';
 
 afterEach(() => {
   ResourceManager.resourceDir = '';
@@ -67,7 +55,9 @@ describe('res:// resource resolution and ResourceManager', () => {
       'data/scenes/Map500.json': 500,
       'data/scenes/Broken.json': '{invalid',
     });
-    await expect(ResourceManager.loadOptionalJson('res://data/scenes/Offline.json')).rejects.toThrow(/Failed to fetch/);
+    await expect(ResourceManager.loadOptionalJson('res://data/scenes/Offline.json')).rejects.toThrow(
+      /Failed to load file/,
+    );
     await expect(ResourceManager.loadJson('res://data/scenes/Map001.json')).resolves.toEqual({ ok: true });
     await expect(ResourceManager.loadOptionalJson('res://data/scenes/Map404.json')).resolves.toBeUndefined();
     await expect(ResourceManager.loadJson('res://data/scenes/Map404.json')).rejects.toSatisfy(ResourceNotFoundError.is);
@@ -82,8 +72,82 @@ describe('res:// resource resolution and ResourceManager', () => {
     await expect(ResourceManager.loadJson('res://Map999.json')).rejects.toSatisfy(ResourceManager.isNotFoundError);
   });
 
+  it('shares database reads with res:// callers and preserves the MZ load and error hooks', async () => {
+    const { DataManager, requests } = setupResourceEngine();
+    ResourceManager.resourceDir = 'data';
+    const name = '$dataActors';
+    const src = 'Actors.json';
+    const url = 'data/Actors.json';
+    const uri = 'res://Actors.json';
+    const hook = vi.spyOn(DataManager, 'onXhrLoad');
+    const data = '[null,{"note":"<hero>"}]';
+
+    expect(DataManager.loadDataFile(name, src)).toBeUndefined();
+    expect(window.$dataActors).toBeNull();
+    const missing = ResourceManager.loadOptionalJson(uri);
+    requests[0].respond(404);
+    await expect(missing).resolves.toBeUndefined();
+    await vi.waitFor(() =>
+      expect(hook).toHaveBeenCalledWith(expect.objectContaining({ status: 404, readyState: 4 }), name, src, url),
+    );
+    expect(DataManager._errors).toEqual([{ name, src, url }]);
+
+    DataManager.loadDataFile(name, src);
+    const parsed = ResourceManager.loadJson(uri);
+    requests[1].respond(data);
+    await expect(parsed).resolves.toEqual([null, { note: '<hero>' }]);
+    await vi.waitFor(() => expect(window.$dataActors?.[1]?.meta).toEqual({ hero: true }));
+    const response = hook.mock.calls[1][0];
+    expect(response).toBeInstanceOf(XMLHttpRequest);
+    expect(response.responseText).toBe(data);
+    expect(response.getResponseHeader('x-resource')).toBe('fixture');
+    const first = window.$dataActors;
+    DataManager.loadDataFile(name, src);
+    await expect(ResourceManager.loadText(uri)).resolves.toBe(data);
+    expect(new TextDecoder().decode(await ResourceManager.loadBinary('./data/Actors.json'))).toBe(data);
+    await vi.waitFor(() => expect(window.$dataActors).toEqual(first));
+    expect(window.$dataActors).not.toBe(first);
+    expect(requests.map((request) => request.url)).toEqual([url, url]);
+  });
+
+  it('shares local audio reads and gives binary callers their own buffers', async () => {
+    const { WebAudio, requests } = setupResourceEngine();
+    const url = 'audio/se/Bell.ogg_';
+    const uri = `res://${url}`;
+    const audio = new WebAudio('audio/se/Bell.ogg');
+    const update = vi.spyOn(audio, '_updateBuffer').mockImplementation(() => {});
+    expect(audio._startXhrLoading(url)).toBeUndefined();
+    const read = ResourceManager.loadBinary(uri);
+    requests[0].respond(new Uint8Array([4, 5]).buffer);
+    const bytes = new Uint8Array(await read);
+    bytes[0] = 0;
+    await vi.waitFor(() => expect(audio._isLoaded).toBe(true));
+    expect(Array.from(audio._data!)).toEqual([4, 5]);
+    expect(update).toHaveBeenCalledOnce();
+    expect(new Uint8Array(await ResourceManager.loadBinary(uri))).toEqual(new Uint8Array([4, 5]));
+    expect(requests).toHaveLength(1);
+  });
+
+  it('keeps the newest file when a superseded request fails and rereads unloaded files', async () => {
+    const requests = stubRequests();
+    const uri = 'res://scene.json';
+    const old = ResourceManager.loadText(uri);
+    const fresh = ResourceManager.loadText(uri, { reload: true });
+    requests[1].respond('new');
+    requests[0].respond();
+    await expect(old).rejects.toThrow(/Failed to load file/);
+    await expect(fresh).resolves.toBe('new');
+    await expect(ResourceManager.loadText(uri)).resolves.toBe('new');
+
+    ResourceManager.unload(uri);
+    const next = ResourceManager.loadText(uri);
+    requests[2].respond('next');
+    await expect(next).resolves.toBe('next');
+    expect(requests).toHaveLength(3);
+  });
+
   it('shares ImageManager bitmaps and deduplicates concurrent texture loads without PIXI.Assets', async () => {
-    const { bitmap, image } = setupImageEngine();
+    const { bitmap, image } = setupResourceEngine();
     const shared = bitmap('img/trees/oak.png');
     const first = ResourceManager.loadTexture('res://img/trees/oak.png');
     const second = ResourceManager.loadTexture('res://img/trees/oak.png');
@@ -96,7 +160,7 @@ describe('res:// resource resolution and ResourceManager', () => {
   });
 
   it('builds atlases sharing the image source with MZ and standalone textures', async () => {
-    const { bitmap, image } = setupImageEngine();
+    const { bitmap, image } = setupResourceEngine();
     stubRequests({
       'img/atlas/chars.json': JSON.stringify({
         frames: { idle: { frame: { x: 0, y: 0, w: 16, h: 16 } } },
@@ -119,12 +183,13 @@ describe('res:// resource resolution and ResourceManager', () => {
   });
 
   it('lets MZ decrypt a shared bitmap only once', async () => {
-    const { bitmap, image, requests, decryptArrayBuffer } = setupImageEngine(true);
+    const { bitmap, image, requests, decryptArrayBuffer } = setupResourceEngine(true);
     const revoke = vi.spyOn(URL, 'revokeObjectURL');
     const shared = bitmap('img/trees/oak.png');
     const task = ResourceManager.loadTexture('res://img/trees/oak.png');
     expect(requests.map(({ url }) => url)).toEqual(['img/trees/oak.png_']);
-    requests[0].respond();
+    requests[0].respond(new Uint8Array([1, 2, 3]).buffer);
+    await vi.waitFor(() => expect(decryptArrayBuffer).toHaveBeenCalledOnce());
     const blobUrl = image(shared).src;
     image(shared).succeed();
     const texture = await task;
@@ -140,7 +205,7 @@ describe('res:// resource resolution and ResourceManager', () => {
   });
 
   it('invalidates derived caches on map transfer while retaining system images and scene data', async () => {
-    const { ImageManager, bitmap, image } = setupImageEngine();
+    const { ImageManager, bitmap, image } = setupResourceEngine();
     stubRequests({
       'img/hero.json': JSON.stringify({
         frames: { idle: { frame: { x: 0, y: 0, w: 16, h: 16 } } },
@@ -172,7 +237,7 @@ describe('res:// resource resolution and ResourceManager', () => {
   });
 
   it('unloads derived objects without destroying shared bitmaps or other atlas users', async () => {
-    const { bitmap, image } = setupImageEngine();
+    const { bitmap, image } = setupResourceEngine();
     stubRequests({
       'img/hero.json': JSON.stringify({
         frames: { idle: { frame: { x: 0, y: 0, w: 16, h: 16 } } },
@@ -202,7 +267,7 @@ describe('res:// resource resolution and ResourceManager', () => {
   it.each(['unload', 'clear', 'transfer'] as const)(
     'cancels a pending bitmap on %s without allowing stale results back into the cache',
     async (action) => {
-      const { ImageManager, bitmap, image } = setupImageEngine();
+      const { ImageManager, bitmap, image } = setupResourceEngine();
       const pending = ResourceManager.loadTexture('res://img/hero.png');
       const oldBitmap = bitmap('img/hero.png');
       const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
@@ -224,17 +289,15 @@ describe('res:// resource resolution and ResourceManager', () => {
   );
 
   it('cancels an atlas while its JSON is loading', async () => {
-    const { bitmap, image } = setupImageEngine();
-    let respond!: (value: Response) => void;
-    const response = new Promise<Response>((resolve) => {
-      respond = resolve;
-    });
-    vi.stubGlobal('fetch', () => response);
+    const { bitmap, image } = setupResourceEngine();
+    const requests = stubRequests();
+    const text = ResourceManager.loadText('res://img/hero.json');
     const task = ResourceManager.loadAtlas('res://img/hero.json');
     const rejected = expect(task).rejects.toMatchObject({ name: 'AbortError' });
     ResourceManager.unload('res://img/hero.json');
-    respond(new Response(JSON.stringify({ frames: {}, meta: { image: 'hero.png' } })));
     await rejected;
+    requests[0].respond('{}');
+    await expect(text).resolves.toBe('{}');
     expect(ResourceManager.getAtlas('res://img/hero.json')).toBeUndefined();
     stubRequests({ 'img/hero.json': JSON.stringify({ frames: {}, meta: { image: 'hero.png' } }) });
     const shared = bitmap('img/hero.png');
@@ -244,7 +307,7 @@ describe('res:// resource resolution and ResourceManager', () => {
   });
 
   it('disposes parsed frames when their bitmap is destroyed during atlas parsing', async () => {
-    const { ImageManager, bitmap, image } = setupImageEngine();
+    const { ImageManager, bitmap, image } = setupResourceEngine();
     stubRequests({
       'img/hero.json': JSON.stringify({
         frames: { idle: { frame: { x: 0, y: 0, w: 16, h: 16 } } },
@@ -278,7 +341,7 @@ describe('res:// resource resolution and ResourceManager', () => {
   });
 
   it.each(['before', 'after'])('resumes the same Promise after an image error %s the request', async (timing) => {
-    const { bitmap, image, catchException } = setupImageEngine();
+    const { bitmap, image, catchException } = setupResourceEngine();
     const shared = bitmap('img/hero.png');
     if (timing === 'before') {
       image(shared).fail();

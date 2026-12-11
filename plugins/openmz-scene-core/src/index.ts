@@ -1,6 +1,7 @@
 import { defineParameters, definePlugin, MZAnnotationType } from '@openmz/plugin/macro';
 import { Game_SceneCore, ResourceManager } from './api.ts';
 import { installBitmapLoading } from './resource/bitmap.ts';
+import { installEngineFileLoading } from './resource/engine.ts';
 
 export * from './api.ts';
 
@@ -18,7 +19,7 @@ definePlugin({
       '',
       'Key globals:',
       '- $gameScene: register/extend node types, load/instantiate Prefabs, serialize trees, bind views.',
-      '- ResourceManager: resolve and load res:// text, JSON, textures, and spritesheets (auto-decrypts .png_).',
+      '- ResourceManager: share cached files with MZ and load res:// text, JSON, binary data, textures, and spritesheets.',
       '- OpenMz.SceneCore: Node, Node2D, Sprite2D, Control, SceneTree2D, Prop, and TypeBox schemas.',
       '',
       'Parameter:',
@@ -31,7 +32,7 @@ definePlugin({
       '',
       '主要全局对象：',
       '- $gameScene：注册与扩展节点类型、加载/实例化 Prefab、序列化场景树与绑定视图通道。',
-      '- ResourceManager：解析并加载 res:// 文本、JSON、贴图与图集（自动解密 .png_）。',
+      '- ResourceManager：与 MZ 共享文件缓存，加载 res:// 文本、JSON、二进制数据、贴图和图集。',
       '- OpenMz.SceneCore：导出 Node、Node2D、Sprite2D、Control、SceneTree2D、Prop 与 TypeBox schema。',
       '',
       '插件参数：',
@@ -56,6 +57,7 @@ const { resourceDir } = defineParameters({
 });
 
 installBitmapLoading();
+installEngineFileLoading();
 ResourceManager.resourceDir = resourceDir;
 globalThis.ResourceManager = ResourceManager;
 globalThis.$gameScene = new Game_SceneCore();

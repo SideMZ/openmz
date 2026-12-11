@@ -4,6 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { Spritesheet, Texture, TextureSource } from 'pixi.js';
 import { assert, vi } from 'vitest';
 import { installBitmapLoading } from '../../src/resource/bitmap.ts';
+import { installEngineFileLoading } from '../../src/resource/engine.ts';
 
 export { Spritesheet as TestSpritesheet };
 
@@ -13,8 +14,10 @@ const [core, managers] = await Promise.all([
 ]);
 const engineSource = stripTypeScriptTypes(
   core.slice(core.indexOf('class Bitmap {'), core.indexOf('class Sprite extends')) +
+    core.slice(core.indexOf('class WebAudio {'), core.indexOf('class Video {')) +
+    managers.slice(managers.indexOf('class DataManager {'), managers.indexOf('declare namespace DataManager')) +
     managers.slice(managers.indexOf('class ImageManager {'), managers.indexOf('class EffectManager {')) +
-    '\nglobalThis.Bitmap = Bitmap; globalThis.ImageManager = ImageManager;',
+    '\nObject.assign(globalThis, { Bitmap, DataManager, ImageManager, WebAudio });',
 );
 
 class TestImage {
@@ -37,32 +40,73 @@ class TestImage {
 
 interface EngineGlobals {
   Bitmap?: typeof Bitmap;
+  DataManager?: typeof DataManager;
   ImageManager?: typeof ImageManager;
+  WebAudio?: typeof WebAudio;
 }
 
-export function setupImageEngine(encrypted = false) {
-  const requests: Array<{ url: string; respond: () => void }> = [];
+type FileBody = string | ArrayBuffer | number;
+
+export function stubRequests(responses?: Record<string, FileBody>, protocol = 'https:') {
+  const requests: Array<{ url: string; respond(body?: FileBody): void }> = [];
+  const request = (url: string) =>
+    new Promise<Response>((resolve, reject) => {
+      const respond = (body?: FileBody) => {
+        if (body === undefined) {
+          reject(new TypeError(`Failed to load file "${url}".`));
+        } else if (typeof body === 'number') {
+          resolve(new Response(null, { status: body }));
+        } else {
+          resolve(new Response(body, { headers: { 'X-Resource': 'fixture' } }));
+        }
+      };
+      requests.push({ url, respond });
+      if (responses) {
+        queueMicrotask(() => respond(responses[url]));
+      }
+    });
   class TestRequest {
+    static DONE = 4;
     url = '';
-    status = 200;
-    response = new Uint8Array([1, 2, 3]).buffer;
-    onload: (() => void) | null = null;
+    status = 0;
+    statusText = '';
+    response?: Blob;
+    onload?: () => void;
+    onerror?: () => void;
 
     open(_method: string, url: string): void {
       this.url = url;
     }
 
+    getAllResponseHeaders(): string {
+      return '';
+    }
+
     send(): void {
-      requests.push({ url: this.url, respond: () => this.onload?.() });
+      void request(this.url).then(
+        async (res) => {
+          this.response = await res.blob();
+          this.onload?.();
+        },
+        () => this.onerror?.(),
+      );
     }
   }
+  vi.stubGlobal('location', { protocol, href: `${protocol}//localhost/game/index.html` });
+  vi.stubGlobal('fetch', protocol === 'file:' ? () => Promise.reject(new TypeError('Unsupported protocol')) : request);
+  vi.stubGlobal('XMLHttpRequest', TestRequest);
+  return requests;
+}
+
+export function setupResourceEngine(encrypted = false) {
+  const requests = stubRequests();
   const decryptArrayBuffer = vi.fn((bytes: ArrayBuffer) => bytes);
   const pixi = { ImageSource: TextureSource, CanvasSource: TextureSource, Texture, Spritesheet };
   const globals: EngineGlobals = {};
   const context = Object.assign(globals, {
     PIXI: pixi,
     Image: TestImage,
-    XMLHttpRequest: TestRequest,
+    window: {},
     document: { createElement: () => ({ getContext: () => ({}) }) },
     Utils: { hasEncryptedImages: () => encrypted, decryptArrayBuffer },
     URL,
@@ -70,14 +114,26 @@ export function setupImageEngine(encrypted = false) {
   });
   runInNewContext(engineSource, context);
   assert(context.Bitmap);
+  assert(context.DataManager);
   assert(context.ImageManager);
-  const engine = { Bitmap: context.Bitmap, ImageManager: context.ImageManager };
+  assert(context.WebAudio);
+  const engine = {
+    Bitmap: context.Bitmap,
+    DataManager: context.DataManager,
+    ImageManager: context.ImageManager,
+    WebAudio: context.WebAudio,
+  };
   const catchException = vi.fn<(error: [string, string, () => void]) => void>();
   vi.stubGlobal('Bitmap', engine.Bitmap);
+  vi.stubGlobal('DataManager', engine.DataManager);
   vi.stubGlobal('ImageManager', engine.ImageManager);
+  vi.stubGlobal('WebAudio', engine.WebAudio);
+  vi.stubGlobal('Utils', context.Utils);
+  vi.stubGlobal('window', context.window);
   vi.stubGlobal('SceneManager', { catchException });
   vi.stubGlobal('PIXI', pixi);
   installBitmapLoading();
+  installEngineFileLoading();
   const bitmap = (url: string) => engine.ImageManager.loadBitmapFromUrl(url);
   const image = (value: Bitmap) => {
     const loadedImage = value.image;

@@ -1,7 +1,8 @@
 import { Guard } from 'typebox/guard';
-import { ResourceManager, trackResourceFileCache } from '../resource/manager.ts';
+import { ResourceManager } from '../resource/manager.ts';
 import type { LoadResourceOptions } from '../resource/manager.ts';
-import { validateResourceUri } from '../resource/uri.ts';
+import type { FileBindings } from '../resource/cache.ts';
+import { isResourceUri, validateResourceUri } from '../resource/uri.ts';
 import {
   cloneSceneDataFast,
   collectSceneDependencies,
@@ -17,66 +18,57 @@ import type { AnyNodeScriptDef } from '../script/script.ts';
 export type LoadSceneOptions = LoadResourceOptions;
 type Dependencies = ReturnType<typeof collectSceneDependencies>;
 
-class DefinitionCache<T> {
+class DefinitionBindings<T> {
   readonly #registered = new Map<string, T>();
-  readonly loaded = new Map<string, T>();
-  readonly pending = new Map<string, Promise<T>>();
+  readonly #files: FileBindings<T>;
+
+  constructor(onInvalidate: (key?: string) => void) {
+    this.#files = ResourceManager.createFileBindings(onInvalidate);
+  }
 
   get(key: string): T | undefined {
-    return this.loaded.get(key) ?? this.#registered.get(key);
+    const file = isResourceUri(key) ? this.#files.get(ResourceManager.resolve(key)) : undefined;
+    return file ?? this.#registered.get(key);
+  }
+
+  load(uri: string, read: () => Promise<T>, reload?: boolean, prepare?: (value: T) => Promise<void>): Promise<T> {
+    return this.#files.load(ResourceManager.resolve(uri), read, reload, prepare);
   }
 
   register(key: string, value: T): void {
-    this.invalidateFiles(key);
+    this.unload(key);
     this.#registered.set(key, value);
   }
 
-  invalidateFiles(key?: string): boolean {
-    if (key === undefined) {
-      this.loaded.clear();
-      this.pending.clear();
-      return true;
-    }
-    const loaded = this.loaded.delete(key);
-    return this.pending.delete(key) || loaded;
-  }
-
   unload(key?: string): void {
-    this.invalidateFiles(key);
     if (key === undefined) {
+      this.#files.invalidate();
       this.#registered.clear();
     } else {
+      if (isResourceUri(key)) {
+        this.#files.invalidate(ResourceManager.resolve(key));
+      }
       this.#registered.delete(key);
     }
   }
 }
 
 export class SceneDefinitions {
-  readonly #scenes = new DefinitionCache<SceneNodeData>();
-  readonly #scripts = new DefinitionCache<AnyNodeScriptDef>();
+  readonly #scenes = new DefinitionBindings<SceneNodeData>((key) => {
+    if (key === undefined) {
+      this.#generation++;
+    }
+    this.#invalidateReady();
+  });
+  readonly #scripts = new DefinitionBindings<AnyNodeScriptDef>(() => this.#invalidateReady());
   readonly #dependencies = new WeakMap<SceneNodeData, Dependencies>();
   readonly #ready = new Set<string>();
   #preloadVersion = 0;
   #generation = 0;
 
-  constructor() {
-    trackResourceFileCache(this);
-  }
-
   #invalidateReady(): void {
     this.#preloadVersion++;
     this.#ready.clear();
-  }
-
-  invalidateFiles(uri?: string): void {
-    const scenes = this.#scenes.invalidateFiles(uri);
-    const scripts = this.#scripts.invalidateFiles(uri);
-    if (uri === undefined) {
-      this.#generation++;
-    }
-    if (scenes || scripts) {
-      this.#invalidateReady();
-    }
   }
 
   registerScript(source: string, def: unknown): AnyNodeScriptDef {
@@ -103,28 +95,19 @@ export class SceneDefinitions {
 
   async loadScript(uri: string, options?: LoadSceneOptions): Promise<AnyNodeScriptDef> {
     validateResourceUri(uri);
-    if (!options?.reload) {
-      const cached = this.#scripts.get(uri) ?? this.#scripts.pending.get(uri);
-      if (cached) {
-        return cached;
-      }
+    const cached = options?.reload ? undefined : this.getScript(uri);
+    if (cached) {
+      return cached;
     }
-    const task = ResourceManager.loadModule(uri, options).then((mod) => {
-      const raw = Guard.IsObject(mod) && 'default' in mod ? mod.default : mod;
-      return validateNodeScriptDef(raw, `loadScript("${uri}")`);
-    });
-    this.#scripts.pending.set(uri, task);
-    try {
-      const script = await task;
-      if (this.#scripts.pending.get(uri) === task) {
-        this.#scripts.loaded.set(uri, script);
-      }
-      return script;
-    } finally {
-      if (this.#scripts.pending.get(uri) === task) {
-        this.#scripts.pending.delete(uri);
-      }
-    }
+    return this.#scripts.load(
+      uri,
+      async () => {
+        const mod = await ResourceManager.loadModule(uri, options);
+        const raw = Guard.IsObject(mod) && 'default' in mod ? mod.default : mod;
+        return validateNodeScriptDef(raw, `loadScript("${uri}")`);
+      },
+      options?.reload,
+    );
   }
 
   async preloadScriptRefs(data: SceneNodeData, options?: LoadSceneOptions): Promise<void> {
@@ -146,9 +129,6 @@ export class SceneDefinitions {
 
   unloadScene(uri?: string): void {
     this.#scenes.unload(uri);
-    if (uri === undefined) {
-      this.#generation++;
-    }
     this.#invalidateReady();
   }
 
@@ -167,43 +147,30 @@ export class SceneDefinitions {
 
   async #loadTemplate(uri: string, options: LoadSceneOptions | undefined, preload: boolean): Promise<SceneNodeData> {
     const cached = options?.reload ? undefined : this.peekScene(uri);
-    if (cached) {
-      if (preload && !this.#ready.has(uri)) {
-        const version = this.#preloadVersion;
-        await this.#preloadDependencies(this.#templateDependencies(cached), uri, options);
-        if (version === this.#preloadVersion && this.peekScene(uri) === cached) {
-          this.#ready.add(uri);
-        }
-      }
+    if (cached && (!preload || this.#ready.has(uri))) {
       return cached;
     }
-    // Share the raw read, not dependency traversal: a prefab can refer back to an in-flight root.
-    const pending = options?.reload ? undefined : this.#scenes.pending.get(uri);
-    const task = pending ?? ResourceManager.loadJson(uri).then(readParsedSceneData);
-    if (!pending) {
-      this.#scenes.pending.set(uri, task);
+    let readyVersion: number | undefined;
+    const prepare = async (data: SceneNodeData) => {
+      readyVersion = this.#preloadVersion;
+      await this.#preloadDependencies(this.#templateDependencies(data), uri, options);
+    };
+    // Share the file read, but walk dependencies per caller to avoid prefab-cycle deadlocks.
+    const data =
+      cached ??
+      (await this.#scenes.load(
+        uri,
+        async () => readParsedSceneData(await ResourceManager.loadJson(uri, options)),
+        options?.reload,
+        preload ? prepare : undefined,
+      ));
+    if (cached) {
+      await prepare(cached);
     }
-    try {
-      const data = await task;
-      const version = this.#preloadVersion;
-      // A nested reader can already have published this same raw template.
-      const shouldPreload =
-        preload && (this.#scenes.pending.get(uri) === task || this.#scenes.loaded.get(uri) === data);
-      if (shouldPreload) {
-        await this.#preloadDependencies(this.#templateDependencies(data), uri, options);
-      }
-      if (this.#scenes.pending.get(uri) === task) {
-        this.#scenes.loaded.set(uri, data);
-      }
-      if (shouldPreload && version === this.#preloadVersion && this.#scenes.loaded.get(uri) === data) {
-        this.#ready.add(uri);
-      }
-      return data;
-    } finally {
-      if (this.#scenes.pending.get(uri) === task) {
-        this.#scenes.pending.delete(uri);
-      }
+    if (readyVersion === this.#preloadVersion && this.peekScene(uri) === data) {
+      this.#ready.add(uri);
     }
+    return data;
   }
 
   async preloadSceneRefs(data: SceneNodeData, rootUri?: string, options?: LoadSceneOptions): Promise<void> {

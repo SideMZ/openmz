@@ -31,9 +31,7 @@ it('round-trips scene data with the APIs available in NW.js 0.51.0', async () =>
       TextEncoder,
       TextDecoder,
       structuredClone: undefined,
-      AbortController: class {
-        signal = { aborted: false };
-      },
+      AbortController,
       PIXI: {
         Texture: class {
           constructor(options: { source: { once(): void } }) {
@@ -42,6 +40,8 @@ it('round-trips scene data with the APIs available in NW.js 0.51.0', async () =>
         },
       },
       ImageManager: { loadBitmapFromUrl: () => ({ isReady: () => true, textureSource: { once() {} } }) },
+      DataManager: {},
+      WebAudio: { prototype: {} },
       PluginManager: { parameters: () => ({}) },
       Bitmap: { prototype: { _onError() {}, destroy() {} } },
     });
