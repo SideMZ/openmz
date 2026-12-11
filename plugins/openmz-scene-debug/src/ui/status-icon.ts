@@ -1,10 +1,10 @@
-export type StatusIcon = 'tile' | 'locked' | 'visible' | 'hidden';
+export type StatusIcon = 'tile' | 'locked';
 
 export function drawStatusIcon(bitmap: Bitmap, icon: StatusIcon, x: number, y: number): void {
   const context = bitmap.context;
   context.save();
   context.translate(x, y);
-  context.strokeStyle = icon === 'hidden' ? '#bac5ce' : '#e2f4fc';
+  context.strokeStyle = '#e2f4fc';
   context.lineWidth = 1.5;
   context.lineCap = 'round';
   context.lineJoin = 'round';
@@ -29,19 +29,6 @@ export function drawStatusIcon(bitmap: Bitmap, icon: StatusIcon, x: number, y: n
       context.lineTo(11, 7);
       context.moveTo(8, 10);
       context.lineTo(8, 11);
-      break;
-    case 'visible':
-    case 'hidden':
-      context.moveTo(1, 8);
-      context.quadraticCurveTo(8, -1, 15, 8);
-      context.quadraticCurveTo(8, 17, 1, 8);
-      if (icon === 'hidden') {
-        context.moveTo(2, 2);
-        context.lineTo(14, 14);
-      } else {
-        context.moveTo(10, 8);
-        context.arc(8, 8, 2, 0, Math.PI * 2);
-      }
       break;
   }
   context.stroke();

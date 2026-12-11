@@ -1,10 +1,9 @@
 {
   "name": "@openmz/plugin-scene-debug",
   "version": "2.0.0-beta.6",
-  "description": "Playtest debug overlay for map passability, tile inspection, scene node trees, and 2D collision wireframes.",
+  "description": "Playtest debug overlay for map passability, tile inspection, events, and transfers.",
   "private": true,
   "type": "module",
-  "exports": "./src/api.ts",
   "scripts": {
     "build": "rolldown -c",
     "test": "vitest run",
@@ -15,8 +14,6 @@
   "devDependencies": {
     "rolldown": "catalog:",
     "@openmz/core": "workspace:*",
-    "@openmz/plugin": "workspace:*",
-    "@openmz/plugin-scene-core": "workspace:*",
-    "@openmz/plugin-scene-map-2d": "workspace:*"
+    "@openmz/plugin": "workspace:*"
   }
 }

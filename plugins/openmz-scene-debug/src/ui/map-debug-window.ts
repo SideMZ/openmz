@@ -45,26 +45,6 @@ export function wrapDebugText(bitmap: Bitmap, text: string, width: number): Arra
   return lines;
 }
 
-export class Window_DebugTabs extends Window_HorzCommand {
-  override lineHeight(): number {
-    return 24;
-  }
-
-  override resetFontSettings(): void {
-    super.resetFontSettings();
-    this.contents.fontSize = Math.round(this.contents.fontSize * 0.75);
-  }
-
-  override maxCols(): number {
-    return 2;
-  }
-
-  override makeCommandList(): void {
-    this.addCommand('地图', 'map');
-    this.addCommand('场景树', 'nodes');
-  }
-}
-
 interface LayerItem {
   key: keyof DebugOverlayLayers;
   label: string;
@@ -77,22 +57,12 @@ interface DropdownRowHitbox {
   height: number;
 }
 
-function resolveLayerItems(layers: DebugOverlayLayers, hasScene: boolean, hasCollision: boolean): Array<LayerItem> {
-  const items: Array<LayerItem> = [
+function resolveLayerItems(layers: DebugOverlayLayers): Array<LayerItem> {
+  return [
     { key: 'passage', label: '通行度', enabled: layers.passage },
     { key: 'regions', label: '区域 ID', enabled: layers.regions },
     { key: 'events', label: '隐形事件', enabled: layers.events },
   ];
-  if (hasCollision) {
-    items.push(
-      { key: 'collision', label: '碰撞线框', enabled: layers.collision },
-      { key: 'tileCollision', label: '图块碰撞', enabled: layers.tileCollision },
-    );
-  }
-  if (hasScene) {
-    items.push({ key: 'views', label: '调试视图', enabled: layers.views });
-  }
-  return items;
 }
 
 export class Window_DebugLayerTrigger extends Window_Base {
@@ -103,8 +73,8 @@ export class Window_DebugLayerTrigger extends Window_Base {
     return 24;
   }
 
-  refresh(layers: DebugOverlayLayers, hasScene: boolean, hasCollision: boolean, open: boolean): void {
-    const items = resolveLayerItems(layers, hasScene, hasCollision);
+  refresh(layers: DebugOverlayLayers, open: boolean): void {
+    const items = resolveLayerItems(layers);
     const activeCount = items.filter((item) => item.enabled).length;
     const label = `图层 ${activeCount}/${items.length}`;
     const stateKey = `${label}|${open ? 1 : 0}`;
@@ -172,8 +142,8 @@ export class Window_DebugLayerDropdown extends Window_Base {
     this.padding = 10;
   }
 
-  refresh(layers: DebugOverlayLayers, hasScene: boolean, hasCollision: boolean): void {
-    const items = resolveLayerItems(layers, hasScene, hasCollision);
+  refresh(layers: DebugOverlayLayers): void {
+    const items = resolveLayerItems(layers);
     const stateKey = items.map((item) => `${item.key}:${item.enabled ? 1 : 0}`).join('|');
     if (this.#stateKey === stateKey) {
       return;

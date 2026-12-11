@@ -4,7 +4,7 @@
 
 `OpenMzScene*` 系列插件的基础核心，提供与具体游戏场景解耦的节点树、TypeBox 属性 schema、Prefab 序列化、`res://` 资源加载层以及多通道视图扩展机制。
 
-在插件管理器中，将 `OpenMzSceneCore` 排在所有依赖它的插件（如 `OpenMzSceneMap2D`）之前。通过 `OpenMz.SceneCore` 定义节点（内置 `Node`、`Node2D`、`Sprite2D`），通过 `$gameScene` 注册类型、导入导出场景数据和绑定视图通道；全局 `ResourceManager` 负责解析和加载 `res://` 资源。
+在插件管理器中，将 `OpenMzSceneCore` 排在所有依赖它的插件之前。通过 `OpenMz.SceneCore` 定义节点（内置 `Node`、`Node2D`、`Sprite2D`），通过 `$gameScene` 注册类型、导入导出场景数据和绑定视图通道；全局 `ResourceManager` 负责解析和加载 `res://` 资源。
 
 ## 离线场景树
 

@@ -1,24 +1,16 @@
-import type { Node } from '@openmz/plugin-scene-core';
-// Load the optional map plugin's Spriteset_Map declarations at type-check time.
-import type {} from '@openmz/plugin-scene-map-2d';
 import { inspectCell } from './inspect/map-cell.ts';
 import { findNearestPassableTile } from './inspect/map-tree.ts';
-import { isSpatialNode } from './inspect/node.ts';
-import { pickCollisionNodeAt } from './overlay/collision-overlay.ts';
 import { Sprite_MapDebug } from './overlay/map-debug-sprite.ts';
 import type { DebugOverlayLayers } from './overlay/map-debug-sprite.ts';
-import { resolveDebugLayerOrder, snapCameraPixel } from './runtime-globals.ts';
 import {
   containsTouch,
   Window_DebugLayerDropdown,
   Window_DebugLayerTrigger,
-  Window_DebugTabs,
   Window_MapDebug,
   Window_MapDebugActions,
   windowMargin,
 } from './ui/map-debug-window.ts';
 import { Window_MapTransferList, Window_MapTransferPreview } from './ui/map-transfer-window.ts';
-import { Window_NodeInspector } from './ui/node-inspector-window.ts';
 
 interface MapDebugCell {
   x: number;
@@ -27,18 +19,15 @@ interface MapDebugCell {
 
 interface MapDebugState {
   sprite: Sprite_MapDebug;
-  tabs: Window_DebugTabs;
   layerTrigger: Window_DebugLayerTrigger;
   layerDropdown: Window_DebugLayerDropdown;
   mapWindow: Window_MapDebug;
   mapActions: Window_MapDebugActions;
   transferList: Window_MapTransferList;
   transferPreview: Window_MapTransferPreview;
-  nodeWindow?: Window_NodeInspector;
   layers: DebugOverlayLayers;
   hoveredCell?: MapDebugCell;
   pinnedCell?: MapDebugCell;
-  selectedNode?: Node;
   onPointerMove: (event: PointerEvent) => void;
   onPointerLeave: () => void;
 }
@@ -60,9 +49,6 @@ export function installMapDebug(key: string): void {
     passage: true,
     regions: false,
     events: true,
-    collision: true,
-    tileCollision: true,
-    views: true,
   };
   const toggle = (event: KeyboardEvent) => {
     if (event.code === key && !event.repeat) {
@@ -140,16 +126,10 @@ function createMapDebug(
   onTransfer: (mapId: number, x?: number, y?: number) => void,
 ): MapDebugState {
   const sprite = new Sprite_MapDebug();
-  const host = scene._spriteset.ensureMapLayer?.('debug', resolveDebugLayerOrder()) ?? scene._spriteset._baseSprite;
-  host.addChild(sprite);
+  scene._spriteset._baseSprite.addChild(sprite);
   const width = Math.min(354, Graphics.boxWidth - windowMargin * 2);
-  const triggerWidth = 128;
-  const tabHeight = Window_DebugTabs.prototype.fittingHeight(1);
-  const tabsWidth = Math.max(160, width - triggerWidth - windowMargin);
-  const tabs = new Window_DebugTabs(new Rectangle(windowMargin, windowMargin, tabsWidth, tabHeight));
-  tabs.deactivate();
-  tabs.hide();
-  const layerTrigger = new Window_DebugLayerTrigger(new Rectangle(windowMargin, windowMargin, triggerWidth, tabHeight));
+  const triggerHeight = Window_DebugLayerTrigger.prototype.fittingHeight(1);
+  const layerTrigger = new Window_DebugLayerTrigger(new Rectangle(windowMargin, windowMargin, 128, triggerHeight));
   const layerDropdown = new Window_DebugLayerDropdown(new Rectangle(windowMargin, windowMargin, 176, 80));
   layerDropdown.hide();
   const mapWindow = new Window_MapDebug(new Rectangle(windowMargin, windowMargin, width, 72));
@@ -187,7 +167,6 @@ function createMapDebug(
     }
   });
   transferList.setHandler('cancel', closeTransferModal);
-  scene.addWindow(tabs);
   scene.addWindow(layerTrigger);
   scene.addWindow(mapWindow);
   scene.addWindow(mapActions);
@@ -196,7 +175,6 @@ function createMapDebug(
   scene.addWindow(transferPreview);
   const debug: MapDebugState = {
     sprite,
-    tabs,
     layerTrigger,
     layerDropdown,
     mapWindow,
@@ -227,31 +205,22 @@ function createMapDebug(
 
 function isOverDebugWindow(debug: MapDebugState, x: number, y: number): boolean {
   return (
-    containsTouch(debug.tabs, x, y) ||
     containsTouch(debug.layerTrigger, x, y) ||
     containsTouch(debug.layerDropdown, x, y) ||
     containsTouch(debug.mapWindow, x, y) ||
     containsTouch(debug.mapActions, x, y) ||
     containsTouch(debug.transferList, x, y) ||
-    containsTouch(debug.transferPreview, x, y) ||
-    containsTouch(debug.nodeWindow, x, y)
+    containsTouch(debug.transferPreview, x, y)
   );
 }
 
 function mapDebugCellAt(spriteset: Spriteset_Map, canvasX: number, canvasY: number): MapDebugCell {
-  const { _baseSprite, _tilemap, mapCamera } = spriteset;
+  const { _baseSprite, _tilemap } = spriteset;
   const local = _baseSprite.toLocal({ x: canvasX, y: canvasY });
-  if (mapCamera) {
-    return mapCamera.screenToTile(local.x, local.y);
-  }
   return {
-    x: $gameMap.roundX(Math.floor((local.x + snapCameraPixel(_tilemap.origin.x)) / $gameMap.tileWidth())),
-    y: $gameMap.roundY(Math.floor((local.y + snapCameraPixel(_tilemap.origin.y)) / $gameMap.tileHeight())),
+    x: $gameMap.roundX(Math.floor((local.x + Math.ceil(_tilemap.origin.x)) / $gameMap.tileWidth())),
+    y: $gameMap.roundY(Math.floor((local.y + Math.ceil(_tilemap.origin.y)) / $gameMap.tileHeight())),
   };
-}
-
-function panelTopY(layerTrigger: Window_DebugLayerTrigger): number {
-  return layerTrigger.y + layerTrigger.height + windowMargin;
 }
 
 function handlePopupInputs(debug: MapDebugState): boolean {
@@ -292,123 +261,52 @@ function handlePopupInputs(debug: MapDebugState): boolean {
 
 function updateMapDebug(scene: Scene_Map, debug: MapDebugState): void {
   const origin = scene._spriteset._tilemap.origin;
-  const camera = scene._spriteset.mapCamera;
   const popupConsumed = handlePopupInputs(debug);
-  debug.sprite.updatePassage(origin, debug.layers, camera);
-  updateMapDebugSelection(scene, debug, popupConsumed);
-  const { x, y } = debug.pinnedCell ?? debug.hoveredCell ?? $gamePlayer;
-  const valid = $gameMap.isValid(x, y);
-  debug.sprite.updateCursor(origin, x, y, valid, camera);
-  const canTeleport = valid && (x !== $gamePlayer.x || y !== $gamePlayer.y);
-  if (debug.mapWindow.visible) {
-    debug.mapActions.visible = true;
-    if (!popupConsumed) {
-      const action = debug.mapActions.handleClick();
-      if (action === 'through') {
-        $gamePlayer.setThrough(!$gamePlayer.isThrough());
-      } else if (action === 'teleport' && canTeleport) {
-        $gamePlayer.locate(x, y);
-      } else if (action === 'mapTransfer') {
-        if (debug.transferList.visible) {
-          debug.transferList.deactivate();
-          debug.transferList.hide();
-          debug.transferPreview.hide();
-        } else {
-          debug.transferList.show();
-          debug.transferPreview.show();
-          debug.transferList.refreshList();
-          debug.transferList.activate();
-          debug.transferPreview.sync();
-          debug.transferList.parent?.addChild(debug.transferList);
-          debug.transferPreview.parent?.addChild(debug.transferPreview);
-        }
-      }
-    }
-    refreshMapDebugWindow(debug, x, y, valid);
-    debug.mapActions.refresh($gamePlayer.isThrough(), debug.transferList.visible, canTeleport);
-  } else {
-    debug.mapActions.visible = false;
-    if (debug.transferList.visible) {
-      debug.transferList.deactivate();
-      debug.transferList.hide();
-      debug.transferPreview.hide();
-    }
+  debug.layerTrigger.refresh(debug.layers, debug.layerDropdown.visible);
+  if (debug.layerDropdown.visible) {
+    debug.layerDropdown.refresh(debug.layers);
   }
-  updateMapDebugWindowPlacement(debug);
-}
-
-function updateMapDebugSelection(scene: Scene_Map, debug: MapDebugState, inputConsumed: boolean): void {
-  const spriteset = scene._spriteset;
-  const root = globalThis.$gameMapScenes?.currentRoot();
-  if (root !== debug.nodeWindow?.tree.root) {
-    debug.nodeWindow?.destroy({ children: true });
-    debug.nodeWindow = undefined;
-    debug.selectedNode = undefined;
-    if (root) {
-      const rect = new Rectangle(windowMargin, windowMargin, debug.mapWindow.width, Math.floor(Graphics.boxHeight / 3));
-      debug.nodeWindow = new Window_NodeInspector(rect, root);
-      scene.addWindow(debug.nodeWindow);
-      if (debug.layerDropdown.visible) {
-        debug.layerDropdown.parent?.addChild(debug.layerDropdown);
-      }
-    } else {
-      debug.tabs.selectSymbol('map');
-    }
-  }
-  const { tabs, layerTrigger, layerDropdown, mapWindow, nodeWindow } = debug;
-  tabs.visible = !!nodeWindow;
-  const hasCollision = Boolean(globalThis.$gameMapCollision && spriteset.mapCamera);
-  layerTrigger.x = tabs.visible ? tabs.x + tabs.width + windowMargin : windowMargin;
-  layerTrigger.refresh(debug.layers, !!root, hasCollision, layerDropdown.visible);
-  if (layerDropdown.visible) {
-    layerDropdown.refresh(debug.layers, !!root, hasCollision);
-  }
-  const clickedTab = !inputConsumed && tabs.visible && TouchInput.isClicked() ? tabs.hitIndex() : -1;
-  if (clickedTab >= 0) {
-    tabs.select(clickedTab);
-  }
-  const showNodes = tabs.visible && tabs.currentSymbol() === 'nodes';
-  mapWindow.visible = !showNodes;
-  if (nodeWindow) {
-    nodeWindow.visible = showNodes;
-    if (!inputConsumed && showNodes && clickedTab < 0 && !nodeWindow.handlePropertiesClick()) {
-      debug.selectedNode = nodeWindow.tree.clickedNode() ?? debug.selectedNode;
-    }
-  }
-  let reveal = false;
   if (
-    !inputConsumed &&
+    !popupConsumed &&
     TouchInput.isTriggered() &&
     !scene.isAnyButtonPressed() &&
     !isOverDebugWindow(debug, TouchInput.x, TouchInput.y)
   ) {
-    const cell = mapDebugCellAt(spriteset, TouchInput.x, TouchInput.y);
+    const cell = mapDebugCellAt(scene._spriteset, TouchInput.x, TouchInput.y);
     debug.hoveredCell = cell;
-    let picked: Node | undefined = spriteset.pickSceneNode?.(TouchInput.x, TouchInput.y);
-    if (!picked && debug.layers.collision && spriteset.mapCamera && globalThis.$gameMapCollision) {
-      const local = spriteset._baseSprite.toLocal({ x: TouchInput.x, y: TouchInput.y });
-      const worldPoint = spriteset.mapCamera.screenToWorld(local.x, local.y);
-      picked = pickCollisionNodeAt(globalThis.$gameMapCollision, worldPoint.x, worldPoint.y);
+    const alreadyPinned = debug.pinnedCell?.x === cell.x && debug.pinnedCell.y === cell.y;
+    debug.pinnedCell = alreadyPinned || !$gameMap.isValid(cell.x, cell.y) ? undefined : cell;
+  }
+  debug.sprite.updatePassage(origin, debug.layers);
+  const { x, y } = debug.pinnedCell ?? debug.hoveredCell ?? $gamePlayer;
+  const valid = $gameMap.isValid(x, y);
+  debug.sprite.updateCursor(origin, x, y, valid);
+  const canTeleport = valid && (x !== $gamePlayer.x || y !== $gamePlayer.y);
+  if (!popupConsumed) {
+    const action = debug.mapActions.handleClick();
+    if (action === 'through') {
+      $gamePlayer.setThrough(!$gamePlayer.isThrough());
+    } else if (action === 'teleport' && canTeleport) {
+      $gamePlayer.locate(x, y);
+    } else if (action === 'mapTransfer') {
+      if (debug.transferList.visible) {
+        debug.transferList.deactivate();
+        debug.transferList.hide();
+        debug.transferPreview.hide();
+      } else {
+        debug.transferList.show();
+        debug.transferPreview.show();
+        debug.transferList.refreshList();
+        debug.transferList.activate();
+        debug.transferPreview.sync();
+        debug.transferList.parent?.addChild(debug.transferList);
+        debug.transferPreview.parent?.addChild(debug.transferPreview);
+      }
     }
-    debug.selectedNode = picked;
-    reveal = !!debug.selectedNode;
-    if (!debug.selectedNode) {
-      const alreadyPinned = debug.pinnedCell?.x === cell.x && debug.pinnedCell.y === cell.y;
-      debug.pinnedCell = alreadyPinned || !$gameMap.isValid(cell.x, cell.y) ? undefined : cell;
-    }
   }
-  let ancestor = debug.selectedNode;
-  while (ancestor?.parent) {
-    ancestor = ancestor.parent;
-  }
-  if (ancestor !== root) {
-    debug.selectedNode = undefined;
-  }
-  const selected = debug.selectedNode;
-  const maxPanelHeight = Math.max(72, Graphics.boxHeight - panelTopY(layerTrigger) - windowMargin);
-  debug.nodeWindow?.sync(selected, reveal, maxPanelHeight);
-  const outlinedSprite = selected && isSpatialNode(selected) ? spriteset.getSceneNodeSprite?.(selected) : undefined;
-  debug.sprite.updateSceneOverlays(root, spriteset.mapCamera, selected, outlinedSprite, debug.layers);
+  refreshMapDebugWindow(debug, x, y, valid);
+  debug.mapActions.refresh($gamePlayer.isThrough(), debug.transferList.visible, canTeleport);
+  updateMapDebugWindowPlacement(debug);
 }
 
 function refreshMapDebugWindow(debug: MapDebugState, x: number, y: number, valid: boolean): void {
@@ -432,23 +330,16 @@ function updateMapDebugWindowPlacement({
   mapActions,
   transferList,
   transferPreview,
-  nodeWindow,
 }: MapDebugState): void {
   layerDropdown.x = Math.min(layerTrigger.x, Graphics.boxWidth - layerDropdown.width - windowMargin);
   layerDropdown.y = layerTrigger.y + layerTrigger.height + 2;
-  const y = panelTopY(layerTrigger);
-  if (nodeWindow?.visible) {
-    nodeWindow.y = y;
-    nodeWindow.scale.set(1);
-  } else {
-    const actionsReserve = mapActions.height + windowMargin;
-    mapWindow.y = y;
-    mapWindow.scale.set(
-      Math.min(1, Math.max(0.4, (Graphics.boxHeight - mapWindow.y - actionsReserve - windowMargin) / mapWindow.height)),
-    );
-    mapActions.x = mapWindow.x;
-    mapActions.y = mapWindow.y + mapWindow.height * mapWindow.scale.y + windowMargin;
-  }
+  const actionsReserve = mapActions.height + windowMargin;
+  mapWindow.y = layerTrigger.y + layerTrigger.height + windowMargin;
+  mapWindow.scale.set(
+    Math.min(1, Math.max(0.4, (Graphics.boxHeight - mapWindow.y - actionsReserve - windowMargin) / mapWindow.height)),
+  );
+  mapActions.x = mapWindow.x;
+  mapActions.y = mapWindow.y + mapWindow.height * mapWindow.scale.y + windowMargin;
   const totalWidth = transferList.width + 4 + transferPreview.width;
   const modalX = Math.round((Graphics.boxWidth - totalWidth) / 2);
   const modalY = Math.round((Graphics.boxHeight - transferList.height) / 2);
@@ -466,13 +357,11 @@ function destroyMapDebug(scene: Scene_Map): void {
   document.removeEventListener('pointermove', debug.onPointerMove);
   document.removeEventListener('pointerleave', debug.onPointerLeave);
   debug.sprite.destroy();
-  debug.tabs.destroy({ children: true });
   debug.layerTrigger.destroy({ children: true });
   debug.layerDropdown.destroy({ children: true });
   debug.mapWindow.destroy({ children: true });
   debug.mapActions.destroy({ children: true });
   debug.transferList.destroy({ children: true });
   debug.transferPreview.destroy({ children: true });
-  debug.nodeWindow?.destroy({ children: true });
   scene._mapDebug = undefined;
 }

@@ -23,9 +23,7 @@ interface DebugPluginSandbox {
   };
   Game_Player: { prototype: { canMove: () => boolean } };
   Sprite: typeof Object;
-  Window_HorzCommand: typeof Object;
   Window_Selectable: typeof Object;
-  Window_Scrollable: typeof Object;
   Window_Base: typeof Object;
   document?: {
     addEventListener: (type: string, listener: (event: unknown) => void) => void;
@@ -58,7 +56,6 @@ interface DebugPluginSandbox {
     isCollidedWithVehicles: () => boolean;
     reverseDir: (d: number) => number;
   };
-  OpenMz?: { SceneDebug?: { DEBUG_OVERLAY_CHANNEL?: string } };
 }
 
 it('installs the standalone map hooks only in playtest', async () => {
@@ -81,9 +78,7 @@ it('installs the standalone map hooks only in playtest', async () => {
         Scene_Map: { prototype },
         Game_Player: { prototype: { canMove: original } },
         Sprite: Object,
-        Window_HorzCommand: Object,
         Window_Selectable: Object,
-        Window_Scrollable: Object,
         Window_Base: Object,
       };
       runInNewContext(script, sandbox);
@@ -91,7 +86,6 @@ it('installs the standalone map hooks only in playtest', async () => {
       expect(prototype.isMapTouchOk()).toBe(true);
       expect(prototype.isMenuEnabled === original).toBe(!playtest);
       expect(prototype.isMenuEnabled()).toBe(true);
-      expect(sandbox.OpenMz?.SceneDebug?.DEBUG_OVERLAY_CHANNEL).toBe('openmz-scene-debug/overlay');
     }
 
     // Verify transfer modal blocks menu & player movement both while open and on the exact frame cancel closes it.
@@ -125,13 +119,10 @@ it('installs the standalone map hooks only in playtest', async () => {
     const debugStub = {
       sprite: {
         updatePassage() {},
-        updateSceneOverlays() {},
         updateCursor() {},
-        setOutlinedSprite() {},
         parent: undefined,
         destroy() {},
       },
-      tabs: { visible: false, width: 0, height: 0, x: 0, y: 0, currentSymbol: () => 'map', destroy() {} },
       layerTrigger: {
         visible: true,
         width: 120,
@@ -165,7 +156,7 @@ it('installs the standalone map hooks only in playtest', async () => {
       },
       transferList,
       transferPreview,
-      layers: { passage: true, regions: false, events: true, collision: true, tileCollision: true, views: true },
+      layers: { passage: true, regions: false, events: true },
       onPointerMove() {},
       onPointerLeave() {},
     };
@@ -207,9 +198,7 @@ it('installs the standalone map hooks only in playtest', async () => {
       Scene_Map: FakeMapScene,
       Game_Player: { prototype: playerProto },
       Sprite: Object,
-      Window_HorzCommand: Object,
       Window_Selectable: Object,
-      Window_Scrollable: Object,
       Window_Base: Object,
       document: {
         addEventListener(type, listener) {

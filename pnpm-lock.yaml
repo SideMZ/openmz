@@ -362,30 +362,6 @@ importers:
       '@openmz/plugin':
         specifier: workspace:*
         version: link:../../packages/plugin
-      '@openmz/plugin-scene-core':
-        specifier: workspace:*
-        version: link:../openmz-scene-core
-      '@openmz/plugin-scene-map-2d':
-        specifier: workspace:*
-        version: link:../openmz-scene-map-2d
-      rolldown:
-        specifier: 'catalog:'
-        version: 1.3.4
-
-  plugins/openmz-scene-map-2d:
-    devDependencies:
-      '@openmz/core':
-        specifier: workspace:*
-        version: link:../../packages/core
-      '@openmz/plugin':
-        specifier: workspace:*
-        version: link:../../packages/plugin
-      '@openmz/plugin-scene-core':
-        specifier: workspace:*
-        version: link:../openmz-scene-core
-      pixi.js:
-        specifier: 'catalog:'
-        version: 8.23.0
       rolldown:
         specifier: 'catalog:'
         version: 1.3.4
