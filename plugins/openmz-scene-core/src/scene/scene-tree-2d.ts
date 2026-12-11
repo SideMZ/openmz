@@ -2,8 +2,12 @@ import { addNodeInternalObserver, getNodeChildrenInternal, removeNodeInternalObs
 import type { Node, NodeInternalObserver } from '../node/node.ts';
 import { Node2D } from '../node/node-2d.ts';
 import type { ResolvedRenderLayer } from '../node/node-2d.ts';
+import { composeNodeTransform, createTransform2D } from '../node/transform-2d.ts';
+import type { Transform2D } from '../node/transform-2d.ts';
 
 export interface WorldTransform {
+  /** Maps this node's local coordinates into the world of its entire scene. */
+  readonly worldTransform: Transform2D;
   worldX: number;
   worldY: number;
   worldVisible: boolean;
@@ -11,6 +15,7 @@ export interface WorldTransform {
   worldZIndex: number;
   worldYSort: boolean;
   sortWorldY: number | undefined;
+  /** Preorder index among spatial nodes in the observed subtree. */
   treeOrder: number;
 }
 
@@ -28,6 +33,7 @@ interface TreeView<T> {
 
 interface HostSpatialEntry extends WorldTransform {
   readonly node: Node2D;
+  readonly worldTransform: ReturnType<typeof createTransform2D>;
   parent?: HostSpatialEntry;
   index: number;
   subtreeEnd: number;
@@ -81,7 +87,46 @@ function drainSubtreeRoots(source: Set<HostSpatialEntry>, scratch: Array<HostSpa
   return sorted;
 }
 
-const SPATIAL_PROPS = new Set(['x', 'y', 'visible']);
+function createSpatialEntry(node: Node2D, parent?: HostSpatialEntry, index = 0): HostSpatialEntry {
+  return {
+    node,
+    parent,
+    worldTransform: createTransform2D(),
+    worldX: 0,
+    worldY: 0,
+    worldVisible: true,
+    worldRenderLayer: 'same',
+    worldZIndex: 0,
+    worldYSort: false,
+    sortWorldY: undefined,
+    treeOrder: index,
+    index,
+    subtreeEnd: 0,
+  };
+}
+
+function updateWorldState(
+  entry: HostSpatialEntry,
+  parent: HostSpatialEntry | undefined,
+  spatialChanged: boolean,
+): void {
+  const { node } = entry;
+  if (spatialChanged) {
+    composeNodeTransform(entry.worldTransform, parent?.worldTransform, node);
+    entry.worldX = entry.worldTransform.tx;
+    entry.worldY = entry.worldTransform.ty;
+    entry.worldVisible = (parent?.worldVisible ?? true) && node.visible;
+  }
+  const renderLayer = node.renderLayer;
+  entry.worldRenderLayer = renderLayer === 'inherit' ? (parent?.worldRenderLayer ?? 'same') : renderLayer;
+  entry.worldZIndex = node.zAsRelative ? (parent?.worldZIndex ?? 0) + node.zIndex : node.zIndex;
+  entry.sortWorldY = parent?.node.ySort
+    ? entry.worldY
+    : (parent?.sortWorldY ?? (node.ySort ? entry.worldY : undefined));
+  entry.worldYSort = entry.sortWorldY !== undefined;
+}
+
+const SPATIAL_PROPS = new Set(['x', 'y', 'rotation', 'scaleX', 'scaleY', 'visible']);
 const RENDER_ORDER_PROPS = new Set(['renderLayer', 'zIndex', 'zAsRelative', 'ySort']);
 const hostByRoot = new WeakMap<Node, SceneTree2DHost>();
 
@@ -105,6 +150,29 @@ export class SceneTree2DHost {
   readonly #transforms: Array<HostSpatialEntry> = [];
   readonly #consumers = new Set<HostConsumerSlot>();
   readonly #observer: NodeInternalObserver;
+  readonly #ancestors: Array<Node> = [];
+  readonly #ancestorSpatials: Array<HostSpatialEntry> = [];
+  #ancestorPathChanged = true;
+  #ancestorSpatialChanged = false;
+  #ancestorOrderChanged = false;
+  readonly #ancestorObserver: NodeInternalObserver = {
+    onChildrenChanged: (_node, child) => {
+      if (child === this.#root || this.#ancestors.includes(child)) {
+        this.#ancestorPathChanged = true;
+      }
+    },
+    onPropertyChanged: (node, property) => {
+      // oxlint-disable-next-line @nkzw/no-instanceof -- Logical parents cannot change the inherited spatial state.
+      if (!(node instanceof Node2D)) {
+        return;
+      }
+      if (SPATIAL_PROPS.has(property)) {
+        this.#ancestorSpatialChanged = true;
+      } else if (RENDER_ORDER_PROPS.has(property)) {
+        this.#ancestorOrderChanged = true;
+      }
+    },
+  };
   #epoch = 0;
   #layoutRevision = 0;
   #treeChanged = true;
@@ -220,6 +288,7 @@ export class SceneTree2DHost {
       }
     }
 
+    this.#syncAncestors();
     if (this.#dirtyRenderOrder.size === 0) {
       if (this.#dirtySubtrees.size > 0) {
         this.#drainDirtySubtrees(this.#dirtySubtrees, false);
@@ -237,6 +306,52 @@ export class SceneTree2DHost {
       this.#dirtyRenderOrder.add(entry);
     }
     this.#drainDirtySubtrees(this.#dirtyRenderOrder, true, spatialChanges);
+  }
+
+  #clearAncestors(): void {
+    for (const ancestor of this.#ancestors) {
+      removeNodeInternalObserver(ancestor, this.#ancestorObserver);
+    }
+    this.#ancestors.length = 0;
+    this.#ancestorSpatials.length = 0;
+    this.#ancestorPathChanged = true;
+  }
+
+  #syncAncestors(): void {
+    // Attaching the old scene root only notifies its new parent, which we do not observe yet.
+    if (this.#ancestorPathChanged || (this.#ancestors[0] ?? this.#root).parent) {
+      this.#clearAncestors();
+      for (let ancestor = this.#root.parent; ancestor; ancestor = ancestor.parent) {
+        this.#ancestors.push(ancestor);
+      }
+      this.#ancestors.reverse();
+      for (const ancestor of this.#ancestors) {
+        addNodeInternalObserver(ancestor, this.#ancestorObserver);
+        // oxlint-disable-next-line @nkzw/no-instanceof -- Logical ancestors only contribute to the parent chain.
+        if (ancestor instanceof Node2D) {
+          this.#ancestorSpatials.push(createSpatialEntry(ancestor));
+        }
+      }
+      this.#ancestorPathChanged = false;
+      this.#ancestorSpatialChanged = true;
+    }
+    if (!this.#ancestorSpatialChanged && !this.#ancestorOrderChanged) {
+      return;
+    }
+    let parent: HostSpatialEntry | undefined;
+    for (const entry of this.#ancestorSpatials) {
+      updateWorldState(entry, parent, this.#ancestorSpatialChanged);
+      parent = entry;
+    }
+    // A logical observation root may have several top-level spatial branches.
+    const dirty = this.#ancestorSpatialChanged ? this.#dirtySubtrees : this.#dirtyRenderOrder;
+    for (const entry of this.#transforms) {
+      if (!entry.parent) {
+        dirty.add(entry);
+      }
+    }
+    this.#ancestorSpatialChanged = false;
+    this.#ancestorOrderChanged = false;
   }
 
   #drainDirtySubtrees(
@@ -269,29 +384,14 @@ export class SceneTree2DHost {
     spatialChanges?: ReadonlySet<HostSpatialEntry>,
   ): void {
     const transforms = this.#transforms;
+    const worldParent = this.#ancestorSpatials[this.#ancestorSpatials.length - 1];
     let spatialEnd = renderOrderOnly ? start : end;
     for (let i = start; i < end; i++) {
       const transform = transforms[i];
       if (i >= spatialEnd && spatialChanges?.has(transform)) {
         spatialEnd = transform.subtreeEnd;
       }
-      const { node, parent } = transform;
-      const renderLayer = node.renderLayer;
-      transform.worldX = (parent?.worldX ?? 0) + node.x;
-      transform.worldY = (parent?.worldY ?? 0) + node.y;
-      transform.worldVisible = (parent?.worldVisible ?? true) && node.visible;
-      transform.worldRenderLayer = renderLayer === 'inherit' ? (parent?.worldRenderLayer ?? 'same') : renderLayer;
-      transform.worldZIndex = node.zAsRelative ? (parent?.worldZIndex ?? 0) + node.zIndex : node.zIndex;
-      if (parent?.node.ySort) {
-        transform.sortWorldY = transform.worldY;
-      } else if (parent?.sortWorldY !== undefined) {
-        transform.sortWorldY = parent.sortWorldY;
-      } else if (node.ySort) {
-        transform.sortWorldY = transform.worldY;
-      } else {
-        transform.sortWorldY = undefined;
-      }
-      transform.worldYSort = transform.sortWorldY !== undefined;
+      updateWorldState(transform, transform.parent ?? worldParent, i < spatialEnd);
       transform.treeOrder = i;
       for (const consumer of this.#consumers) {
         if (i < spatialEnd || consumer.trackRenderOrder) {
@@ -336,21 +436,7 @@ export class SceneTree2DHost {
       return;
     }
 
-    const nextIndex = baseOffset + inserted.length;
-    const spatial: HostSpatialEntry = {
-      node,
-      parent,
-      worldX: 0,
-      worldY: 0,
-      worldVisible: true,
-      worldRenderLayer: 'same',
-      worldZIndex: 0,
-      worldYSort: false,
-      sortWorldY: undefined,
-      treeOrder: 0,
-      index: nextIndex,
-      subtreeEnd: 0,
-    };
+    const spatial = createSpatialEntry(node, parent, baseOffset + inserted.length);
     inserted.push(spatial);
     entry.spatial = spatial;
     for (const consumer of this.#consumers) {
@@ -519,19 +605,7 @@ export class SceneTree2DHost {
     }
 
     const hadSpatial = entry.spatial !== undefined;
-    const spatial: HostSpatialEntry = entry.spatial ?? {
-      node,
-      worldX: 0,
-      worldY: 0,
-      worldVisible: true,
-      worldRenderLayer: 'same',
-      worldZIndex: 0,
-      worldYSort: false,
-      sortWorldY: undefined,
-      treeOrder: 0,
-      index: 0,
-      subtreeEnd: 0,
-    };
+    const spatial = entry.spatial ?? createSpatialEntry(node);
     const parentChanged = hadSpatial && spatial.parent !== parent;
     const selfDirty = !hadSpatial || parentChanged;
     const prevIndex = spatial.index;
@@ -594,6 +668,7 @@ export class SceneTree2DHost {
   }
 
   #disposeEntries(): void {
+    this.#clearAncestors();
     for (const entry of this.#entries.values()) {
       removeNodeInternalObserver(entry.node, this.#observer);
     }

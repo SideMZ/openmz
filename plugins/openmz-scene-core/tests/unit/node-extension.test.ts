@@ -32,6 +32,9 @@ describe('third-party node extensions', () => {
     const data = scene.serialize(oak);
     expect(data.type).toBe('Surface');
     expect(data.props).toEqual({
+      rotation: 0,
+      scaleX: 1,
+      scaleY: 1,
       x: 0,
       y: 0,
       visible: true,
@@ -339,6 +342,9 @@ describe('third-party node extensions', () => {
     scene.register(ValidTree);
     expect(scene.registry.get('ValidTree')).toBe(ValidTree);
     expect(scene.serialize(new ValidTree('pine')).props).toEqual({
+      rotation: 0,
+      scaleX: 1,
+      scaleY: 1,
       x: 0,
       y: 0,
       visible: true,

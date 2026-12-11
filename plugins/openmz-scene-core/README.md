@@ -10,7 +10,15 @@
 
 `Node` 和 `Node2D` 已内置注册。同级节点的 `id` 必须唯一且非空（不含 `/`、`.`、`..`），支持通过 `getNode('group/oak')` 按相对路径查询。视图消费方（如地图渲染器或碰撞世界）可使用 `SceneTree2D` 订阅子树结构与属性变更，按脏区间增量同步世界变换与排序信息。
 
-`Node2D.x/y` 是相对父节点的整数像素，`visible` 控制可见性，`renderLayer`（`'inherit' | 'below' | 'same' | 'above'`，默认 `'inherit'`，根回退 `'same'`）、`zIndex`（`-4096..4096`，默认 `0`）、`zAsRelative`（默认 `true`）与 `ySort`（默认 `false`）控制渲染层级与 Y 轴排序；只读的 `worldX/worldY/worldVisible/worldRenderLayer/worldZIndex/worldYSort` 累加或级联祖先状态，跳过纯逻辑分组的 `Node`。
+`Node2D` 在父节点的坐标系内先缩放（`scaleX/scaleY`，默认均为 `1`）、再旋转（`rotation`，弧度，默认 `0`）、最后平移（`x/y`，整数像素）。`Sprite2D` 继承这些属性。子节点继承所有空间祖先的变换，跳过纯逻辑分组 `Node`。
+
+`localTransform` 和 `worldTransform` 是二维仿射矩阵 `{ a, b, c, d, tx, ty }`。局部点 `(x, y)` 经矩阵映射为 `(a*x + c*y + tx, b*x + d*y + ty)`。`worldX/worldY` 是节点原点在整棵树中的坐标，旋转或缩放后可以是小数。`SceneTree2D.sync(branch)` 只绑定该分支，回调中的 `worldTransform` 和 `worldX/worldY` 仍使用整棵树的世界空间。
+
+回调中的矩阵是只读视图，后续同步会更新它。需要保留某一帧的矩阵时，复制 `{ ...data.worldTransform }`。`treeOrder` 是观察分支内的遍历序号。
+
+用 `node.toGlobal(point)` 将局部点映射到世界，用 `branch.toLocal(point)` 将世界点映射到指定分支。节点或任一空间祖先的缩放轴为零时，`toLocal()` 抛出 `RangeError`。
+
+`visible` 控制可见性。`renderLayer`（`'inherit' | 'below' | 'same' | 'above'`，默认 `'inherit'`，根回退 `'same'`）、`zIndex`（`-4096..4096`，默认 `0`）、`zAsRelative`（默认 `true`）与 `ySort`（默认 `false`）控制渲染层级与 Y 轴排序。对应的 `worldVisible/worldRenderLayer/worldZIndex/worldYSort` 包含空间祖先的影响。
 
 ```js
 const root = $gameScene.instantiate({

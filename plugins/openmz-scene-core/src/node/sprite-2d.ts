@@ -33,9 +33,6 @@ export class Sprite2D extends Node.make({
     texture: Prop.resource({ default: '', group: 'Appearance', kind: 'texture' }),
     atlas: Prop.resource({ default: '', group: 'Appearance', kind: 'atlas' }),
     opacity: Prop.number({ min: 0, max: 255, default: 255, group: 'Appearance', widget: 'slider', step: 1 }),
-    scaleX: Prop.number({ default: 1, group: 'Transform', step: 0.1 }),
-    scaleY: Prop.number({ default: 1, group: 'Transform', step: 0.1 }),
-    rotation: Prop.angle({ default: 0, group: 'Transform', unit: 'rad' }),
     columns: Prop.int({ min: 1, default: 1, group: 'SpriteSheet' }),
     rows: Prop.int({ min: 1, default: 1, group: 'SpriteSheet' }),
     frame: defineInternalProp(

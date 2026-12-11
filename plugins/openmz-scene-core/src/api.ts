@@ -18,6 +18,7 @@ export { NODE_2D_RENDER_LAYERS, Node2D } from './node/node-2d.ts';
 export type { Node2DRenderLayer, ResolvedRenderLayer } from './node/node-2d.ts';
 export { Sprite2D, sprite2DRegionSchema } from './node/sprite-2d.ts';
 export type { Sprite2DRegion } from './node/sprite-2d.ts';
+export type { Point2D, Transform2D } from './node/transform-2d.ts';
 export { ResourceManager } from './resource/manager.ts';
 export type { LoadResourceOptions } from './resource/manager.ts';
 export { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from './resource/uri.ts';

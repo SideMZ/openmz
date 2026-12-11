@@ -187,6 +187,47 @@ describe('offline scene data', () => {
     expect(ready).toHaveBeenCalledTimes(2);
   });
 
+  it('composes nested rotations and nonuniform scales and round-trips local points and scene data', () => {
+    const root = new Node2D('root');
+    root.x = 25;
+    root.y = -10;
+    root.rotation = Math.PI / 2;
+    root.scaleX = 2;
+    root.scaleY = 3;
+    const sprite = root.addChild(new Node('group')).addChild(new Sprite2D('sprite'));
+    sprite.x = 4;
+    sprite.y = 1;
+    sprite.rotation = Math.PI / 4;
+    sprite.scaleX = -2;
+    const point = { x: 2, y: 1 };
+    const s = Math.SQRT1_2;
+    expect(sprite.localTransform).toEqual({
+      a: expect.closeTo(-2 * s),
+      b: expect.closeTo(-2 * s),
+      c: expect.closeTo(-s),
+      d: expect.closeTo(s),
+      tx: 4,
+      ty: 1,
+    });
+    expect(sprite.worldX).toBeCloseTo(22);
+    expect(sprite.worldY).toBeCloseTo(-2);
+    const global = sprite.toGlobal(point);
+    expect(global.x).toBeCloseTo(22 + 9 * s);
+    expect(global.y).toBeCloseTo(-2 - 10 * s);
+    expect(sprite.toLocal(global)).toEqual({ x: expect.closeTo(2), y: expect.closeTo(1) });
+
+    const scene = new Game_SceneCore();
+    const saved = scene.serialize(root);
+    expect(saved.props).toMatchObject({ rotation: root.rotation, scaleX: 2, scaleY: 3 });
+    expect(saved.children[0].children[0].props).toMatchObject({ rotation: sprite.rotation, scaleX: -2, scaleY: 1 });
+    const restored = scene.instantiate(saved).getNode('group/sprite');
+    assert.instanceOf(restored, Sprite2D);
+    expect(restored.worldTransform).toEqual(sprite.worldTransform);
+
+    root.scaleX = 0;
+    expect(() => sprite.toLocal(global)).toThrow(RangeError);
+  });
+
   it('round-trips declared fields and unknown material models by value, without any renderer', () => {
     class Surface extends Node.make({
       type: 'Surface',
@@ -205,6 +246,9 @@ describe('offline scene data', () => {
       props: {
         x: 137,
         y: 92,
+        rotation: 0,
+        scaleX: 1,
+        scaleY: 1,
         visible: true,
         renderLayer: 'inherit',
         zIndex: 0,
@@ -223,6 +267,9 @@ describe('offline scene data', () => {
           props: {
             x: 12,
             y: 3,
+            rotation: 0,
+            scaleX: 1,
+            scaleY: 1,
             visible: false,
             renderLayer: 'inherit',
             zIndex: 0,
@@ -318,6 +365,9 @@ describe('offline scene data', () => {
       Check(schema, {
         x: 0,
         y: 0,
+        rotation: 0,
+        scaleX: 1,
+        scaleY: 1,
         visible: true,
         renderLayer: 'inherit',
         zIndex: 0,

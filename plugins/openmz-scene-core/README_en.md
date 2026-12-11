@@ -10,7 +10,15 @@ Place `OpenMzSceneCore` above all plugins that depend on it in the Plugin Manage
 
 `Node` and `Node2D` are registered out of the box. Sibling node `id` values must be unique and non-empty (without `/`, `.`, or `..`), enabling relative path lookups via `getNode('group/oak')`. View consumers (such as map renderers or collision worlds) can use `SceneTree2D` to subscribe to structural and property changes and incrementally sync world transforms and ordering metadata across dirty subtrees.
 
-`Node2D.x/y` are integer pixels relative to the parent, `visible` controls visibility, and `renderLayer` (`'inherit' | 'below' | 'same' | 'above'`, default `'inherit'`, falling back to `'same'` at the root), `zIndex` (`-4096..4096`, default `0`), `zAsRelative` (default `true`), and `ySort` (default `false`) control render layering and Y-axis sorting. Read-only `worldX/worldY/worldVisible/worldRenderLayer/worldZIndex/worldYSort` accumulate or cascade ancestor state while skipping pure logical `Node` groups.
+`Node2D` maps local points into the parent's coordinate space by applying scale (`scaleX/scaleY`, both default to `1`), rotation (`rotation` in radians, default `0`), then translation (`x/y` in integer pixels). `Sprite2D` inherits these properties. Children inherit transforms from all spatial ancestors across logical `Node` groups.
+
+`localTransform` and `worldTransform` are 2D affine matrices with fields `{ a, b, c, d, tx, ty }`. Each matrix maps a point `(x, y)` to `(a*x + c*y + tx, b*x + d*y + ty)`. `worldX/worldY` locate the node's origin in the full tree and can be fractional after rotation or scaling. `SceneTree2D.sync(branch)` binds views within that branch. Its callbacks receive `worldTransform` and `worldX/worldY` in the same world space as the full tree.
+
+The callback matrix is a read-only view updated by subsequent syncs. Copy `{ ...data.worldTransform }` to retain a frame's matrix. `treeOrder` is the traversal index within the observed branch.
+
+Use `node.toGlobal(point)` to map a local point into the world and `branch.toLocal(point)` to map a world point into a chosen branch. `toLocal()` throws a `RangeError` if either scale axis is zero on the node or any spatial ancestor.
+
+`visible` controls visibility. `renderLayer` (`'inherit' | 'below' | 'same' | 'above'`, default `'inherit'`, falling back to `'same'` at the root), `zIndex` (`-4096..4096`, default `0`), `zAsRelative` (default `true`), and `ySort` (default `false`) control render layering and Y-axis sorting. The corresponding `worldVisible/worldRenderLayer/worldZIndex/worldYSort` values include the effects of spatial ancestors.
 
 ```js
 const root = $gameScene.instantiate({

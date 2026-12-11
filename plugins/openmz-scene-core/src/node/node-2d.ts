@@ -1,4 +1,6 @@
 import { Node, VISIBILITY_ACTIONS } from './node.ts';
+import { composeNodeTransform, createTransform2D } from './transform-2d.ts';
+import type { Point2D, Transform2D } from './transform-2d.ts';
 import { Prop } from '../script/props.ts';
 
 export const NODE_2D_RENDER_LAYERS = ['inherit', 'below', 'same', 'above'] as const;
@@ -10,6 +12,9 @@ export class Node2D extends Node.make({
   exports: {
     x: Prop.int({ default: 0, group: 'Transform', unit: 'px' }),
     y: Prop.int({ default: 0, group: 'Transform', unit: 'px' }),
+    rotation: Prop.angle({ default: 0, group: 'Transform', unit: 'rad' }),
+    scaleX: Prop.number({ default: 1, group: 'Transform', step: 0.1 }),
+    scaleY: Prop.number({ default: 1, group: 'Transform', step: 0.1 }),
     visible: Prop.bool({ default: true, group: 'Transform' }),
     renderLayer: Prop.enum(NODE_2D_RENDER_LAYERS, { default: 'inherit', group: 'Ordering' }),
     zIndex: Prop.int({ min: -4096, max: 4096, default: 0, group: 'Ordering' }),
@@ -18,26 +23,61 @@ export class Node2D extends Node.make({
   },
   actions: VISIBILITY_ACTIONS,
 }) {
-  get worldX(): number {
-    let position = this.x;
+  #spatialChain(): Array<Node2D> {
+    const chain: Array<Node2D> = [this];
     for (let ancestor = this.parent; ancestor; ancestor = ancestor.parent) {
-      // oxlint-disable-next-line @nkzw/no-instanceof -- Only spatial ancestors contribute coordinates.
+      // oxlint-disable-next-line @nkzw/no-instanceof -- Logical groups preserve the nearest spatial ancestor.
       if (ancestor instanceof Node2D) {
-        position += ancestor.x;
+        chain.push(ancestor);
       }
     }
-    return position;
+    return chain;
+  }
+
+  get localTransform(): Transform2D {
+    return composeNodeTransform(createTransform2D(), undefined, this);
+  }
+
+  get worldTransform(): Transform2D {
+    const transform = createTransform2D();
+    const chain = this.#spatialChain();
+    for (let i = chain.length - 1; i >= 0; i--) {
+      composeNodeTransform(transform, transform, chain[i]);
+    }
+    return transform;
+  }
+
+  get worldX(): number {
+    return this.worldTransform.tx;
   }
 
   get worldY(): number {
-    let position = this.y;
-    for (let ancestor = this.parent; ancestor; ancestor = ancestor.parent) {
-      // oxlint-disable-next-line @nkzw/no-instanceof -- Only spatial ancestors contribute coordinates.
-      if (ancestor instanceof Node2D) {
-        position += ancestor.y;
+    return this.worldTransform.ty;
+  }
+
+  toGlobal(point: Point2D): Point2D {
+    const { a, b, c, d, tx, ty } = this.worldTransform;
+    return { x: a * point.x + c * point.y + tx, y: b * point.x + d * point.y + ty };
+  }
+
+  toLocal(point: Point2D): Point2D {
+    let { x, y } = point;
+    const chain = this.#spatialChain();
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const node = chain[i];
+      const { rotation, scaleX, scaleY } = node;
+      // A zero axis makes the entire transform singular, even when rotation obscures it in the product.
+      if (scaleX === 0 || scaleY === 0) {
+        throw new RangeError(`Cannot invert transform for "${this.id}": "${node.id}" has zero scale.`);
       }
+      const dx = x - node.x;
+      const dy = y - node.y;
+      const cos = Math.cos(rotation);
+      const sin = Math.sin(rotation);
+      x = (cos * dx + sin * dy) / scaleX;
+      y = (cos * dy - sin * dx) / scaleY;
     }
-    return position;
+    return { x, y };
   }
 
   get worldVisible(): boolean {

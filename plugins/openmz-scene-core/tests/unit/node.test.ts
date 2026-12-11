@@ -397,12 +397,14 @@ describe('scene node tree', () => {
     const update = vi.fn<(id: string) => void>();
     const view = new SceneTree2D({ trackRenderOrder: false, bind: (node) => node.id, release() {}, update });
     view.sync(root);
-    root.zIndex = 1;
-    branch.x = 2;
-    update.mockClear();
-    view.sync(root);
-    expect(update.mock.calls.map(([id]) => id)).toEqual(['branch', 'leaf']);
-    expect(SceneTree2DHost.forRoot(root).transforms.map((entry) => entry.worldZIndex)).toEqual([1, 1, 1, 1]);
+    for (const property of ['x', 'rotation', 'scaleX', 'scaleY'] as const) {
+      root.zIndex++;
+      branch[property] = 2;
+      update.mockClear();
+      view.sync(root);
+      expect(update.mock.calls.map(([id]) => id)).toEqual(['branch', 'leaf']);
+    }
+    expect(SceneTree2DHost.forRoot(root).transforms.map((entry) => entry.worldZIndex)).toEqual([4, 4, 4, 4]);
     view.clear();
   });
 
@@ -568,7 +570,7 @@ describe('scene node tree', () => {
     colliderTree.clear();
   });
 
-  it('supports overlapping SceneTree2D hosts on ancestor and descendant roots', () => {
+  it('reports the same world coordinates from overlapping ancestor and descendant views', () => {
     const root = new Node2D('root');
     const branch = root.addChild(new Node2D('branch'));
     const leaf = branch.addChild(new Node2D('leaf'));
@@ -596,20 +598,84 @@ describe('scene node tree', () => {
     rootTree.sync(root);
     branchTree.sync(branch);
     expect(rootCoords.get('leaf')).toBe(18);
-    expect(branchCoords.get('leaf')).toBe(8);
+    expect(branchCoords.get('leaf')).toBe(18);
 
     // Mutate after both hosts observe `leaf`, then detach one host and keep the other working.
     leaf.x = 7;
     rootTree.sync(root);
     branchTree.sync(branch);
     expect(rootCoords.get('leaf')).toBe(22);
-    expect(branchCoords.get('leaf')).toBe(12);
+    expect(branchCoords.get('leaf')).toBe(22);
 
     branchTree.clear();
     leaf.x = 9;
     rootTree.sync(root);
     expect(rootCoords.get('leaf')).toBe(24);
     rootTree.clear();
+  });
+
+  it('tracks external spatial ancestors across subtree moves without binding them', () => {
+    const root = new Node2D('root');
+    const group = root.addChild(new Node('group'));
+    const branch = group.addChild(new Node2D('branch'));
+    const leaf = branch.addChild(new Node2D('leaf'));
+    branch.x = 2;
+    leaf.x = 3;
+    const bind = vi.fn((node: Node2D) => node.id);
+    const update = vi.fn();
+    const tree = new SceneTree2D({
+      bind,
+      release() {},
+      update(id, data) {
+        expect(data.worldTransform).toEqual(id === 'branch' ? branch.worldTransform : leaf.worldTransform);
+        update(
+          id,
+          data.worldX,
+          data.worldY,
+          data.worldVisible,
+          data.worldZIndex,
+          data.worldRenderLayer,
+          data.sortWorldY,
+        );
+      },
+    });
+    tree.sync(group);
+    update.mockClear();
+
+    root.y = 7;
+    root.rotation = Math.PI / 2;
+    root.scaleX = 2;
+    root.visible = false;
+    root.zIndex = 4;
+    root.renderLayer = 'above';
+    root.ySort = true;
+    tree.sync(group);
+    expect(update.mock.calls).toEqual([
+      ['branch', expect.closeTo(0), 11, false, 4, 'above', 11],
+      ['leaf', expect.closeTo(0), 17, false, 4, 'above', 11],
+    ]);
+    update.mockClear();
+
+    const destination = new Node2D('destination');
+    destination.x = 20;
+    root.removeChild(group);
+    destination.addChild(group);
+    tree.sync(group);
+    expect(update.mock.calls).toEqual([
+      ['branch', 22, 0, true, 0, 'same', undefined],
+      ['leaf', 25, 0, true, 0, 'same', undefined],
+    ]);
+    expect(bind.mock.calls.map(([node]) => node.id)).toEqual(['branch', 'leaf']);
+    update.mockClear();
+    root.scaleX = 4;
+    tree.sync(group);
+    expect(update).not.toHaveBeenCalled();
+    const ancestor = new Node2D('ancestor');
+    ancestor.x = 30;
+    ancestor.addChild(destination);
+    tree.sync(group);
+    expect(update).toHaveBeenCalledWith('leaf', 55, 0, true, 0, 'same', undefined);
+    tree.clear();
   });
 
   it('filters order-only updates for views with trackOrder disabled', () => {
