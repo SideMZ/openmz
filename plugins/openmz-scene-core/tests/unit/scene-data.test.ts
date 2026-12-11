@@ -131,14 +131,12 @@ describe('offline scene data', () => {
     expect([sign.x, sign.y]).toEqual([-4, 2]);
     sign.visible = false;
     expect(sign.worldVisible).toBe(false);
-    expect(() => {
-      sign.y = 0.5;
-    }).toThrow(/integer/);
+    sign.y = 0.5;
+    expect(sign.worldY).toBe(-19.5);
     expect(() => {
       // @ts-expect-error -- Verify runtime rejection for non-boolean visible values.
       sign.visible = 0;
     }).toThrow(/boolean/);
-    expect(sign.y).toBe(2);
 
     // Ordering properties cascade through logical Node groups.
     expect([tree.worldRenderLayer, tree.worldZIndex, tree.worldYSort]).toEqual(['same', 0, false]);
@@ -247,8 +245,8 @@ describe('offline scene data', () => {
       type: 'Surface',
       id: 'oak',
       props: {
-        x: 137,
-        y: 92,
+        x: 137.25,
+        y: -92.5,
         rotation: 0,
         scaleX: 1,
         scaleY: 1,
@@ -299,7 +297,7 @@ describe('offline scene data', () => {
     const json = JSON.stringify(saved);
     const restored = scene.instantiate(JSON.parse(json));
     assert.instanceOf(restored, Surface);
-    expect(restored.x).toBe(138);
+    expect([restored.x, restored.y]).toEqual([138.25, -92.5]);
     expect(restored.material.textures.normal).toBe('res://other.png');
     expect(scene.serialize(restored)).toEqual(saved);
   });
@@ -321,7 +319,7 @@ describe('offline scene data', () => {
       }),
     ).toThrow(/Duplicate sibling node id "dup"/);
     expect(() => scene.instantiate({ ...root, props: { worldX: 1 } })).toThrow(/worldX: not exported/);
-    expect(() => scene.instantiate({ ...root, props: { x: 0.5 } })).toThrow(/integer/);
+    expect(() => scene.instantiate({ ...root, props: { x: '0.5' } })).toThrow(/finite number/);
   });
 
   it('does not silently drop or coerce non-JSON exports', () => {

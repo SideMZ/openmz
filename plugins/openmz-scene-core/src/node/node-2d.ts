@@ -10,8 +10,8 @@ export type ResolvedRenderLayer = Exclude<Node2DRenderLayer, 'inherit'>;
 export class Node2D extends Node.make({
   type: 'Node2D',
   exports: {
-    x: Prop.int({ default: 0, group: 'Transform', unit: 'px' }),
-    y: Prop.int({ default: 0, group: 'Transform', unit: 'px' }),
+    x: Prop.number({ default: 0, group: 'Transform', unit: 'px' }),
+    y: Prop.number({ default: 0, group: 'Transform', unit: 'px' }),
     rotation: Prop.angle({ default: 0, group: 'Transform', unit: 'rad' }),
     scaleX: Prop.number({ default: 1, group: 'Transform', step: 0.1 }),
     scaleY: Prop.number({ default: 1, group: 'Transform', step: 0.1 }),

@@ -601,11 +601,11 @@ describe('scene node tree', () => {
     expect(branchCoords.get('leaf')).toBe(18);
 
     // Mutate after both hosts observe `leaf`, then detach one host and keep the other working.
-    leaf.x = 7;
+    leaf.x = 7.5;
     rootTree.sync(root);
     branchTree.sync(branch);
-    expect(rootCoords.get('leaf')).toBe(22);
-    expect(branchCoords.get('leaf')).toBe(22);
+    expect(rootCoords.get('leaf')).toBe(22.5);
+    expect(branchCoords.get('leaf')).toBe(22.5);
 
     branchTree.clear();
     leaf.x = 9;
