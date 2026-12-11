@@ -30,10 +30,10 @@ function delayScriptLoad() {
     resolveScript = resolve;
     rejectScript = reject;
   });
-  const loadScript = vi
-    .spyOn(ResourceManager, 'loadScript')
-    .mockImplementationOnce((uri) => pending.then((def) => ResourceManager.registerScript(uri, def)));
-  return { loadScript, resolveScript, rejectScript };
+  const loadModule = vi
+    .spyOn(ResourceManager, 'loadModule')
+    .mockReturnValueOnce(pending.then((def) => ({ default: def })));
+  return { loadModule, resolveScript, rejectScript };
 }
 
 function setup(mapMeta: Record<number, Record<string, string | boolean>> = {}) {
@@ -1125,7 +1125,7 @@ it('blocks Scene_Map.isReady and prevents Scene_Map.onMapLoaded from overwriting
   });
 
   const scriptReady = vi.fn();
-  const { loadScript, resolveScript } = delayScriptLoad();
+  const { loadModule, resolveScript } = delayScriptLoad();
 
   let resolveTexture!: (value: Texture) => void;
   const getTexture = vi.spyOn(ResourceManager, 'getTexture').mockReturnValue(undefined);
@@ -1164,7 +1164,7 @@ it('blocks Scene_Map.isReady and prevents Scene_Map.onMapLoaded from overwriting
   // Cold-start load enters Scene_Map while the saved script is still loading.
   const mapScene = new MapScene();
   mapScene.onMapLoaded();
-  expect(loadScript).toHaveBeenCalledExactlyOnceWith('res://data/scripts/chest.js', undefined);
+  expect(loadModule).toHaveBeenCalledExactlyOnceWith('res://data/scripts/chest.js', undefined);
   expect(loadJson).not.toHaveBeenCalled();
   expect(mapScene.isReady()).toBe(false);
   expect($gameMapScenes.root(1)).toBeUndefined();

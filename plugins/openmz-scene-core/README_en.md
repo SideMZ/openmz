@@ -57,7 +57,9 @@ $gameScene.getInstanceScene(oak); // 'res://data/prefabs/oak.json'
 $gameScene.detachInstance(oak);
 ```
 
-A `PackedScene` reads the current template for its URI. Reloading or registering the URI updates both `data` and `instantiate()` on existing handles. Unpacking a nested instance expands the affected ancestors on editor writeback and preserves references to other child instances.
+Each `Game_SceneCore` owns its Prefabs and scripts. The game and an editor preview can register different definitions under the same URI or script name. `$gameScene.unloadScene(uri)` and `$gameScene.unloadScript(source)` remove individual definitions from that instance. `clearScenes()` and `clearScripts()` clear its templates and scripts respectively.
+
+A `PackedScene` reads the current template for its URI from the scene core that created it. Reloading or registering the URI updates both `data` and `instantiate()` on existing handles. Unpacking a nested instance expands the affected ancestors on editor writeback and preserves references to other child instances.
 
 When node or script properties use a custom `normalize`, the serializer marks processed values with `normalized: true`. Restoring these values still validates them. Authored scene inputs and runtime assignments run `normalize` as usual.
 
@@ -68,9 +70,11 @@ The `resourceDir` plugin parameter sets the base directory for `res://` URIs (de
 - `ResourceManager.normalizeDir(dir)` normalizes a base directory. `ResourceManager.resolve(uri)` resolves a URI against the current base directory and rejects `..` path traversal (pass a second argument to override the base directory for that call).
 - `ResourceManager.loadText(uri)` and `ResourceManager.loadBinary(uri)` use `fetch()` to read UTF-8 text and `ArrayBuffer` data respectively.
 - `ResourceManager.loadJson(uri)` reads and parses JSON, throwing `ResourceNotFoundError` when missing (checkable via `ResourceManager.isNotFoundError(error)`). `ResourceManager.loadOptionalJson(uri)` returns `undefined` when missing while still throwing on other errors such as malformed JSON.
+- `ResourceManager.loadModule(uri)` imports an ES module. `$gameScene.loadScript(uri)` validates and caches its exported node script.
 - `ResourceManager.loadTexture(uri)` reuses the Bitmap from `ImageManager.loadBitmapFromUrl()` and creates a `PIXI.Texture` sharing its image source. `loadAtlas(uri)` reads the atlas JSON, loads its image through the same path, and creates a `PIXI.Spritesheet`. MZ handles image decryption; keep using `.png` paths. Neither method uses `PIXI.Assets`. Atlas frames use MZ pixel coordinates; `meta.scale` does not change the shared image source’s resolution.
 - Image failures show the MZ retry screen; the original Promise completes after a successful retry. Clearing bitmaps on map transfer invalidates their derived textures and atlases. System images retain MZ’s persistent cache behavior.
-- `ResourceManager.unload(uri)` synchronously releases the selected derived resource. Omitting the URI or calling `clear()` clears all plugin caches. These methods never destroy shared image sources owned by `ImageManager`. Cancelled texture and atlas requests reject with `AbortError`; remove views using derived resources before releasing them.
+- `ResourceManager.unload(uri)` releases the derived texture or atlas and invalidates file-backed templates and scripts loaded from that URI in every scene core. Omitting the URI or calling `clear()` releases all derived textures and atlases and invalidates every core’s file-backed templates and scripts. Changing `resourceDir` makes scene cores load files from the new directory. Manual registrations last until their owning core removes them.
+- `ImageManager` owns the shared bitmaps. Remove views using derived textures and atlases before releasing them. Cancelled texture and atlas requests reject with `AbortError`.
 
 Both HTTP 404 responses and rejected `fetch()` calls under local `file:` hosts are treated as missing resources; `loadOptionalJson()` also returns `undefined` when local file access is restricted.
 

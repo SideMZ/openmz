@@ -1,16 +1,18 @@
 import type { TObject } from 'typebox';
 import type { Node, NodeConstructor } from '../node/node.ts';
-import { LOAD_SCENE_TEMPLATE, ResourceManager } from '../resource/manager.ts';
-import type { LoadResourceOptions } from '../resource/manager.ts';
+import { ResourceManager } from '../resource/manager.ts';
+import { cloneSceneDataFast } from '../schema/schema.ts';
 import type { ExpandedSceneNodeData, SceneNodeData } from '../schema/schema.ts';
 import type { AnyNodeScriptDef } from '../script/script.ts';
+import { SceneDefinitions } from './definitions.ts';
+import type { LoadSceneOptions } from './definitions.ts';
 import type { NodeExtension, SceneView } from './extension.ts';
 import { NodeRegistry } from './registry.ts';
 import type { NodeResources } from './registry.ts';
 import { PackedScene, SceneSerializer } from './serializer.ts';
 import type { InstantiateOptions, SerializeOptions } from './serializer.ts';
 
-export type LoadSceneOptions = LoadResourceOptions;
+export type { LoadSceneOptions } from './definitions.ts';
 
 export type {
   InstantiateOptions,
@@ -22,12 +24,13 @@ export type { NodeResources } from './registry.ts';
 export { PackedScene };
 
 export class Game_SceneCore {
+  readonly #definitions = new SceneDefinitions();
   readonly nodeRegistry: NodeRegistry;
   readonly serializer: SceneSerializer;
 
   constructor(nodeRegistry = new NodeRegistry()) {
     this.nodeRegistry = nodeRegistry;
-    this.serializer = new SceneSerializer(nodeRegistry);
+    this.serializer = new SceneSerializer(nodeRegistry, this.#definitions);
   }
 
   get registry(): Map<string, NodeConstructor> {
@@ -43,39 +46,48 @@ export class Game_SceneCore {
   }
 
   registerScript(source: string, def: unknown): AnyNodeScriptDef {
-    return ResourceManager.registerScript(source, def);
+    return this.#definitions.registerScript(source, def);
   }
 
   getScript(source: string): AnyNodeScriptDef | undefined {
-    return ResourceManager.getScript(source);
+    return this.#definitions.getScript(source);
+  }
+
+  unloadScript(source: string): void {
+    this.#definitions.unloadScript(source);
   }
 
   clearScripts(): void {
-    ResourceManager.clearScripts();
+    this.#definitions.unloadScript();
   }
 
   loadScript(uri: string, options?: LoadSceneOptions): Promise<AnyNodeScriptDef> {
-    return ResourceManager.loadScript(uri, options);
+    return this.#definitions.loadScript(uri, options);
   }
 
   preloadScriptRefs(data: SceneNodeData, options?: LoadSceneOptions): Promise<void> {
-    return ResourceManager.preloadScriptRefs(data, options);
+    return this.#definitions.preloadScriptRefs(data, options);
   }
 
   registerScene(uri: string, data: unknown): SceneNodeData {
-    return ResourceManager.registerScene(uri, data);
+    return this.#definitions.registerScene(uri, data);
   }
 
   getScene(uri: string): SceneNodeData | undefined {
-    return ResourceManager.getScene(uri);
+    const template = this.#definitions.peekScene(uri);
+    return template && cloneSceneDataFast(template);
+  }
+
+  unloadScene(uri: string): void {
+    this.#definitions.unloadScene(uri);
   }
 
   clearScenes(): void {
-    ResourceManager.clearScenes();
+    this.#definitions.unloadScene();
   }
 
   async loadScene(uri: string, options?: LoadSceneOptions): Promise<PackedScene> {
-    await ResourceManager[LOAD_SCENE_TEMPLATE](uri, options);
+    await this.#definitions.loadScene(uri, options);
     return new PackedScene(this.serializer, uri);
   }
 
@@ -91,7 +103,7 @@ export class Game_SceneCore {
   }
 
   preloadSceneRefs(data: SceneNodeData, rootUri?: string, options?: LoadSceneOptions): Promise<void> {
-    return ResourceManager.preloadSceneRefs(data, rootUri, options);
+    return this.#definitions.preloadSceneRefs(data, rootUri, options);
   }
 
   collectNodeResources(root: Node): NodeResources {

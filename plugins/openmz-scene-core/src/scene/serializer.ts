@@ -10,7 +10,6 @@ import {
   matchesNodeScriptData,
 } from '../node/node.ts';
 import type { Node, NodeConstructor } from '../node/node.ts';
-import { peekSceneTemplate, ResourceManager } from '../resource/manager.ts';
 import {
   cloneJsonFast,
   cloneSceneDataFast,
@@ -34,6 +33,7 @@ import type {
 import { getCompiledExportPlan } from '../script/define-node.ts';
 import { isNormalizedProp, snapshotScriptData, validateNodeScriptDefAtPath } from '../script/script.ts';
 import type { AnyNodeScriptDef, ScriptInput } from '../script/script.ts';
+import { SceneDefinitions } from './definitions.ts';
 import { isBuiltinNodeType } from './registry.ts';
 import type { NodeRegistry } from './registry.ts';
 
@@ -198,6 +198,8 @@ function diffProps(current: JsonObject, base: JsonObject): JsonObject | undefine
   return diff;
 }
 
+const definitions = Symbol('sceneDefinitions');
+
 export class PackedScene {
   readonly #serializer: SceneSerializer;
   readonly uri: string;
@@ -208,7 +210,7 @@ export class PackedScene {
   }
 
   #template(): SceneNodeData {
-    const data = peekSceneTemplate(this.uri);
+    const data = this.#serializer[definitions].peekScene(this.uri);
     if (!data) {
       throw new TypeError(`Scene "${this.uri}" is not loaded.`);
     }
@@ -268,11 +270,13 @@ export class PackedScene {
 }
 
 export class SceneSerializer {
+  readonly [definitions]: SceneDefinitions;
   readonly #registry: NodeRegistry;
   readonly #instances = new WeakMap<Node, string | SceneInstanceRecord>();
 
-  constructor(registry: NodeRegistry) {
+  constructor(registry: NodeRegistry, sceneDefinitions = new SceneDefinitions()) {
     this.#registry = registry;
+    this[definitions] = sceneDefinitions;
   }
 
   getInstanceScene(node: Node): string | undefined {
@@ -345,7 +349,9 @@ export class SceneSerializer {
     pathSegments: ReadonlyArray<string | number>,
     options: InstantiateOptions,
   ): AnyNodeScriptDef {
-    const def = options.resolveScript ? options.resolveScript(script.source) : ResourceManager.getScript(script.source);
+    const def = options.resolveScript
+      ? options.resolveScript(script.source)
+      : this[definitions].getScript(script.source);
     if (!def) {
       throw new TypeError(
         `${pathSegments.join('')}: script "${script.source}" is not loaded. Call loadScript() or registerScript() first.`,
@@ -565,7 +571,8 @@ export class SceneSerializer {
       );
     }
     const resolved =
-      packedTemplate ?? (options.resolveScene ? options.resolveScene(data.scene) : peekSceneTemplate(data.scene));
+      packedTemplate ??
+      (options.resolveScene ? options.resolveScene(data.scene) : this[definitions].peekScene(data.scene));
     if (!resolved) {
       throw new TypeError(
         `${pathSegments.join('')}: scene "${data.scene}" is not loaded. Call loadScene() or registerScene() first.`,

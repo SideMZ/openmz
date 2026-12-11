@@ -358,7 +358,7 @@ describe('node scripts (script: { source, props? })', () => {
     expect(hits).toEqual(['custom:a', 'base:b']);
   });
 
-  it('loads real res:// ESM scripts via preloadSceneRefs and ResourceManager.loadScript', async () => {
+  it('loads real res:// ESM scripts through the owning scene core', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'openmz-script-'));
     tempDirs.push(dir);
     const scriptFile = join(dir, 'toggle-script.mjs');
@@ -422,6 +422,37 @@ describe('node scripts (script: { source, props? })', () => {
     ResourceManager.clear();
     await pending;
     expect(scene.getScript('res://scripts/toggle-script.mjs')).toBeUndefined();
+  });
+
+  it('restores the local script registration when a file override is unloaded', async () => {
+    const game = new Game_SceneCore();
+    const preview = new Game_SceneCore();
+    const uri = 'res://light.js';
+    const manual = game.registerScript(uri, {});
+    const fromFile = { actions: { brighten() {} } };
+    const loadModule = vi.spyOn(ResourceManager, 'loadModule').mockResolvedValue({ default: fromFile });
+    expect(await game.loadScript(uri)).toBe(manual);
+    expect(await preview.loadScript(uri)).toBe(fromFile);
+    expect(await game.loadScript(uri, { reload: true })).toBe(fromFile);
+    expect(loadModule).toHaveBeenCalledTimes(2);
+
+    ResourceManager.unload(uri);
+    expect(game.getScript(uri)).toBe(manual);
+    expect(preview.getScript(uri)).toBeUndefined();
+    let finish!: (module: { default: typeof fromFile }) => void;
+    loadModule.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const pending = preview.loadScript(uri);
+    const replacement = preview.registerScript(uri, {});
+    finish({ default: fromFile });
+    await pending;
+    expect(preview.getScript(uri)).toBe(replacement);
+    preview.unloadScript(uri);
+    expect(preview.getScript(uri)).toBeUndefined();
+    expect(game.getScript(uri)).toBe(manual);
   });
 
   it('enforces script target class, schema validation, and loaded checks', () => {

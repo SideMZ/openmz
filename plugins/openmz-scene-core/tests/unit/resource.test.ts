@@ -1,6 +1,8 @@
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { ResourceManager } from '../../src/resource/manager.ts';
 import { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from '../../src/resource/uri.ts';
+import { SceneDefinitions } from '../../src/scene/definitions.ts';
+import { Game_SceneCore } from '../../src/scene/scene.ts';
 import { setupImageEngine, TestSpritesheet } from './resource-fixture.ts';
 
 function stubRequests(responses: Record<string, string | ArrayBuffer | number>, protocol = 'https:') {
@@ -154,14 +156,15 @@ describe('res:// resource resolution and ResourceManager', () => {
     const systemTexture = await ResourceManager.loadTexture('res://img/system/Window.png');
     const sheet = await ResourceManager.loadAtlas('res://img/hero.json');
     const frame = sheet.textures.idle;
-    ResourceManager.registerScene('res://scene.json', { type: 'Node', id: 'root', props: {}, children: [] });
+    const scene = new Game_SceneCore();
+    scene.registerScene('res://scene.json', { type: 'Node', id: 'root', props: {}, children: [] });
     ImageManager.clear();
     expect(texture.destroyed).toBe(true);
     expect(frame.destroyed).toBe(true);
     expect(ResourceManager.getTexture('res://img/hero.png')).toBeUndefined();
     expect(ResourceManager.getAtlas('res://img/hero.json')).toBeUndefined();
     expect(ResourceManager.getTexture('res://img/system/Window.png')).toBe(systemTexture);
-    expect(ResourceManager.getScene('res://scene.json')?.id).toBe('root');
+    expect(scene.getScene('res://scene.json')?.id).toBe('root');
     const reload = ResourceManager.loadTexture('res://img/hero.png');
     const next = bitmap('img/hero.png');
     expect(next).not.toBe(shared);
@@ -295,49 +298,33 @@ describe('res:// resource resolution and ResourceManager', () => {
     expect((await task).source).toBe(shared.textureSource);
   });
 
-  it('keeps preloaded scene caches intact when unloading unrelated textures or atlases', async () => {
-    const { bitmap, image } = setupImageEngine();
-    ResourceManager.registerScene('res://scenes/child.json', {
+  it('only preloads a ready prefab again when a file it uses is unloaded', async () => {
+    const scene = new Game_SceneCore();
+    const child = 'res://scenes/child.json';
+    const main = 'res://scenes/main.json';
+    const script = 'res://child.js';
+    scene.registerScript(script, {});
+    scene.registerScene(main, { type: 'Node', id: 'main', props: {}, children: [{ id: 'child', scene: child }] });
+    const read = vi.spyOn(ResourceManager, 'loadJson').mockResolvedValue({
       type: 'Node',
-      id: 'childRoot',
+      id: 'child',
       props: {},
       children: [],
+      script: { source: script },
     });
-    ResourceManager.registerScene('res://scenes/main.json', {
-      type: 'Node',
-      id: 'mainRoot',
-      props: {},
-      children: [{ id: 'child', scene: 'res://scenes/child.json' }],
-    });
-
-    const preloadSpy = vi.spyOn(ResourceManager, 'preloadSceneRefsIfNeeded');
-    await ResourceManager.loadSceneData('res://scenes/main.json');
-    expect(preloadSpy).toHaveBeenCalledTimes(1);
-    preloadSpy.mockClear();
-
-    // Cached scene must not re-run dependency preloading on repeated loads.
-    await ResourceManager.loadSceneData('res://scenes/main.json');
-    expect(preloadSpy).not.toHaveBeenCalled();
-
-    // Unloading a texture must not invalidate #preloadedScenes.
-    const heroBitmap = bitmap('img/hero.png');
-    image(heroBitmap).succeed();
-    const texture = await ResourceManager.loadTexture('res://img/hero.png');
+    const loadScript = vi.spyOn(SceneDefinitions.prototype, 'loadScript');
+    await scene.loadScene(main);
+    await scene.loadScene(main);
     ResourceManager.unload('res://img/hero.png');
-    expect(texture.destroyed).toBe(true);
+    await scene.loadScene(main);
+    expect(loadScript).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(1);
 
-    await ResourceManager.loadSceneData('res://scenes/main.json');
-    expect(preloadSpy).not.toHaveBeenCalled();
-
-    // Unloading an actual scene invalidates #preloadedScenes so dependencies are checked again.
-    ResourceManager.unload('res://scenes/child.json');
-    ResourceManager.registerScene('res://scenes/child.json', {
-      type: 'Node',
-      id: 'childRootV2',
-      props: {},
-      children: [],
-    });
-    await ResourceManager.loadSceneData('res://scenes/main.json');
-    expect(preloadSpy).toHaveBeenCalledTimes(1);
+    ResourceManager.unload(child);
+    expect(scene.getScene(child)).toBeUndefined();
+    const packed = await scene.loadScene(main);
+    expect(loadScript).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(packed.instantiate().getChild('child')?.type).toBe('Node');
   });
 });

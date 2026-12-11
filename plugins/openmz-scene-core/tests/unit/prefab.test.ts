@@ -177,7 +177,7 @@ describe('reusable scenes / prefabs', () => {
     const node = packed.instantiate();
     assert.instanceOf(node, Node2D);
     expect([packed.data.id, node.id, node.x]).toEqual(['new', 'new', 2]);
-    ResourceManager.unload(uri);
+    scene.unloadScene(uri);
     expect(() => packed.data).toThrow(/not loaded/);
     expect(() => packed.instantiate()).toThrow(/not loaded/);
   });
@@ -223,7 +223,7 @@ describe('reusable scenes / prefabs', () => {
       props: { material: { textures: { base: 'oak' } } },
     };
     scene.registerScene(uri, template);
-    for (const data of [await ResourceManager.loadSceneData(uri), await ResourceManager.loadOptionalSceneData(uri)]) {
+    for (const data of [(await scene.loadScene(uri)).data, (await scene.loadOptionalScene(uri))?.data]) {
       assert.isDefined(data);
       data.id = 'edited';
     }
@@ -341,30 +341,84 @@ describe('reusable scenes / prefabs', () => {
     );
   });
 
-  it('discards stale reads on unload and uses the new resource directory for file-backed scenes', async () => {
+  it('keeps registered templates, scripts and packed handles with their owning core', async () => {
+    const game = createSceneCore();
+    const preview = new Game_SceneCore();
+    const uri = 'res://lamp.json';
+    const runGame = vi.fn();
+    const runPreview = vi.fn();
+    const lamp = { type: 'PropSprite', id: 'lamp', props: {}, children: [], script: { source: 'light' } };
+    game.registerScript('light', { onReady: runGame });
+    game.registerScene(uri, lamp);
+    const gameHandle = await game.loadScene(uri);
+    expect(preview.getScene(uri)).toBeUndefined();
+    expect(preview.getScript('light')).toBeUndefined();
+    expect(() => preview.instantiate({ id: 'preview', scene: uri })).toThrow(/not loaded/);
+
+    preview.registerScene(uri, { ...lamp, type: 'Node', id: 'preview' });
+    preview.registerScript('light', { onReady: runPreview });
+    const previewHandle = await preview.loadScene(uri);
+    previewHandle.instantiate().activateTree();
+    const root = gameHandle.instantiate(undefined, { trackInstance: true });
+    expect(root).toBeInstanceOf(PropSprite);
+    const saved = game.serialize(root);
+    const editorData = game.serialize(root, { preserveInstances: true });
+    expect(editorData).toEqual({ id: 'lamp', scene: uri });
+
+    ResourceManager.unload(uri);
+    ResourceManager.clear();
+    expect([gameHandle.data.id, previewHandle.data.id]).toEqual(['lamp', 'preview']);
+    preview.clearScenes();
+    preview.clearScripts();
+    expect(() => previewHandle.instantiate()).toThrow(/not loaded/);
+    expect(preview.getScript('light')).toBeUndefined();
+    game.instantiate(saved).activateTree();
+    game.instantiate(editorData).activateTree();
+    expect(runGame).toHaveBeenCalledTimes(2);
+    expect(runPreview).toHaveBeenCalledOnce();
+
+    game.unloadScript('light');
+    expect(() => game.instantiate(saved)).toThrow(/script "light" is not loaded/);
+    root.activateTree();
+    expect(runGame).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['unload', 'directory'])('invalidates both cores and discards in-flight reads on %s', async (change) => {
+    const game = createSceneCore();
+    const preview = createSceneCore();
     const dir = ResourceManager.resourceDir;
     const uri = 'res://map.json';
-    let finishRead: ((value: JsonValue) => void) | undefined;
-    const read = new Promise<JsonValue>((resolve) => {
+    let finishRead!: (value: JsonValue) => void;
+    const pendingRead = new Promise<JsonValue>((resolve) => {
       finishRead = resolve;
     });
-    const fetch = vi
+    const read = vi
       .spyOn(ResourceManager, 'loadJson')
-      .mockReturnValueOnce(read)
-      .mockImplementation(() => Promise.resolve({ ...oakPrefab, id: ResourceManager.resourceDir }));
+      .mockImplementation(async () => ({ ...oakPrefab, id: ResourceManager.resourceDir }));
     try {
-      const pending = ResourceManager.loadSceneData(uri);
-      ResourceManager.unload(uri);
-      finishRead?.(oakPrefab);
-      await pending;
-      expect(ResourceManager.getScene(uri)).toBeUndefined();
       ResourceManager.resourceDir = 'first';
-      ResourceManager.registerScene('res://memory.json', oakPrefab);
-      expect((await ResourceManager.loadSceneData(uri)).id).toBe('first');
-      ResourceManager.resourceDir = 'second';
-      expect((await ResourceManager.loadSceneData(uri)).id).toBe('second');
-      expect(ResourceManager.getScene('res://memory.json')?.id).toBe(oakPrefab.id);
-      expect(fetch).toHaveBeenCalledTimes(3);
+      game.registerScene('res://memory.json', oakPrefab);
+      const first = await game.loadScene(uri);
+      expect(first.data.id).toBe('first');
+      expect(preview.getScene(uri)).toBeUndefined();
+      await preview.loadScene(uri);
+      read.mockReturnValueOnce(pendingRead);
+      const obsolete = game.loadScene(uri, { reload: true });
+      if (change === 'unload') {
+        ResourceManager.unload(uri);
+      } else {
+        ResourceManager.resourceDir = 'second';
+      }
+      expect(game.getScene(uri)).toBeUndefined();
+      expect(preview.getScene(uri)).toBeUndefined();
+      const current = await game.loadScene(uri);
+      finishRead({ id: 'old', scene: 'res://obsolete-child.json' });
+      await obsolete;
+      expect(first.data.id).toBe(ResourceManager.resourceDir);
+      expect(current.instantiate().id).toBe(ResourceManager.resourceDir);
+      expect(game.getScene('res://memory.json')?.id).toBe(oakPrefab.id);
+      expect(read).toHaveBeenCalledTimes(4);
+      expect(read).not.toHaveBeenCalledWith('res://obsolete-child.json');
     } finally {
       ResourceManager.resourceDir = dir;
     }
@@ -598,10 +652,9 @@ describe('reusable scenes / prefabs', () => {
     scene.registerScene('res://left.json', shared);
     scene.registerScene('res://right.json', shared);
     scene.registerScene('res://shared.json', { ...oakPrefab, script: { source: 'res://leaf.js' } });
-    scene.registerScript('res://leaf.js', {});
-    const loadScript = vi.spyOn(ResourceManager, 'loadScript');
+    const loadModule = vi.spyOn(ResourceManager, 'loadModule').mockResolvedValue({ default: {} });
     await scene.preloadSceneRefs(root);
-    expect(loadScript).toHaveBeenCalledExactlyOnceWith('res://leaf.js', undefined);
+    expect(loadModule).toHaveBeenCalledExactlyOnceWith('res://leaf.js', undefined);
 
     scene.registerScene('res://shared.json', { id: 'right', scene: 'res://right.json' });
     await expect(scene.preloadSceneRefs(root)).rejects.toThrow(/Circular scene reference/);
