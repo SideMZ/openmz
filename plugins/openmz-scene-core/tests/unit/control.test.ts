@@ -115,7 +115,7 @@ describe('Control base node', () => {
     expect(label.worldOpacity).toBe(0);
   });
 
-  it('tracks class-field onUpdate initializers, reassignments, and static non-leaf skipping in updateTree', () => {
+  it('ticks class-field onUpdate hooks and respects their removal and reassignment', () => {
     const rootHits: Array<number> = [];
     const childHits: Array<number> = [];
 
@@ -133,25 +133,17 @@ describe('Control base node', () => {
 
     const root = new FieldRoot('root');
     const container = root.addChild(new Control('container'));
-    const staticGrandchild = container.addChild(new Control('static'));
     const fieldChild = container.addChild(new FieldChild('fieldChild'));
-    const updateTreeSpy = vi.spyOn(staticGrandchild, 'updateTree');
 
     root.activateTree();
     root.updateTree(0.25);
     expect(rootHits).toEqual([0.25]);
     expect(childHits).toEqual([0.25]);
-    expect(updateTreeSpy).not.toHaveBeenCalled();
 
-    // Clearing a class-field onUpdate removes it from the active updater count; reassigning restores it.
     fieldChild.onUpdate = undefined;
     root.updateTree(0.5);
     expect(rootHits).toEqual([0.25, 0.5]);
     expect(childHits).toEqual([0.25]);
-
-    const containerSpy = vi.spyOn(container, 'updateTree');
-    root.updateTree(0.75);
-    expect(containerSpy).not.toHaveBeenCalled();
 
     fieldChild.onUpdate = (dt) => {
       childHits.push(dt * 2);

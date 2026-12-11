@@ -162,7 +162,7 @@ describe('debug overlays and custom debug view channel', () => {
     vi.unstubAllGlobals();
   });
 
-  it('reuses SceneMap2D collision helpers and highlights selected collider nodes', () => {
+  it('draws the action probe and highlights selected colliders', () => {
     const root = new Node2D('root');
     const body = new SolidBody2D('solid');
     const rect = new RectShape2D('box');
@@ -180,19 +180,12 @@ describe('debug overlays and custom debug view channel', () => {
       getCollisionShape: () => ({ kind: 'circle' as const, cx: 100, cy: 100, radius: 12 }),
     });
 
-    const boundsSpy = vi.fn(shapeBounds);
-    const probeSpy = vi.fn(buildActionProbeShape);
-    vi.stubGlobal('OpenMz', {
-      SceneMap2D: {
-        shapeBounds: boundsSpy,
-        buildActionProbeShape: probeSpy,
-      },
-    });
+    vi.stubGlobal('OpenMz', { SceneMap2D: { shapeBounds, buildActionProbeShape } });
 
     const overlay = new CollisionOverlay();
     const camera = createCamera();
     expect(overlay.update(camera, undefined)).toBe(false);
-    expect(probeSpy).toHaveBeenCalledTimes(1);
+    expect(createdGraphics.map((graphic) => graphic.lastStroke?.color)).toContain(0xa6_ff_78);
 
     expect(overlay.update(camera, body)).toBe(true);
     expect(createdGraphics.at(-1)?.lastStroke?.color).toBe(0xff_f0_66);

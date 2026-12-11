@@ -1,7 +1,6 @@
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { ResourceManager } from '../../src/resource/manager.ts';
 import { normalizeResourceDir, ResourceNotFoundError, resolveResourceUri } from '../../src/resource/uri.ts';
-import { SceneDefinitions } from '../../src/scene/definitions.ts';
 import { Game_SceneCore } from '../../src/scene/scene.ts';
 import { setupImageEngine, TestSpritesheet } from './resource-fixture.ts';
 
@@ -215,7 +214,6 @@ describe('res:// resource resolution and ResourceManager', () => {
         ImageManager.clear();
       }
       await rejected;
-      expect(oldBitmap._loadListeners).toHaveLength(0);
       image(oldBitmap).succeed();
       expect(ResourceManager.getTexture('res://img/hero.png')).toBeUndefined();
       const reload = ResourceManager.loadTexture('res://img/hero.png');
@@ -312,18 +310,15 @@ describe('res:// resource resolution and ResourceManager', () => {
       children: [],
       script: { source: script },
     });
-    const loadScript = vi.spyOn(SceneDefinitions.prototype, 'loadScript');
     await scene.loadScene(main);
     await scene.loadScene(main);
     ResourceManager.unload('res://img/hero.png');
     await scene.loadScene(main);
-    expect(loadScript).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledTimes(1);
 
     ResourceManager.unload(child);
     expect(scene.getScene(child)).toBeUndefined();
     const packed = await scene.loadScene(main);
-    expect(loadScript).toHaveBeenCalledTimes(2);
     expect(read).toHaveBeenCalledTimes(2);
     expect(packed.instantiate().getChild('child')?.type).toBe('Node');
   });

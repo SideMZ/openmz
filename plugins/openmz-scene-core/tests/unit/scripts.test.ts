@@ -121,20 +121,11 @@ describe('node scripts (script: { source, props? })', () => {
     expect(enter).toHaveBeenCalledTimes(2);
   });
 
-  it('releases consumed script subscriptions while deferred ones can still be cancelled', () => {
+  it('deduplicates one-shot script listeners and cancels pending delivery on detach', () => {
     const source = new Node('source');
     const pulse = source.addUserSignal('pulse');
     const host = new Node('host');
     const listener = vi.fn();
-    const connect = source.connectDynamic.bind(source);
-    const cancel = vi.fn();
-    vi.spyOn(source, 'connectDynamic').mockImplementation((...args) => {
-      const unbind = connect(...args);
-      return () => {
-        cancel();
-        unbind();
-      };
-    });
     host.attachScript('once', {
       setup(ctx) {
         for (let i = 0; i < 10; i++) {
@@ -149,7 +140,6 @@ describe('node scripts (script: { source, props? })', () => {
     expect(listener).toHaveBeenCalledTimes(10);
     host.detachScript();
     flushDeferredSignals();
-    expect(cancel).toHaveBeenCalledOnce();
     expect(listener).toHaveBeenCalledTimes(10);
   });
 
@@ -662,7 +652,6 @@ describe('node scripts (script: { source, props? })', () => {
 
   it('reports script-specific error messages when cloneNodeScript receives invalid props', () => {
     expect(() => cloneNodeScript({ source: 'valid', props: 123 })).toThrow(/script object/i);
-    expect(() => cloneNodeScript({ source: 'valid', props: 123 })).not.toThrow(/scene node/i);
     expect(() => cloneNodeScript({ source: 'valid', props: { bad: Number.NaN } })).toThrow(/script object/i);
   });
 

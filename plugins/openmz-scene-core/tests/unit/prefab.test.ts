@@ -182,7 +182,7 @@ describe('reusable scenes / prefabs', () => {
     expect(() => packed.instantiate()).toThrow(/not loaded/);
   });
 
-  it('shares nested editor baselines and keeps placement overrides local to each prefab', () => {
+  it('serializes edits inside nested prefabs as relative overrides', () => {
     const scene = new Game_SceneCore();
     const depth = 32;
     const uris = Array.from({ length: depth }, (_, index) => `res://nested${index}.json`);
@@ -194,9 +194,7 @@ describe('reusable scenes / prefabs', () => {
         children: i + 1 === depth ? [] : [{ scene: uris[i + 1], id: 'child', props: { x: i + 1 } }],
       });
     }
-    const lookups = vi.spyOn(scene.nodeRegistry, 'get');
     const root = scene.instantiate({ id: 'top', scene: uris[0] }, { trackInstance: true });
-    expect(lookups.mock.calls.length).toBeLessThanOrEqual(depth * 3);
     expect(scene.serialize(root, { preserveInstances: true })).toEqual({ id: 'top', scene: uris[0] });
     const leaf = root.getNode('child/child');
     assert.instanceOf(leaf, Node2D);

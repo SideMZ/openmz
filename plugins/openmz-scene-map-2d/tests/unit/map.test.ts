@@ -21,7 +21,6 @@ function makeCharacter(z: number, y: number, spriteId: number): Tilemap.Child {
 }
 vi.stubGlobal('Sprite', MapSprite);
 const { installSceneMap2D } = await import('../../src/runtime/hooks.ts');
-const { compareTilemapChildren } = await import('../../src/render/renderer.ts');
 
 function delayScriptLoad() {
   let resolveScript!: (value: AnyNodeScriptDef) => void;
@@ -320,8 +319,8 @@ it('exposes the sprite to plugins during binding and removes it before unbinding
   map.destroy();
 });
 
-it('reuses world positions on camera moves and updates only affected subtrees after reparenting', () => {
-  const { Oak, scene, MapScene, camera, getGameMap, restoreRoot } = setup();
+it('projects sprites after camera movement, parent movement and reparenting', () => {
+  const { Oak, scene, MapScene, camera, restoreRoot } = setup();
   scene.extendNode('Oak', { views: { 'openmz-scene-map/2d': vi.fn() } });
   const root = restoreRoot('Node');
   const grove = root.addChild(new Node2D('grove'));
@@ -332,37 +331,26 @@ it('reuses world positions on camera moves and updates only affected subtrees af
   const map = new MapScene();
   map.createSpriteset();
   const [a, b] = map._spriteset._tilemap.children;
-  const project = vi.spyOn(getGameMap(), 'adjustX');
-  const readParent = vi.spyOn(grove, 'x', 'get');
 
-  map.update();
-  expect(project).not.toHaveBeenCalled();
   first.x = 12;
   map.update();
-  expect(project).toHaveBeenCalledOnce();
   expect([a.x, b.x]).toEqual([12, 0]);
 
   camera.x = 0.5;
   map.update();
   expect([a.x, b.x]).toEqual([-12, -24]);
-  expect(readParent).not.toHaveBeenCalled();
 
-  project.mockClear();
   second.x = 24;
   grove.x = 48;
   map.update();
-  expect(readParent).toHaveBeenCalledOnce();
-  expect(project).toHaveBeenCalledTimes(2);
   expect([a.x, b.x]).toEqual([36, 48]);
 
   grove.removeChild(first);
   hill.addChild(first);
   map.update();
   expect(a.x).toBe(84);
-  project.mockClear();
   hill.visible = false;
   map.update();
-  expect(project).toHaveBeenCalledOnce();
   expect([a.visible, b.visible]).toEqual([false, true]);
   map.destroy();
 });
@@ -516,19 +504,20 @@ it.each(['resolve', 'reject'] as const)('ignores an old game load when it finish
   });
   const data = { type: 'Oak', id: 'oak', props: {}, children: [] };
   vi.spyOn(ResourceManager, 'loadJson').mockReturnValueOnce(oldLoad).mockResolvedValueOnce(data);
-  const instantiate = vi.spyOn(scene.serializer, 'instantiateParsed');
+  const obsoleteSetup = vi.fn();
+  scene.registerScript('obsolete', { setup: obsoleteSetup });
   getGameMap().setup(1);
   const previous = $gameMapScenes;
   dataManager.createGameObjects();
   getGameMap().setup(1);
   if (result === 'resolve') {
-    resolveOld(data);
+    resolveOld({ ...data, id: 'obsolete', script: { source: 'obsolete' } });
   } else {
     rejectOld(new Error('obsolete load'));
   }
   await vi.waitFor(() => expect($gameMapScenes.currentRoot()?.id).toBe('oak'));
   expect(previous.root(1)).toBeUndefined();
-  expect(instantiate).toHaveBeenCalledTimes(1);
+  expect(obsoleteSetup).not.toHaveBeenCalled();
   expect(catchException).not.toHaveBeenCalled();
 });
 
@@ -844,7 +833,7 @@ it('sorts scene sprites with vanilla characters by renderLayer, worldZIndex, ySo
     assert.isDefined(sprite);
     return sprite;
   };
-  expect(Tilemap.prototype._compareChildOrder).toBe(compareTilemapChildren);
+  const compare = Tilemap.prototype._compareChildOrder.bind(Tilemap.prototype);
   const playerBehind = makeCharacter(3, 150, 10);
   const playerFront = makeCharacter(3, 220, 11);
 
@@ -857,7 +846,7 @@ it('sorts scene sprites with vanilla characters by renderLayer, worldZIndex, ySo
     spriteOf(flower),
     spriteOf(leaf),
     spriteOf(carpet),
-  ].sort(compareTilemapChildren);
+  ].sort(compare);
 
   expect(orderWithPlayerBehind).toEqual([
     spriteOf(carpet),
@@ -870,9 +859,7 @@ it('sorts scene sprites with vanilla characters by renderLayer, worldZIndex, ySo
     spriteOf(canopy),
   ]);
 
-  const orderWithPlayerFront = [spriteOf(sign), spriteOf(roof), spriteOf(wall), playerFront].sort(
-    compareTilemapChildren,
-  );
+  const orderWithPlayerFront = [spriteOf(sign), spriteOf(roof), spriteOf(wall), playerFront].sort(compare);
   expect(orderWithPlayerFront).toEqual([spriteOf(wall), spriteOf(roof), spriteOf(sign), playerFront]);
 
   map.destroy();

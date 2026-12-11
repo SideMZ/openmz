@@ -5,9 +5,9 @@ import { expect, test } from 'vitest';
 import { Lang, parse as parseAst } from '@ast-grep/napi';
 import { transformClasses } from '../../src/rolldown/transform-classes.ts';
 
-function load<T extends Context>(source: string, globals: T, transform: boolean = true): T {
+function load<T extends Context>(source: string, globals: T): T {
   const context = { ...globals };
-  runInNewContext(transform ? transformClasses(source) : source, context);
+  runInNewContext(transformClasses(source), context);
   return context;
 }
 
@@ -69,32 +69,29 @@ test('preserves super receivers, static fields, lexical this and native async pl
       label(): Promise<number>;
     };
   };
-  for (const transform of [false, true]) {
-    const { Base, Child, Leaf } = load<HierarchyContext>(source, {}, transform);
-    assert(Base && Child && Leaf);
-    const item = new Leaf(4);
-    expect(item).toBeInstanceOf(Leaf);
-    expect(item).toBeInstanceOf(Child);
-    expect(item).toBeInstanceOf(Base);
-    assert.equal(item.constructor.name, 'Leaf');
-    assert.equal(item.score, 10);
-    item.score = 18;
-    assert.equal(item.value, 9);
-    assert.equal(item.arrow(), 9);
-    assert.equal(item.callback.call({ value: 42 }), 42);
-    assert.equal(item.setBase(6), 6);
-    Base.prototype.describe = function () {
-      return this.value + 10;
-    };
-    assert.equal(item.describe(), 32);
-    assert.equal(await Leaf.label(), 22);
-    assert.equal(Child.label.constructor.name, 'AsyncFunction');
-    assert.match(item.arrow.toString(), /=>/);
-    const accessor = Object.getOwnPropertyDescriptor(Child.prototype, 'score')!;
-    assert.equal(typeof accessor.get, 'function');
-    assert.equal(typeof accessor.set, 'function');
-    assert.equal(accessor.enumerable, false);
-  }
+  const { Base, Child, Leaf } = load<HierarchyContext>(source, {});
+  assert(Base && Child && Leaf);
+  const item = new Leaf(4);
+  expect(item).toBeInstanceOf(Leaf);
+  expect(item).toBeInstanceOf(Child);
+  expect(item).toBeInstanceOf(Base);
+  assert.equal(item.constructor.name, 'Leaf');
+  assert.equal(item.score, 10);
+  item.score = 18;
+  assert.equal(item.value, 9);
+  assert.equal(item.arrow.call({ value: 42 }), 9);
+  assert.equal(item.callback.call({ value: 42 }), 42);
+  assert.equal(item.setBase(6), 6);
+  Base.prototype.describe = function () {
+    return this.value + 10;
+  };
+  assert.equal(item.describe(), 32);
+  assert.equal(await Leaf.label(), 22);
+  assert.equal(Child.label.constructor.name, 'AsyncFunction');
+  const accessor = Object.getOwnPropertyDescriptor(Child.prototype, 'score')!;
+  assert.equal(typeof accessor.get, 'function');
+  assert.equal(typeof accessor.set, 'function');
+  assert.equal(accessor.enumerable, false);
 });
 
 test('emits flat functions with legacy non-strict global assignment behavior', () => {

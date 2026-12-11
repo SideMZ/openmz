@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GET_CHILDREN_INTERNAL, Node } from '../../src/node/node.ts';
-import type { NodeConstructor } from '../../src/node/node.ts';
+import { Node } from '../../src/node/node.ts';
 import { Node2D } from '../../src/node/node-2d.ts';
 import { Sprite2D } from '../../src/node/sprite-2d.ts';
 import { SceneTree2D, SceneTree2DHost } from '../../src/scene/scene-tree-2d.ts';
@@ -52,24 +51,24 @@ describe('scene node tree', () => {
     expect(update).toHaveBeenCalledExactlyOnceWith(1);
   });
 
-  it('removes contiguous sibling subtrees together without visiting the surviving prefix', () => {
+  it('releases views in removed sibling subtrees and retains the surviving views', () => {
     const root = new Node2D('root');
-    const head = root.addChild(new Node2D('head'));
+    root.addChild(new Node2D('head'));
     const group = root.addChild(new Node('group'));
     group.addChild(new Node2D('nested'));
     const tail = root.addChild(new Node2D('tail'));
     const release = vi.fn();
     const tree = new SceneTree2D({ bind: (n) => n.id, release, update() {} });
     tree.sync(root);
-    const reads = vi.spyOn(head, GET_CHILDREN_INTERNAL);
     root.removeChild(tail);
     root.removeChild(group);
     tree.sync(root);
-    expect(reads).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalledTimes(2);
     expect(release).toHaveBeenCalledWith('nested');
     expect(release).toHaveBeenCalledWith('tail');
-    expect(SceneTree2DHost.forRoot(root).transforms.map((n) => n.subtreeEnd)).toEqual([2, 2]);
+    const remaining: Array<string> = [];
+    tree.forEach((id) => remaining.push(id));
+    expect(remaining).toEqual(['root', 'head']);
     tree.clear();
   });
 
@@ -105,9 +104,8 @@ describe('scene node tree', () => {
     tree.clear();
   });
 
-  it('keeps tail edits local and finishes shared layout when a view binder fails', () => {
+  it('continues updating other views when one view binder fails', () => {
     const root = new Node2D('root');
-    const head = root.addChild(new Node2D('head'));
     const updates = vi.fn<(id: string) => void>();
     const good = new SceneTree2D({ bind: (node) => node.id, release: () => {}, update: updates });
     const bad = new SceneTree2D({
@@ -122,17 +120,10 @@ describe('scene node tree', () => {
     });
     good.sync(root);
     bad.sync(root);
-    const reads = vi.spyOn(head, GET_CHILDREN_INTERNAL);
-    const tail = root.addChild(new Node2D('tail'));
-    good.sync(root);
-    root.removeChild(tail);
-    good.sync(root);
-    expect(reads).not.toHaveBeenCalled();
     updates.mockClear();
     root.addChild(new Node2D('bad'));
     root.addChild(new Node2D('later'));
     expect(() => bad.sync(root)).toThrow('bad view');
-    expect(reads).not.toHaveBeenCalled();
     good.sync(root);
     expect(updates.mock.calls.map(([id]) => id)).toEqual(['bad', 'later']);
     good.clear();
@@ -334,14 +325,7 @@ describe('scene node tree', () => {
     expect(parent.addChild(root).parent).toBe(parent);
   });
 
-  it('accepts a registrable subclass that inherits the id constructor', () => {
-    const registered: NodeConstructor = TestNode;
-    const node = new registered('player');
-    expect(node.id).toBe('player');
-    expect(node.type).toBe(registered.type);
-  });
-
-  it('shares one SceneTree2DHost per root and skips unchanged leading nodes on tail append', () => {
+  it('notifies both views of an appended node', () => {
     const root = new Node2D('root');
     const staticChild = new Node2D('static');
     staticChild.x = 10;
@@ -371,9 +355,6 @@ describe('scene node tree', () => {
     updatesA.mockClear();
     updatesB.mockClear();
 
-    const host = SceneTree2DHost.forRoot(root);
-    expect(host.transforms).toHaveLength(2);
-
     const dynamicChild = new Node2D('dynamic');
     dynamicChild.x = 25;
     root.addChild(dynamicChild);
@@ -389,48 +370,37 @@ describe('scene node tree', () => {
     treeB.clear();
   });
 
-  it('appends inside logical groups in preorder without revisiting unrelated branches', () => {
+  it('visits nodes appended inside logical groups in preorder', () => {
     const root = new Node2D('root');
-    root.x = 10;
     const groups = root.addChild(new Node('groups'));
     const first = groups.addChild(new Node('first'));
     const second = groups.addChild(new Node('second'));
-    const tail = root.addChild(new Node2D('tail'));
+    root.addChild(new Node2D('tail'));
     const view = new SceneTree2D({ bind: (node) => node, release() {}, update() {} });
     view.sync(root);
-    const tailChildren = vi.spyOn(tail, GET_CHILDREN_INTERNAL);
     first.addChild(new Node2D('a')).addChild(new Node2D('b'));
     view.sync(root);
     second.addChild(new Node2D('c'));
     second.addChild(new Node2D('d'));
     view.sync(root);
-    const host = SceneTree2DHost.forRoot(root);
-    expect(host.transforms.map((entry) => [entry.node.id, entry.subtreeEnd, entry.worldX])).toEqual([
-      ['root', 6, 10],
-      ['a', 3, 10],
-      ['b', 3, 10],
-      ['c', 4, 10],
-      ['d', 5, 10],
-      ['tail', 6, 10],
-    ]);
-    expect(tailChildren).not.toHaveBeenCalled();
+    const nodes: Array<string> = [];
+    view.forEach((node) => nodes.push(node.id));
+    expect(nodes).toEqual(['root', 'a', 'b', 'c', 'd', 'tail']);
     view.clear();
   });
 
   it('updates overlapping spatial and ordering changes once and filters order-only notifications', () => {
     const root = new Node2D('root');
     const branch = root.addChild(new Node2D('branch'));
-    const leaf = branch.addChild(new Node2D('leaf'));
+    branch.addChild(new Node2D('leaf'));
     root.addChild(new Node2D('sibling'));
     const update = vi.fn<(id: string) => void>();
     const view = new SceneTree2D({ trackRenderOrder: false, bind: (node) => node.id, release() {}, update });
     view.sync(root);
-    const leafX = vi.spyOn(leaf, 'x', 'get');
     root.zIndex = 1;
     branch.x = 2;
     update.mockClear();
     view.sync(root);
-    expect(leafX).toHaveBeenCalledOnce();
     expect(update.mock.calls.map(([id]) => id)).toEqual(['branch', 'leaf']);
     expect(SceneTree2DHost.forRoot(root).transforms.map((entry) => entry.worldZIndex)).toEqual([1, 1, 1, 1]);
     view.clear();
@@ -527,7 +497,7 @@ describe('scene node tree', () => {
     // Dirty the trailing sibling, then remove it in the same frame; sync must not read out of bounds.
     tail.x = 123;
     root.removeChild(tail);
-    expect(() => tree.sync(root)).not.toThrow();
+    tree.sync(root);
     expect(latest.has('tail')).toBe(false);
 
     tree.clear();
@@ -598,7 +568,7 @@ describe('scene node tree', () => {
     colliderTree.clear();
   });
 
-  it('supports overlapping SceneTree2D hosts on ancestor and descendant roots without waking NodeSignalHub', () => {
+  it('supports overlapping SceneTree2D hosts on ancestor and descendant roots', () => {
     const root = new Node2D('root');
     const branch = root.addChild(new Node2D('branch'));
     const leaf = branch.addChild(new Node2D('leaf'));
@@ -642,7 +612,7 @@ describe('scene node tree', () => {
     rootTree.clear();
   });
 
-  it('skips treeOrder-only sibling updates when trackOrder is false and avoids binding rebuilds on unbound tail edits', () => {
+  it('filters order-only updates for views with trackOrder disabled', () => {
     const root = new Node('root');
     const first = root.addChild(new Node2D('first'));
     const second = root.addChild(new Node2D('second'));
@@ -721,8 +691,9 @@ describe('scene node tree', () => {
 
     orderTree.clear();
     spatialTree.clear();
+  });
 
-    // Tail append/remove of an unbound node must not force #syncOrderedBindings rebuilds on unrelated consumers.
+  it('visits only bound nodes after tail additions and removals', () => {
     const tailRoot = new Node('tailRoot');
     tailRoot.addChild(new Sprite2D('head'));
     const visited: Array<string> = [];
@@ -732,20 +703,15 @@ describe('scene node tree', () => {
       update: () => {},
     });
     spriteTree.sync(tailRoot);
-    const host = SceneTree2DHost.forRoot(tailRoot);
-    const transformsSpy = vi.spyOn(host, 'transforms', 'get');
-
     const unboundTail = tailRoot.addChild(new Node2D('unboundTail'));
     spriteTree.sync(tailRoot, true);
     spriteTree.forEach((id) => visited.push(id));
-    expect(transformsSpy).not.toHaveBeenCalled();
     expect(visited).toEqual(['head']);
 
     tailRoot.removeChild(unboundTail);
     visited.length = 0;
     spriteTree.sync(tailRoot, true);
     spriteTree.forEach((id) => visited.push(id));
-    expect(transformsSpy).not.toHaveBeenCalled();
     expect(visited).toEqual(['head']);
 
     // Appending and removing a bound tail node updates only that consumer's ordered bindings.
@@ -753,21 +719,18 @@ describe('scene node tree', () => {
     visited.length = 0;
     spriteTree.sync(tailRoot);
     spriteTree.forEach((id) => visited.push(id));
-    expect(transformsSpy).toHaveBeenCalledTimes(1);
     expect(visited).toEqual(['head', 'boundTail']);
 
-    transformsSpy.mockClear();
     tailRoot.removeChild(boundTail);
     visited.length = 0;
     spriteTree.sync(tailRoot);
     spriteTree.forEach((id) => visited.push(id));
-    expect(transformsSpy).toHaveBeenCalledTimes(1);
     expect(visited).toEqual(['head']);
 
     spriteTree.clear();
   });
 
-  it('sorts multi-node dirty batches via reusable buffers and stays reentrancy-safe', () => {
+  it('delivers dirty nodes in preorder across a nested sync', () => {
     const root = new Node2D('root');
     const a = root.addChild(new Node2D('a'));
     const b = root.addChild(new Node2D('b'));

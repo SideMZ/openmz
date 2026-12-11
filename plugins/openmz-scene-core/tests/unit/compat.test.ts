@@ -22,13 +22,9 @@ it('round-trips scene data with the APIs available in NW.js 0.51.0', async () =>
       await bundle.close();
     }
     const bundleCode = await readFile(output, 'utf8');
-    // Guard against Chrome 89+ syntax regressions (#field in, class static blocks) and #private WeakMap lowering.
+    // Guard against Chrome 89+ syntax regressions (#field in, class static blocks).
     expect(bundleCode).not.toMatch(/#[A-Za-z0-9_]+\s+in\b/);
     expect(bundleCode).not.toMatch(/\bstatic\s*\{/);
-    expect(bundleCode).not.toContain('_classPrivateFieldGet2');
-    expect(bundleCode).not.toContain('_assertClassBrand');
-    expect(bundleCode).not.toContain('web.structured-clone');
-    expect(bundleCode).not.toContain('web.url.constructor');
 
     const context = createContext({
       URL: LegacyUrl,

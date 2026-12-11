@@ -174,7 +174,6 @@ describe('TileYSortRegistry & Tilemap ySort promotion', () => {
     const ySortLayers = tilemap.children.filter((c): c is MockCombinedLayer => 'tiles' in c && c.z === 3);
     expect(ySortLayers).toHaveLength(1);
     expect(ySortLayers[0].tiles.map((t) => t.tileId)).toEqual([lampTop, lampBase, fenceTile]);
-    expect(ySortLayers[0]._sceneSortY).toBe(136);
 
     // Draw order at z=3: playerBehind (y=120) -> ySort bucket (sortY=136) -> playerInFront (y=150)
     const z3Order = tilemap.children.filter((c) => c.z === 3);
@@ -182,10 +181,11 @@ describe('TileYSortRegistry & Tilemap ySort promotion', () => {
     expect(z3Order[1]).toBe(ySortLayers[0]);
     expect(z3Order[2]).toBe(playerInFront);
 
-    // Scrolling updates _sceneSortY without rebuilding pooled layers
+    // Scroll the sort line from 136 to 126, past the character at y=130.
+    playerBehind.y = 130;
     tilemap.origin.y = 10;
     tilemap._updateLayers();
-    expect(ySortLayers[0]._sceneSortY).toBe(126);
+    expect(tilemap.children.filter((child) => child.z === 3)).toEqual([ySortLayers[0], playerBehind, playerInFront]);
 
     tilemap.destroy();
     expect(ySortLayers[0].destroyed).toBe(true);

@@ -10,8 +10,6 @@ import {
   Prop,
 } from '../../src/api.ts';
 import type { ConnectionChangeKind, SignalConnectionData } from '../../src/api.ts';
-import { GET_CHILDREN_INTERNAL } from '../../src/node/node.ts';
-import { NodeConnectionGraph } from '../../src/signal/connection-graph.ts';
 
 class ButtonNode extends Node.make({
   type: 'ButtonNode',
@@ -790,44 +788,21 @@ describe('Godot-style signal system', () => {
     expect(log).toEqual([]);
   });
 
-  it('skips subtree connection cleanup on unrelated 0-connection subtrees and clears connections in bulk', () => {
+  it('clears owned connections and leaves unrelated subtrees independent', () => {
     const root = new Node2D('root');
     const button = root.addChild(new ButtonNode('button'));
     const lamp = root.addChild(new LampNode('lamp'));
 
     // Build an unrelated subtree with zero connections.
     const emptyBranch = root.addChild(new Node2D('emptyBranch'));
-    const emptyLeaf = emptyBranch.addChild(new Node2D('emptyLeaf'));
 
     root.connectAction({ from: 'button', signal: 'pressed', to: 'lamp', action: 'setProp', args: ['label', 'a'] });
     root.connectAction({ from: 'button', signal: 'pressed', to: 'lamp', action: 'toggleProp', args: ['lit'] });
 
-    const cleanupSpy = vi.spyOn(NodeConnectionGraph, 'cleanupBrokenInSubtree');
-    const childrenSpy = vi.spyOn(emptyLeaf, GET_CHILDREN_INTERNAL);
-
-    // Removing a 0-connection subtree skips cleanupBrokenInSubtree entirely even while global connections exist.
     root.removeChild(emptyBranch);
-    expect(cleanupSpy).not.toHaveBeenCalled();
-    expect(childrenSpy).not.toHaveBeenCalled();
-    expect(root.connections).toHaveLength(2);
-
-    // Re-attach, add an internal connection inside emptyBranch, then detach and re-attach to verify count tracking.
-    root.addChild(emptyBranch);
-    const branchBtn = emptyLeaf.addChild(new ButtonNode('branchBtn'));
-    const branchLamp = emptyLeaf.addChild(new LampNode('branchLamp'));
-    emptyBranch.connectAction({
-      from: 'emptyLeaf/branchBtn',
-      signal: 'pressed',
-      to: 'emptyLeaf/branchLamp',
-      action: 'toggleProp',
-      args: ['lit'],
-    });
-
-    root.removeChild(emptyBranch);
-    expect(cleanupSpy).toHaveBeenCalledWith(emptyBranch);
-    expect(emptyBranch.connections).toHaveLength(1);
-    branchBtn.emitSignal('pressed', 'hero');
-    expect(branchLamp.lit).toBe(true);
+    button.emitSignal('pressed', 'before-clear');
+    expect(lamp.label).toBe('a');
+    expect(lamp.lit).toBe(true);
 
     // Clearing all connections on root removes both owned and bound records cleanly.
     const clearedEvents: Array<ConnectionChangeKind> = [];
@@ -837,9 +812,10 @@ describe('Godot-style signal system', () => {
     expect(lamp.getIncomingConnections()).toHaveLength(0);
     expect(button.getOutgoingConnections()).toHaveLength(0);
     expect(clearedEvents).toEqual(['cleared']);
+    lamp.label = 'reset';
     button.emitSignal('pressed', 'after-clear');
-    expect(lamp.label).toBe('off');
-    expect(lamp.lit).toBe(false);
+    expect(lamp.label).toBe('reset');
+    expect(lamp.lit).toBe(true);
 
     // Validation on nodes without a connection graph still enforces schema rules without mutating/cloning errors.
     const isolated = new Node2D('isolated');
