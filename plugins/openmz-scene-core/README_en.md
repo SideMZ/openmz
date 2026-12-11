@@ -69,7 +69,9 @@ Each `Game_SceneCore` owns its Prefabs and scripts. The game and an editor previ
 
 A `PackedScene` reads the current template for its URI from the scene core that created it. Reloading or registering the URI updates both `data` and `instantiate()` on existing handles. Unpacking a nested instance expands the affected ancestors on editor writeback and preserves references to other child instances.
 
-When node or script properties use a custom `normalize`, the serializer marks processed values with `normalized: true`. Restoring these values still validates them. Authored scene inputs and runtime assignments run `normalize` as usual.
+When node or script properties use a custom `normalize`, the serializer marks processed values with `normalized: true`. Restoring these values still validates them. Authored scene inputs and whole-property assignments run `normalize` as usual.
+
+Mutable objects and arrays exported by `Node.make` support nested assignment and deletion. Each edit validates the entire property and emits one top-level `propertyChanged` when the value changes. Editing `material.textures.normal` therefore updates views subscribed to `material`. Array methods such as `splice()` validate their final result. Nested edits operate on normalized runtime values.
 
 ## `res://` Resource Paths & Unified Loading
 

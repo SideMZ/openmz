@@ -55,12 +55,15 @@ describe('offline scene data', () => {
     expect([node.n, node.list, node.scriptProps]).toEqual([11, [3, null], { a: 2, b: 3 }]);
     node.n = 20;
     node.list = [4];
+    node.list.push(7);
+    expect(node.list).toEqual([5, 7]);
     const scriptProps: JsonObject | undefined = node.scriptProps;
     assert.isDefined(scriptProps);
     scriptProps.a = 10;
     const expanded = scene.serialize(node);
     const delta = scene.serialize(node, { preserveInstances: true });
     for (const data of [expanded, delta]) {
+      expect(structuredClone(data)).toEqual(data);
       const restored = scene.instantiate(JSON.parse(JSON.stringify(data)));
       expect(scene.serialize(restored)).toEqual(expanded);
     }
@@ -495,9 +498,17 @@ describe('offline scene data', () => {
     expect(normalizeNumber).toHaveBeenCalledTimes(1);
     expect(normalizeRegion).toHaveBeenCalledTimes(1);
 
-    // Mutating mutable object in place is still caught by read-only validation on serialize().
-    node.box.x = 1.5;
-    expect(() => scene.serialize(node)).toThrow(/integer/);
+    const changed = vi.fn();
+    node.propertyChanged.connect(changed);
+    expect(() => {
+      node.box.x = 1.5;
+    }).toThrow(/integer/);
+    expect(node.box.x).toBe(8);
+    expect(changed).not.toHaveBeenCalled();
+    node.box.x = 3;
+    expect(changed.mock.calls).toEqual([['box']]);
+    expect(scene.serialize(node).props.box).toEqual({ x: 3 });
+    expect(normalizeRegion).toHaveBeenCalledTimes(1);
 
     // Verify sprite2DRegionSchema remains usable directly as a standalone Prop schema.
     expect(Check(sprite2DRegionSchema, { x: 0, y: 0, width: 8, height: 8 })).toBe(true);
@@ -594,7 +605,75 @@ describe('offline scene data', () => {
     expect(saved.props.plain).not.toBe(node.plain);
     expect(saved.props.checked).not.toBe(node.checked);
 
-    node.checked.x = -1;
-    expect(() => scene.serialize(node)).toThrow(RangeError);
+    expect(() => {
+      node.checked.x = -1;
+    }).toThrow(RangeError);
+    expect(node.checked.x).toBe(1);
+  });
+
+  it('isolates mutable inputs and detaches handles when their branch or property is replaced', () => {
+    const Model = Node.make({
+      type: 'Model',
+      exports: { material: Prop.meta(material2DSchema, { default: { textures: {} } }) },
+    });
+    const node = new Model('model');
+    const input = { textures: { normal: 'a' } };
+    node.material = input;
+    const material = node.material;
+    const textures = material.textures;
+    const changed = vi.fn();
+    node.propertyChanged.connect(changed);
+    input.textures.normal = 'external';
+    expect(textures.normal).toBe('a');
+    expect(node.material).toBe(material);
+    expect(node.material.textures).toBe(textures);
+    expect(() => Reflect.deleteProperty(material, 'textures')).toThrow(TypeError);
+    const nextTextures = { normal: 'b' };
+    material.textures = nextTextures;
+    nextTextures.normal = 'external';
+    textures.normal = 'detached';
+    expect(material.textures.normal).toBe('b');
+    expect(changed.mock.calls).toEqual([['material']]);
+    node.material = { textures: {} };
+    material.textures.normal = 'old';
+    expect(node.material.textures).toEqual({});
+    expect(changed.mock.calls).toEqual([['material'], ['material']]);
+  });
+
+  it('validates array edits atomically while keeping handles to surviving elements', () => {
+    const ItemList = Node.make({
+      type: 'ItemList',
+      exports: {
+        items: Prop.array(Prop.object({ n: Prop.int() }), {
+          default: [{ n: 1 }, { n: 2 }],
+          validate(items) {
+            if (items.length !== 2) {
+              throw new RangeError('Expected two items.');
+            }
+          },
+        }),
+      },
+    });
+    const node = new ItemList('list');
+    const items = node.items;
+    const [first, second] = items;
+    const changed = vi.fn();
+    node.propertyChanged.connect(changed);
+    expect(() => items.pop()).toThrow(RangeError);
+    expect(() => items.splice(0, 1, { n: 1.5 })).toThrow(/integer/);
+    expect(() => Reflect.deleteProperty(items, '0')).toThrow(TypeError);
+    expect(items[0]).toBe(first);
+    expect(changed).not.toHaveBeenCalled();
+    expect(items.reverse()).toBe(items);
+    expect(items[1]).toBe(first);
+    first.n = 3;
+    const inserted = { n: 7 };
+    const [removed] = items.splice(0, 1, inserted);
+    expect(removed).toBe(second);
+    inserted.n = 8;
+    removed.n = 9;
+    expect(items).toEqual([{ n: 7 }, { n: 3 }]);
+    expect(items[1]).toBe(first);
+    expect(changed.mock.calls).toEqual([['items'], ['items'], ['items']]);
   });
 });

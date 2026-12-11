@@ -5,7 +5,7 @@ import { Game_SceneCore } from '../../src/scene/scene.ts';
 import { material2DSchema } from '../../src/schema/schema.ts';
 import type { Material2D } from '../../src/schema/schema.ts';
 import { Prop } from '../../src/script/props.ts';
-import { installLighting } from '../fixtures/lighting.ts';
+import { createLightingTree, installLighting } from '../fixtures/lighting.ts';
 import type { LitSpriteView } from '../fixtures/lighting.ts';
 import { Surface as PluginSurface } from '../fixtures/surface.ts';
 
@@ -19,14 +19,30 @@ describe('third-party node extensions', () => {
     expectTypeOf(oak.normalMap).toEqualTypeOf<string>();
     expectTypeOf(oak.clearNormalMap).toEqualTypeOf<() => void>();
 
+    const tree = createLightingTree(scene);
+    tree.sync(oak);
+    const bound: Array<LitSpriteView> = [];
+    tree.forEach(({ view }) => bound.push(view));
+    const [view] = bound;
+    const changed = vi.fn();
+    oak.propertyChanged.connect(changed);
     oak.normalMap = 'res://oak.normal.png';
+    tree.sync(oak);
+    expect(view.normalTexture).toBe('res://oak.normal.png');
+    oak.clearNormalMap();
+    tree.sync(oak);
+    expect(view.normalTexture).toBe('');
+    oak.clearNormalMap();
+    oak.normalMap = 'res://oak.normal.png';
+    oak.normalMap = 'res://oak.normal.png';
+    tree.sync(oak);
+    expect(view.normalTexture).toBe('res://oak.normal.png');
+    tree.forEach((binding) => expect(binding.view).toBe(view));
+    expect(changed.mock.calls).toEqual([['material'], ['material'], ['material']]);
     expect(oak.material.textures.normal).toBe(oak.normalMap);
     expect(new PluginSurface('birch').normalMap).toBe('');
-    const view: LitSpriteView = { normalTexture: '' };
     expectTypeOf<Parameters<typeof scene.bindNodeView<'lighting/2d'>>[2]>().toEqualTypeOf<LitSpriteView>();
-    const unbind = scene.bindNodeView(oak, 'lighting/2d', view);
-    expect(view.normalTexture).toBe('res://oak.normal.png');
-    unbind();
+    tree.clear();
     expect(view.normalTexture).toBe('');
 
     const data = scene.serialize(oak);

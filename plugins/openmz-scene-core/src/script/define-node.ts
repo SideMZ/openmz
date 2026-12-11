@@ -14,6 +14,7 @@ import type {
 } from '../signal/signal.ts';
 import { cloneExportDefault, resolvePropValidator } from './props.ts';
 import type { ExportedProps, NodeExports, ResolvedPropValidator } from './props.ts';
+import { isContainer, observeMutableProperty } from './mutable-property.ts';
 
 interface NodePropertyDescriptor {
   readonly get?: (this: Node) => JsonValue;
@@ -34,7 +35,7 @@ export interface CompiledExportPlan {
 }
 
 const generatedSetters = new WeakMap<object, TSchema>();
-const generatedGetters = new WeakMap<object, TSchema>();
+const generatedGetters = new WeakMap<object, { schema: TSchema; raw(this: Node): JsonValue }>();
 const exportPlanCache = new WeakMap<object, CompiledExportPlan>();
 
 function findPrototypeDescriptor(startProto: unknown, key: string): NodePropertyDescriptor | undefined {
@@ -68,11 +69,13 @@ export function getCompiledExportPlan(ctor: NodeConstructor, node: Node): Compil
     const validator = resolvePropValidator(schema);
     const descriptor = findPrototypeDescriptor(validProto, key);
     const get = descriptor?.get;
+    const generated = get && generatedGetters.get(get);
     const set = descriptor?.set;
     const entry: CompiledExportEntry = {
       key,
       validator,
-      getter: get && generatedGetters.get(get) === schema ? get : undefined,
+      // oxlint-disable-next-line typescript/unbound-method -- The serializer calls this getter with the owning node as its receiver.
+      getter: generated?.schema === schema ? generated.raw : undefined,
       setter: set && generatedSetters.get(set) === schema ? set : undefined,
     };
     entries[i] = entry;
@@ -313,10 +316,31 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
     static installAccessors(): void {
       for (let index = 0; index < ownEntries.length; index++) {
         const [key, schema] = ownEntries[index];
-        const { validate, primitive } = validators[index];
-        function get(this: DefinedNode): JsonValue {
+        const { validate, primitive, immutable, returnsFreshObject } = validators[index];
+        function raw(this: DefinedNode): JsonValue {
           return this.#slots[index];
         }
+        const observers =
+          primitive || immutable ? undefined : new WeakMap<DefinedNode, ReturnType<typeof observeMutableProperty>>();
+        const get = observers
+          ? function get(this: DefinedNode): JsonValue {
+              const value = this.#slots[index];
+              if (!isContainer(value)) {
+                return value;
+              }
+              let wrap = observers.get(this);
+              if (!wrap) {
+                wrap = observeMutableProperty(
+                  () => this.#slots[index],
+                  (candidate) => validate(candidate, key, this.type, true),
+                  () => emitNodePropertyChanged(this, key),
+                  `${this.type}.${key}`,
+                );
+                observers.set(this, wrap);
+              }
+              return wrap(value);
+            }
+          : raw;
         const set = primitive
           ? function set(this: DefinedNode, rawValue: unknown, normalized?: boolean): void {
               const values = this.#slots;
@@ -330,11 +354,12 @@ export function defineNode(options: DefineNodeOptions): NodeConstructor {
               const values = this.#slots;
               const nextValue = validate(rawValue, key, this.type, normalized);
               if (!jsonEqual(values[index], nextValue)) {
-                values[index] = nextValue;
+                values[index] =
+                  !immutable && !returnsFreshObject && isContainer(nextValue) ? cloneJsonFast(nextValue) : nextValue;
                 emitNodePropertyChanged(this, key);
               }
             };
-        generatedGetters.set(get, schema);
+        generatedGetters.set(get, { schema, raw });
         generatedSetters.set(set, schema);
         Object.defineProperty(DefinedNode.prototype, key, {
           configurable: true,

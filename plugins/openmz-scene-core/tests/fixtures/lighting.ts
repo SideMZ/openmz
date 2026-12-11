@@ -1,6 +1,7 @@
 import type { Game_SceneCore } from '../../src/scene/scene.ts';
+import { SceneTree2D } from '../../src/scene/scene-tree-2d.ts';
 import type { Material2D } from '../../src/schema/schema.ts';
-import type { Surface } from './surface.ts';
+import { Surface } from './surface.ts';
 
 export interface LitSpriteView {
   normalTexture: string;
@@ -41,6 +42,26 @@ export function installLighting(scene: Game_SceneCore): void {
           view.normalTexture = '';
         };
       },
+    },
+  });
+}
+
+export function createLightingTree(scene: Game_SceneCore) {
+  return new SceneTree2D<{ node: Surface; view: LitSpriteView; unbind: () => void }>({
+    properties: new Set(['material']),
+    bind(node) {
+      // oxlint-disable-next-line @nkzw/no-instanceof -- Only Surface nodes expose the lighting extension.
+      if (!(node instanceof Surface)) {
+        return undefined;
+      }
+      const view = { normalTexture: '' };
+      return { node, view, unbind: scene.bindNodeView(node, 'lighting/2d', view) };
+    },
+    update({ node, view }) {
+      view.normalTexture = node.normalMap;
+    },
+    release({ unbind }) {
+      unbind();
     },
   });
 }

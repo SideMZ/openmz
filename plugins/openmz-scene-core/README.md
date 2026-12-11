@@ -115,6 +115,8 @@ const data = $gameScene.serialize(surface);
 
 ## 扩展已注册的节点
 
+对 `Node.make` 导出的可变对象或数组，可以直接修改或删除嵌套字段。每次修改会校验整个属性，成功且值有变化时发出一次顶层 `propertyChanged`。例如修改 `material.textures.normal` 会通知订阅 `material` 的视图。数组的 `splice()` 等方法按最终结果校验。嵌套编辑使用规范化后的运行时值，整体赋值会执行该属性的 `normalize`。
+
 节点插件先注册类型，扩展插件再调用 `$gameScene.extendNode(type, extension)`。下面的扩展针对上例的 `Surface`，不创建子类，也不要求节点插件依赖扩展插件：
 
 ```js
