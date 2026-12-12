@@ -2,7 +2,7 @@
 
 [← 返回首页](../README.md) · **简体中文** | [English](./plugin-compatibility_en.md)
 
-OpenMZ 在构建产物中保留了 RPG Maker MZ 的全局原型结构与引擎接口（详见[构建原理](./architecture.md)），同时将底层渲染内核从原版的 **PixiJS 5.3.12**（[原版 PixiJS](../vendor/js/libs/pixi.js#L2)）升级为 **PixiJS 8.23.0**（[依赖版本](../pnpm-workspace.yaml#L14)）。
+OpenMZ 在构建产物中保留了 RPG Maker MZ 的全局原型结构与引擎接口（详见[运行时构建](../packages/core/scripts/build-runtime.ts)），同时将底层渲染内核从原版的 **PixiJS 5.3.12**（[原版 PixiJS](../vendor/js/libs/pixi.js#L2)）升级为 **PixiJS 8.23.0**（[依赖版本](../pnpm-workspace.yaml#L14)）。
 
 > [!TIP]
 > 在游戏控制台中查看 `PIXI.VERSION` 即可确认当前运行的 PixiJS 版本。若需同时兼容原版 MZ 与 OpenMZ，可根据 `PIXI.VERSION` 或目标 API 的存在性做特性检测。
@@ -126,24 +126,7 @@ const texture = await PIXI.Assets.load(url);
 
 ## 兼容性验证与测试
 
-### 自动化测试（面向贡献者）
-
-OpenMZ 使用 Playwright Chromium 对照原版 MZ 与 OpenMZ 构建产物运行端到端兼容性测试，覆盖：
-
-- 插件参数读取与 `PluginManager.registerCommand()` 指令执行
-- 角色钩子（`Game_Player` 原型扩展）
-- 文字图片渲染与点击交互
-- 菜单与存读档界面布局
-- 传统 `initialize.call(this)` 原型继承构造
-- `Bitmap.snap()` 离屏截图与像素读取
-
-运行测试（详细环境要求见[开发与测试指南](./development.md#测试体系)）：
-
-```sh
-pnpm --filter @openmz/core test:plugin-compat
-```
-
-测试实现见 [`plugin-compat.test.ts`](../packages/core/tests/plugin-compat/plugin-compat.test.ts)。
+可在 Chromium 中对照原版 MZ 和 OpenMZ 运行同一组插件。[运行步骤](./development.md#测试体系) · [测试用例](../packages/core/tests/plugin-compat/plugin-compat.test.ts)
 
 ### 发布前检查清单（面向插件与游戏开发者）
 

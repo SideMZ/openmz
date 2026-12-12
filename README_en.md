@@ -67,7 +67,7 @@ Plugin authors can use `@openmz/core` for global types, `@openmz/plugin/macro` f
 | `pnpm test`                         | Run all Vitest projects                           |
 | `pnpm test:unit`                    | Run Node.js unit tests across all packages        |
 
-See the [Development & Release Guide](./docs/development_en.md) for package-scoped commands, browser compatibility testing, code style, and CI/CD workflows.
+See the [development guide](./docs/development_en.md) for plugin setup, browser tests and releases.
 
 ## Project Structure
 
@@ -77,17 +77,15 @@ See the [Development & Release Guide](./docs/development_en.md) for package-scop
 │   ├── core/             # Engine source and internal build/pack scripts; npm ships declarations only
 │   ├── plugin/           # Runtime helpers, authoring macros and Rolldown plugins
 │   └── release-spec/     # Internal spec: release manifest, semver, and tar archive protocol
-├── plugins/              # Standalone plugin packages (built outputs published to the plugins branch)
-│   ├── openmz-updater/   # Updater plugin package (emits dist/OpenMzUpdater.js)
-│   └── openmz-pixi-3d/   # PixiJS 3D global plugin package (emits dist/OpenMzPixi3D.js)
+├── plugins/              # Standalone plugin packages
 └── vendor/js/            # Vanilla RPG Maker MZ reference and default libs (read-only)
 ```
 
 ## Documentation
 
 - [Plugin Compatibility & PixiJS Migration](./docs/plugin-compatibility_en.md)
-- [Build Pipeline & Transformation Rules](./docs/architecture_en.md)
-- [OpenMzUpdater Plugin](./plugins/openmz-updater/README_en.md)
+- [Runtime build](./packages/core/scripts/build-runtime.ts) · [Artifact compatibility tests](./packages/core/tests/unit/build.test.ts)
+- [Plugin Directory](./plugins/README_en.md)
 - [Development, Testing & Release Guide](./docs/development_en.md)
 
 ## License

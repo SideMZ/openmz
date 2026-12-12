@@ -51,23 +51,3 @@ pnpm --filter @openmz/core serve:manifest
 # 指定端口或跳过构建直接使用已有 packages/core/dist/release/
 pnpm --filter @openmz/core serve:manifest --port 8080 --no-build
 ```
-
-## 目录结构
-
-```text
-plugins/openmz-updater/
-├── package.json             # 独立版本号、依赖与脚本
-├── rolldown.config.ts      # 使用 @openmz/plugin/rolldown，输出 dist/OpenMzUpdater.js
-├── src/
-│   ├── index.ts             # 插件入口与中英文元数据声明
-│   ├── core.ts              # 更新编排核心
-│   ├── manifest.ts          # 清单拉取与校验
-│   ├── package-validator.ts # 压缩包路径与版本校验
-│   ├── installer.ts         # 备份、安装与回滚
-│   ├── transport.ts         # 网络下载与重定向处理
-│   ├── tar.ts               # tar.gz 解包
-│   ├── errors.ts / types.ts # 错误类型与公共类型
-│   └── ui.ts & ui/          # 标题界面与多语言交互
-└── tests/
-    └── unit/                # Vitest 单元测试
-```

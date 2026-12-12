@@ -67,7 +67,7 @@ pnpm build
 | `pnpm test`                         | 运行全部 Vitest 测试项目      |
 | `pnpm test:unit`                    | 运行各子包的 Node.js 单元测试 |
 
-更多单包命令、浏览器兼容性测试、代码规范与发版流程，见 [开发与发布指南](./docs/development.md)。
+插件开发、浏览器测试与发版步骤见[开发与发布指南](./docs/development.md)。
 
 ## 目录结构
 
@@ -77,17 +77,15 @@ pnpm build
 │   ├── core/             # 引擎源码与内部构建脚本；npm 仅发布类型
 │   ├── plugin/           # 插件运行时助手、宏与 Rolldown 构建插件
 │   └── release-spec/     # 内部协议：发布清单、版本比较与 tar 归档
-├── plugins/              # 独立插件子包（构建产物持续发布至 plugins 分支）
-│   ├── openmz-updater/   # 更新器插件子包（输出 dist/OpenMzUpdater.js）
-│   └── openmz-pixi-3d/   # PixiJS 3D 暴露插件子包（输出 dist/OpenMzPixi3D.js）
+├── plugins/              # 独立插件子包
 └── vendor/js/            # 原版 RPG Maker MZ 参考与默认运行库（只读）
 ```
 
 ## 更多文档
 
 - [插件兼容性与 PixiJS 迁移](./docs/plugin-compatibility.md)
-- [构建原理与转换规则](./docs/architecture.md)
-- [OpenMzUpdater 更新器插件](./plugins/openmz-updater/README.md)
+- [运行时构建](./packages/core/scripts/build-runtime.ts) · [产物兼容性测试](./packages/core/tests/unit/build.test.ts)
+- [插件目录](./plugins/README.md)
 - [开发、测试与发布指南](./docs/development.md)
 
 ## 许可证

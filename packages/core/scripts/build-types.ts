@@ -21,6 +21,12 @@ if (!config) {
 const locals: Array<string> = [];
 const globals: Array<string> = [];
 const program = ts.createProgram(config.fileNames, config.options);
+for (const filename of config.fileNames) {
+  const file = program.getSourceFile(filename);
+  if (file && !file.isDeclarationFile && ts.isExternalModule(file)) {
+    throw new Error(`${filename}: engine implementation files must be classic global scripts`);
+  }
+}
 const result = program.emit(undefined, (filename, source) => {
   const file = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true);
   for (const statement of file.statements) {

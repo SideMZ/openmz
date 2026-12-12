@@ -1,0 +1,25 @@
+{
+  "name": "@openmz/plugin-scene-core",
+  "version": "2.0.0-beta.6",
+  "description": "Scene node tree, Prefab serialization, res:// resource loading, and view extension core for OpenMZ.",
+  "private": true,
+  "type": "module",
+  "exports": "./src/api.ts",
+  "scripts": {
+    "build": "rolldown -c",
+    "test": "vitest run",
+    "test:unit": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "typebox": "catalog:"
+  },
+  "devDependencies": {
+    "@openmz/core": "workspace:*",
+    "@openmz/plugin": "workspace:*",
+    "core-js-pure": "catalog:",
+    "pixi.js": "catalog:",
+    "rolldown": "catalog:"
+  }
+}

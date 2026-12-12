@@ -370,6 +370,26 @@ test.each(engines)(
   30_000,
 );
 
+test('exposes vanilla prototype initializers to OpenMZ plugins', async () => {
+  const { game } = await openGame({ engine: 'openmz', pixiVersion: pixiPackage.version });
+  for (const group of ['core', 'managers', 'objects', 'scenes', 'sprites', 'windows']) {
+    const response = await fetch(`/__plugin-compat__/stock/js/rmmz_${group}.js`);
+    expect(response.ok).toBe(true);
+    const stock = await response.text();
+    for (const [, name] of stock.matchAll(/^([A-Z][\w.]*)\.prototype\.initialize =/gm)) {
+      if (name !== 'Tilemap.Renderer') {
+        const ctor = name.split('.').reduce<object>((owner, key) => {
+          const member: unknown = Object.getOwnPropertyDescriptor(owner, key)?.value;
+          assert(typeof member === 'function', name);
+          return member;
+        }, game);
+        assert('prototype' in ctor, name);
+        expect(typeof Object.getOwnPropertyDescriptor(ctor.prototype, 'initialize')?.value, name).toBe('function');
+      }
+    }
+  }
+}, 30_000);
+
 test.each(engines)(
   '$engine constructs and renders prototype-based scenes and sprites',
   async (engine) => {
@@ -413,21 +433,6 @@ test.each(engines)(
       expect(snapshot.getPixel(88, 61)).toBe('#ff0000');
     } finally {
       snapshot.destroy();
-    }
-
-    for (const ctor of [
-      game.Point,
-      game.Rectangle,
-      game.Tilemap,
-      game.Tilemap.Layer,
-      game.Tilemap.CombinedLayer,
-      game.ScreenSprite,
-      game.WindowLayer,
-      game.Weather,
-      game.ColorFilter,
-      game.Sprite_Animation,
-    ]) {
-      expect(typeof ctor.prototype.initialize).toBe('function');
     }
 
     const LegacyPoint = defineLegacyConstructor(function LegacyPoint(

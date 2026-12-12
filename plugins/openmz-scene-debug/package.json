@@ -1,0 +1,19 @@
+{
+  "name": "@openmz/plugin-scene-debug",
+  "version": "2.0.0-beta.6",
+  "description": "Playtest debug overlay for map passability, tile inspection, events, and transfers.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "rolldown -c",
+    "test": "vitest run",
+    "test:unit": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "rolldown": "catalog:",
+    "@openmz/core": "workspace:*",
+    "@openmz/plugin": "workspace:*"
+  }
+}
